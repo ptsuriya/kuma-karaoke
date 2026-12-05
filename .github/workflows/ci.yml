@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - macos-14
+          - windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 'lts/*'
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run TypeScript tests
+        run: pnpm -r test
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      # The Cargo workspace is intentionally empty during the F01 scaffold
+      # (Cargo.toml has `members = []`). Modern Cargo exits non-zero with
+      # "the workspace has no members", so detect that specific case and pass.
+      # Any other Cargo error still fails the job; once members exist the real
+      # test suite/clippy run.
+      - name: Cargo test
+        shell: bash
+        run: |
+          set -euo pipefail
+          if cargo metadata --format-version 1 > /dev/null 2> cargo-meta.err; then
+            cargo test --workspace
+          elif grep -qi "workspace has no members" cargo-meta.err; then
+            echo "::notice::Cargo workspace has no members yet (F01 scaffold); nothing to test."
+          else
+            cat cargo-meta.err
+            exit 1
+          fi
+
+      - name: Cargo clippy
+        shell: bash
+        run: |
+          set -euo pipefail
+          if cargo metadata --format-version 1 > /dev/null 2> cargo-meta.err; then
+            cargo clippy --workspace -- -D warnings
+          elif grep -qi "workspace has no members" cargo-meta.err; then
+            echo "::notice::Cargo workspace has no members yet (F01 scaffold); nothing to lint."
+          else
+            cat cargo-meta.err
+            exit 1
+          fi

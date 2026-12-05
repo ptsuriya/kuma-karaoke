@@ -1,0 +1,10 @@
+[package]
+name = "kuma-audio"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+
+[dev-dependencies]
+assert_no_alloc = "1.1"
