@@ -46,3 +46,24 @@ export type {
   Ack,
   Command,
 } from "./sync.js";
+
+export {
+  DECK_STATES,
+  deckStateSchema,
+  TRANSITION_MODES,
+  transitionModeSchema,
+  sourceCapabilitiesSchema,
+  SOURCE_CAPABILITIES,
+  getSourceCapabilities,
+  vocalProtectionPolicySchema,
+  seamlessSettingsSchema,
+  DEFAULT_SEAMLESS_SETTINGS,
+} from "./playback.js";
+
+export type {
+  DeckState,
+  TransitionMode,
+  SourceCapabilities,
+  VocalProtectionPolicy,
+  SeamlessSettings,
+} from "./playback.js";
