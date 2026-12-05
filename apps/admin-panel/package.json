@@ -1,0 +1,10 @@
+{
+  "name": "admin-panel",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "KUMA Karaoke Studio admin panel SPA (scaffold placeholder)",
+  "scripts": {
+    "test": "echo \"no tests yet\""
+  }
+}

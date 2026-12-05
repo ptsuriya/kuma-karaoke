@@ -1,0 +1,10 @@
+{
+  "name": "@kuma/sync-client",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "KUMA Karaoke Studio transport-agnostic sync client (scaffold placeholder)",
+  "scripts": {
+    "test": "echo \"no tests yet\""
+  }
+}

@@ -1,0 +1,27 @@
+# Node / pnpm
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Rust
+target/
+
+# Media and SoundFonts (never commit)
+*.sf2
+*.wav
+*.mp3
+*.mp4
+*.mid
+
+# Allow deterministic offline test fixtures
+!**/fixtures/**/*.wav
+!**/fixtures/**/*.mp3
+!**/fixtures/**/*.mp4
+!**/fixtures/**/*.mid
+!**/fixtures/**/*.sf2
+
+# Environment / secrets
+.env*
+
+# OS / editor
+.DS_Store

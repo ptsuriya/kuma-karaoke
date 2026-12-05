@@ -1,0 +1,4 @@
+# Supabase CLI local config stub.
+# Local CLI stack only per AGENTS.md guardrail 2: no `supabase link` / `db push`
+# and no production migrations from this repo.
+project_id = "kuma-karaoke"

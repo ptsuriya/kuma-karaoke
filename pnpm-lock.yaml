@@ -1,0 +1,23 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .: {}
+
+  apps/admin-panel: {}
+
+  apps/desktop: {}
+
+  apps/remote-web: {}
+
+  apps/user-panel: {}
+
+  packages/protocol: {}
+
+  packages/sync-client: {}
+
+  packages/transport: {}

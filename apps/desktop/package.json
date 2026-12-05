@@ -1,0 +1,10 @@
+{
+  "name": "desktop",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "KUMA Karaoke Studio Tauri 2 desktop host (scaffold placeholder)",
+  "scripts": {
+    "test": "echo \"no tests yet\""
+  }
+}

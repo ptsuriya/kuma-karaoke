@@ -1,0 +1,10 @@
+{
+  "name": "remote-web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "KUMA Karaoke Studio Vercel remote-web project (scaffold placeholder)",
+  "scripts": {
+    "test": "echo \"no tests yet\""
+  }
+}
