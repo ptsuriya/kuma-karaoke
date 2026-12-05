@@ -1,0 +1,150 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Http\Requests\SubmitSongRequestRequest;
+use App\Http\Requests\UpdateRequestStatusRequest;
+use App\Models\Session;
+use App\Models\SongRequest;
+use App\Support\IllegalTransitionException;
+use App\Support\RequestStateMachine;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\DB;
+
+class SongRequestController extends Controller
+{
+    public function index(string $joinCode): JsonResponse
+    {
+        $session = $this->findActiveSession($joinCode);
+
+        if ($session === null) {
+            return $this->sessionNotFound();
+        }
+
+        $requests = $session->songRequests()
+            ->orderBy('requested_at')
+            ->orderBy('id')
+            ->get();
+
+        return response()->json($requests);
+    }
+
+    public function store(SubmitSongRequestRequest $request, string $joinCode): JsonResponse
+    {
+        $session = $this->findActiveSession($joinCode);
+
+        if ($session === null) {
+            return $this->sessionNotFound();
+        }
+
+        $data = $request->validated();
+
+        [$songRequest, $currentQueueVersion, $created] = DB::transaction(
+            function () use ($session, $data): array {
+                $lockedSession = Session::query()
+                    ->whereKey($session->getKey())
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                $existing = SongRequest::query()
+                    ->where('session_id', $lockedSession->getKey())
+                    ->where('idempotency_key', $data['idempotency_key'])
+                    ->first();
+
+                if ($existing !== null) {
+                    return [$existing, $lockedSession->queue_version, false];
+                }
+
+                $songRequest = SongRequest::create([
+                    'session_id' => $lockedSession->getKey(),
+                    'guest_id' => $data['guest_id'] ?? null,
+                    'singer_name' => $data['singer_name'],
+                    'song_id' => $data['song_id'],
+                    'media_source' => $data['media_source'],
+                    'pitch_adj' => $data['pitch_adj'],
+                    'tempo_adj' => $data['tempo_adj'],
+                    'status' => 'Pending',
+                    'idempotency_key' => $data['idempotency_key'],
+                    'source' => 'lan',
+                    'requested_at' => now(),
+                    'extra' => $data['extra'] ?? null,
+                ]);
+
+                $lockedSession->increment('queue_version');
+
+                return [$songRequest, $lockedSession->refresh()->queue_version, true];
+            }
+        );
+
+        return response()->json(
+            $songRequest->toArray() + ['queue_version' => $currentQueueVersion],
+            $created ? 201 : 200
+        );
+    }
+
+    public function updateStatus(
+        UpdateRequestStatusRequest $request,
+        string $joinCode,
+        string $requestId,
+    ): JsonResponse {
+        $session = $this->findActiveSession($joinCode);
+
+        if ($session === null) {
+            return $this->sessionNotFound();
+        }
+
+        $songRequest = $session->songRequests()
+            ->whereKey($requestId)
+            ->first();
+
+        if ($songRequest === null) {
+            return response()->json([
+                'error' => 'request_not_found',
+                'message' => 'No request with that id in this session.',
+            ], 404);
+        }
+
+        $data = $request->validated();
+
+        if (isset($data['expected_queue_version'])
+            && (int) $data['expected_queue_version'] !== (int) $session->queue_version) {
+            return response()->json([
+                'error' => 'stale_command',
+                'message' => 'expected_queue_version does not match the session queue_version.',
+                'expected_queue_version' => (int) $data['expected_queue_version'],
+                'current_queue_version' => (int) $session->queue_version,
+            ], 409);
+        }
+
+        try {
+            $newStatus = RequestStateMachine::applyTransition(
+                $songRequest->status,
+                $data['status'],
+                $data['actor'],
+            );
+        } catch (IllegalTransitionException $exception) {
+            return response()->json([
+                'error' => 'illegal_transition',
+                'message' => $exception->getMessage(),
+                'from' => $exception->from,
+                'to' => $exception->to,
+                'actor' => $exception->actor,
+                'reason' => $exception->reason,
+            ], 422);
+        }
+
+        $songRequest->status = $newStatus;
+        $songRequest->save();
+
+        return response()->json($songRequest);
+    }
+
+    private function sessionNotFound(): JsonResponse
+    {
+        return response()->json([
+            'error' => 'session_not_found',
+            'message' => 'No active session with that join code.',
+        ], 404);
+    }
+}
