@@ -1,3 +1,16 @@
+> **2026-12-05 update:** the remote-server decision below (Supabase+Vercel
+> only) is superseded for the real deployment target. See
+> [docs/adr/0001-stack.md](adr/0001-stack.md#update-2026-12-05--split-remote-server-public-relay-supabase--backend-laravel-on-mhee-dev)
+> and [docs/adr/0005-supabase-isolation.md](adr/0005-supabase-isolation.md#update-2026-12-05--isolation-now-also-covers-mhee-devrbruacth-and-the-public-relay-split):
+> the remote server is now split into a **Supabase Public Relay**
+> (write-only song-request intake, publicly reachable, no queue/session
+> data exposed) and a **Laravel + Reverb backend self-hosted on the
+> user's own `mhee-dev.rbru.ac.th`** (session/queue/judge/admin — full
+> features, LAN-only, reachable outside the LAN only via a Cloudflare
+> Tunnel the user opens for the event). Track S tickets below are being
+> rewritten to match; treat the original all-Supabase S01-S03 as
+> historical context for the Public Relay's schema only.
+
 # KUMA Karaoke Studio: Implementation Plan (Phase 0 and the start of Phase 1)
 
 Repo: `kuma-karaoke` (GitHub: `ptsuriya/kuma-karaoke`). It currently holds

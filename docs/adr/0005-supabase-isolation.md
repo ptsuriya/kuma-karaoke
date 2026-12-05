@@ -22,3 +22,12 @@ KUMA Karaoke Studio reuses infrastructure patterns from the `watch_together` ref
 - Local-first Supabase CLI workflow prevents accidental production schema changes during development.
 - Separate projects may carry separate cost/operational overhead; E01 documents the tradeoff and the sign-off requirement.
 - Any future decision to share a Supabase project is an explicit, user-approved exception, not the default.
+
+## Update 2026-12-05 — isolation now also covers `mhee-dev.rbru.ac.th` and the Public Relay split
+
+Per ADR-0001's Update, the remote server is split into a Supabase **Public Relay** (write-only song-request intake) and a Laravel **backend** self-hosted on the user's own university server, `mhee-dev.rbru.ac.th`. This ADR's guardrails extend to that split:
+
+- The Supabase project used for the Public Relay is still a separate, independent project from `watch_together`'s — the isolation rule above is unchanged for it, it just now holds a narrower schema (request intake + idempotency only; no queue/judge/admin RPCs, those moved to Laravel).
+- `mhee-dev.rbru.ac.th` is the user's own university server, used **only for this event** (the user's words: "ได้เฉพาะงานนี้ เป็นงานปีใหม่" — authorized for this New Year event only). Do not assume standing authorization to deploy other KUMA components there, run it long-term, or expose it beyond the event.
+- The Cloudflare Tunnel that makes `mhee-dev` reachable from outside the LAN during the event is started and stopped around the event window, on the user's own say — it is not a permanent public exposure of a university server, and no worker or automation should start it, change its target, or widen what it exposes without the user doing so or explicitly asking for it in chat each time.
+- Nothing changes about `watch_together`: still read-only, never modified, never shares infrastructure with either the Public Relay or the Laravel backend.

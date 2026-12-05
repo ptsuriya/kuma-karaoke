@@ -8,6 +8,7 @@ the reference-repo research brief.
 
 Every worker ticket must follow these guardrails:
 
+0. **`mhee-dev.rbru.ac.th`** (the user's university server, hosting the Laravel backend) is authorized **only for this one New Year event** (see docs/adr/0001-stack.md and docs/adr/0005-supabase-isolation.md Updates 2026-12-05). Never start, stop, or widen the Cloudflare Tunnel that exposes it to the public internet without the user doing it themselves or explicitly asking for it in this chat, each time. Never assume standing authorization to deploy other things there or run it long-term.
 1. **Never modify `/Volumes/DriveG/dev/workspace/github/watch_together`**:
    no edits, `npm install`, builds, `git` writes, or `next dev` (it
    rewrites that repo's AGENTS.md). Read only. Copy patterns with
