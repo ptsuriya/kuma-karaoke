@@ -47,6 +47,7 @@ pub fn play_song(
     lyr: Option<String>,
     cur: Option<String>,
     soundfont: String,
+    pitch: i32,
 ) -> Result<NowPlaying, String> {
     let root = PathBuf::from(root);
     let (folder, id) = (safe_name(&folder)?, safe_name(&id)?);
@@ -63,7 +64,7 @@ pub fn play_song(
             .unwrap_or_else(|| format!("{id}.cur")),
     };
     let mid = song_path(&root, "SONG", folder, id, "mid");
-    let ncn = load_ncn(
+    let mut ncn = load_ncn(
         &fs::read(&mid).map_err(|e| format!("cannot read .mid: {e}"))?,
         &fs::read(companion_path(&root, "LYRICS", folder, &lyr)?)
             .map_err(|e| format!("cannot read .lyr: {e}"))?,
@@ -71,7 +72,11 @@ pub fn play_song(
             .map_err(|e| format!("cannot read .cur: {e}"))?,
     )
     .map_err(|e| e.to_string())?;
-    let info = now_playing(&ncn)?;
+    let pitch = pitch.clamp(-12, 12);
+    if pitch != 0 {
+        kuma_midi::transpose(&mut ncn.song, pitch);
+    }
+    let info = now_playing(&ncn, pitch, true)?;
     let soundfont = player.sound_font(&soundfont)?;
 
     let frames = Arc::new(AtomicU64::new(0));
@@ -89,12 +94,14 @@ pub fn play_song(
             reply,
         })
         .map_err(|e| e.to_string())?;
-    let sample_rate = result.recv().map_err(|e| e.to_string())??;
+    let (sample_rate, pitch_applied) = result.recv().map_err(|e| e.to_string())??;
     *player.current.lock().map_err(|e| e.to_string())? = Some(Current {
         frames,
         failed,
         sample_rate,
     });
+    let mut info = info;
+    info.pitch_applied = pitch_applied;
     Ok(info)
 }
 

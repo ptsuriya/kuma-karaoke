@@ -29,7 +29,7 @@ pub(crate) enum Command {
         song: Box<Song>,
         frames: Arc<AtomicU64>,
         failed: Arc<AtomicBool>,
-        reply: mpsc::Sender<Result<u32, String>>,
+        reply: mpsc::Sender<Result<(u32, bool), String>>,
     },
     Stop,
 }
@@ -83,9 +83,9 @@ impl Default for Player {
                     reply,
                 } = command
                 {
-                    let result = start(&soundfont, &song, frames, failed).map(|(started, rate)| {
+                    let result = start(&soundfont, &song, frames, failed).map(|(started, rate, pitch_applied)| {
                         playback = Some(started);
-                        rate
+                        (rate, pitch_applied)
                     });
                     let _ = reply.send(result);
                 }
@@ -104,7 +104,7 @@ pub(crate) fn start(
     song: &Song,
     frames: Arc<AtomicU64>,
     failed: Arc<AtomicBool>,
-) -> Result<(Playback, u32), String> {
+) -> Result<(Playback, u32, bool), String> {
     let device = cpal::default_host()
         .default_output_device()
         .ok_or("no audio output device")?;
@@ -114,6 +114,7 @@ pub(crate) fn start(
     let rate = config.sample_rate.0;
     let synth = SoundFontSynth::with_sound_font(soundfont, song, rate, BLOCK_FRAMES)
         .map_err(|e| e.to_string())?;
+    let pitch_applied = !synth.used_original_bytes();
 
     let stream = match format {
         cpal::SampleFormat::F32 => build::<f32>(&device, &config, synth, frames, failed),
@@ -121,7 +122,7 @@ pub(crate) fn start(
         other => return Err(format!("unsupported output format {other}")),
     }?;
     stream.play().map_err(|e| e.to_string())?;
-    Ok((Playback { _stream: stream }, rate))
+    Ok((Playback { _stream: stream }, rate, pitch_applied))
 }
 
 pub(crate) fn build<T: cpal::SizedSample + cpal::FromSample<f32>>(
@@ -237,7 +238,8 @@ mod tests {
         )
         .unwrap();
         let frames = Arc::new(AtomicU64::new(0));
-        let (_playback, rate) = start(&font, &ncn.song, frames.clone(), Arc::default()).unwrap();
+        let (_playback, rate, _pitch_applied) =
+            start(&font, &ncn.song, frames.clone(), Arc::default()).unwrap();
         thread::sleep(std::time::Duration::from_secs(2));
         let seconds = frames.load(Ordering::Relaxed) as f64 / f64::from(rate);
         println!("device rate {rate}, rendered {seconds:.2}s in 2s");

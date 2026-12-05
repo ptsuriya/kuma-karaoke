@@ -88,6 +88,75 @@ pub fn load(bytes: &[u8]) -> Result<Song, MidiError> {
     })
 }
 
+/// Returns a display key name transposed by `semitones`.
+///
+/// Parses `A`-`G` plus optional `#`/`b` and optional trailing `m` (minor).
+/// On parse failure returns `"{original_key} ({semitones:+})"`.
+pub fn transposed_key_name(original_key: &str, semitones: i32) -> String {
+    let Some((root, minor)) = parse_key_name(original_key) else {
+        return format!("{original_key} ({semitones:+})");
+    };
+    let use_flats = matches!(original_key.trim().trim_end_matches('m').trim(), "Eb" | "Ab" | "Bb" | "Db" | "Gb");
+    let idx = ((root as i32 + semitones) % 12 + 12) % 12;
+    let name = note_name(idx as u8, use_flats);
+    if minor {
+        format!("{name}m")
+    } else {
+        name.to_owned()
+    }
+}
+
+fn parse_key_name(key: &str) -> Option<(u8, bool)> {
+    let key = key.trim();
+    let (body, minor) = match key.strip_suffix('m') {
+        Some(b) if !b.is_empty() => (b, true),
+        _ => (key, false),
+    };
+    let mut chars = body.chars();
+    let letter = chars.next()?;
+    let base: i32 = match letter {
+        'A' => 9,
+        'B' => 11,
+        'C' => 0,
+        'D' => 2,
+        'E' => 4,
+        'F' => 5,
+        'G' => 7,
+        _ => return None,
+    };
+    let accidental: i32 = match chars.next() {
+        None => 0,
+        Some('#') if chars.next().is_none() => 1,
+        Some('b') if chars.next().is_none() => -1,
+        _ => return None,
+    };
+    let idx = ((base + accidental) % 12 + 12) % 12;
+    Some((idx as u8, minor))
+}
+
+fn note_name(idx: u8, use_flats: bool) -> &'static str {
+    match (idx % 12, use_flats) {
+        (0, _) => "C",
+        (1, true) => "Db",
+        (1, false) => "C#",
+        (2, _) => "D",
+        (3, true) => "Eb",
+        (3, false) => "D#",
+        (4, _) => "E",
+        (5, _) => "F",
+        (6, true) => "Gb",
+        (6, false) => "F#",
+        (7, _) => "G",
+        (8, true) => "Ab",
+        (8, false) => "G#",
+        (9, _) => "A",
+        (10, true) => "Bb",
+        (10, false) => "A#",
+        (11, _) => "B",
+        _ => "C",
+    }
+}
+
 /// `encoding_rs` follows the WHATWG Encoding Standard, where TIS-620 is
 /// unified into `WINDOWS_874` (a strict superset), so one decode covers both
 /// required Thai legacy encodings.
@@ -460,6 +529,18 @@ mod tests {
             note_on_keys(&song),
             vec![(0, 55), (0, 119), (0, 0), (9, 60)]
         );
+    }
+
+    #[test]
+    fn transposed_key_name_transposes_major_and_minor() {
+        assert_eq!(transposed_key_name("Eb", 2), "F");
+        assert_eq!(transposed_key_name("Gm", -3), "Em");
+    }
+
+    #[test]
+    fn transposed_key_name_falls_back_for_unparseable_input() {
+        assert_eq!(transposed_key_name("???", 2), "??? (+2)");
+        assert_eq!(transposed_key_name("N/A", -1), "N/A (-1)");
     }
 
     #[test]

@@ -59,6 +59,7 @@ pub struct SoundFontSynth {
     left: Vec<f32>,
     right: Vec<f32>,
     max_block_frames: usize,
+    used_original_bytes: bool,
 }
 
 impl SoundFontSynth {
@@ -104,7 +105,8 @@ impl SoundFontSynth {
             ));
         }
 
-        let midi_file = Arc::new(parse_transformed_or_original(song)?);
+        let (midi_file, used_original_bytes) = parse_transformed_or_original(song)?;
+        let midi_file = Arc::new(midi_file);
 
         let settings = SynthesizerSettings::new(sample_rate);
         let synthesizer = Synthesizer::new(sound_font, &settings)
@@ -118,7 +120,13 @@ impl SoundFontSynth {
             left: vec![0.0; max_block_frames],
             right: vec![0.0; max_block_frames],
             max_block_frames,
+            used_original_bytes,
         })
+    }
+
+    /// Whether playback fell back to the original, untransformed MIDI bytes.
+    pub fn used_original_bytes(&self) -> bool {
+        self.used_original_bytes
     }
 
     /// Immediately stops this song and resets the synthesizer's controller
@@ -175,16 +183,18 @@ fn serialize_song(song: &kuma_midi::Song) -> Result<Vec<u8>, SynthError> {
 /// already have been accepted once (by `kuma_midi::load`'s `midly::Smf::parse`
 /// call), but RustySynth's own, independent parser is tried on it too rather
 /// than assumed to succeed.
-fn parse_transformed_or_original(song: &kuma_midi::Song) -> Result<MidiFile, SynthError> {
+fn parse_transformed_or_original(song: &kuma_midi::Song) -> Result<(MidiFile, bool), SynthError> {
     if let Ok(serialized) = serialize_song(song) {
         let mut reader = serialized.as_slice();
         if let Ok(midi_file) = MidiFile::new(&mut reader) {
-            return Ok(midi_file);
+            return Ok((midi_file, false));
         }
     }
 
     let mut reader = song.original.as_slice();
-    MidiFile::new(&mut reader).map_err(|error| SynthError::MidiFile(format!("{error:?}")))
+    MidiFile::new(&mut reader)
+        .map(|midi_file| (midi_file, true))
+        .map_err(|error| SynthError::MidiFile(format!("{error:?}")))
 }
 
 #[cfg(test)]

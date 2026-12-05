@@ -18,11 +18,13 @@ pub struct Line {
 
 #[derive(Serialize)]
 pub struct NowPlaying {
-    title: String,
-    artist: String,
-    key: String,
-    duration: f64,
-    lines: Vec<Line>,
+    pub(crate) title: String,
+    pub(crate) artist: String,
+    pub(crate) key: String,
+    pub(crate) duration: f64,
+    pub(crate) lines: Vec<Line>,
+    pub(crate) pitch: i32,
+    pub(crate) pitch_applied: bool,
 }
 
 /// Maps SMF ticks to seconds using every tempo event in the file.
@@ -65,7 +67,7 @@ impl TempoMap {
     }
 }
 
-pub(crate) fn now_playing(ncn: &NcnSong) -> Result<NowPlaying, String> {
+pub(crate) fn now_playing(ncn: &NcnSong, pitch: i32, pitch_applied: bool) -> Result<NowPlaying, String> {
     let tempo = TempoMap::new(&ncn.song)?;
     let mut clusters = ncn.song.lyrics.iter();
     let lines = ncn
@@ -101,9 +103,11 @@ pub(crate) fn now_playing(ncn: &NcnSong) -> Result<NowPlaying, String> {
     Ok(NowPlaying {
         title: ncn.title.clone(),
         artist: ncn.artist.clone(),
-        key: ncn.key.clone(),
+        key: kuma_midi::transposed_key_name(&ncn.key, pitch),
         duration: tempo.seconds(end_tick),
         lines,
+        pitch,
+        pitch_applied,
     })
 }
 
