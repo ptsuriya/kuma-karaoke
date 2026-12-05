@@ -13,12 +13,43 @@ fn ping() -> &'static str {
     "pong"
 }
 
+// A packaged build serves the frontend from the `tauri://localhost`
+// custom-protocol origin by default. The YouTube IFrame API's origin/
+// referrer check rejects embeds from that origin (surfaces as player
+// error 153), so the packaged build instead serves the same frontend
+// over a real `http://localhost:<port>` origin via tauri-plugin-localhost.
+// Dev mode is unaffected: it keeps using Vite's dev server origin.
+#[cfg(not(debug_assertions))]
+const LOCALHOST_PORT: u16 = 9527;
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    #[allow(unused_mut)]
+    let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_http::init())
-        .manage(player::Player::default())
+        .manage(player::Player::default());
+
+    #[cfg(not(debug_assertions))]
+    {
+        builder = builder.plugin(tauri_plugin_localhost::Builder::new(LOCALHOST_PORT).build());
+    }
+
+    builder
+        .setup(|app| {
+            #[cfg(debug_assertions)]
+            let url = "http://localhost:1420".parse().expect("valid url");
+            #[cfg(not(debug_assertions))]
+            let url = format!("http://localhost:{LOCALHOST_PORT}")
+                .parse()
+                .expect("valid url");
+
+            tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::External(url))
+                .title("KUMA Karaoke")
+                .inner_size(1280.0, 800.0)
+                .build()?;
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             ping,
             player::defaults,

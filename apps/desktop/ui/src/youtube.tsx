@@ -72,7 +72,10 @@ export function YouTubeScreen(props: {
           videoId: props.videoId,
           width: "100%",
           height: "100%",
-          playerVars: { autoplay: 1, rel: 0 },
+          // origin must match the page's real origin for the IFrame API's
+          // postMessage validation to pass (error 153 otherwise) — now a
+          // real http://localhost:<port> in both dev and packaged builds.
+          playerVars: { autoplay: 1, rel: 0, origin: window.location.origin },
           events: {
             onStateChange: (event: { data: number }) => {
               if (event.data === 0) handlers.current.onEnded();

@@ -29,6 +29,7 @@ kuma-audio = { path = "../../../crates/kuma-audio" }
 kuma-midi = { path = "../../../crates/kuma-midi" }
 kuma-synth = { path = "../../../crates/kuma-synth" }
 tauri-plugin-http = "2.10.0"
+tauri-plugin-localhost = "2.4.0"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
