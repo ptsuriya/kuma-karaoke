@@ -11,6 +11,38 @@
 > rewritten to match; treat the original all-Supabase S01-S03 as
 > historical context for the Public Relay's schema only.
 
+> **2026-12-05 update - event scope cut:** confirmed with the user. Event
+> is **2026-12-25**. Only two media sources are actually used:
+> **MIDI karaoke files** (Extreme Karaoke-style: `.mid` + a lyric/timing
+> file, format TBD pending a sample) and **YouTube** (via the official
+> IFrame API). `local_audio` and `local_video` stay in the protocol enum
+> for forward-compat but get **no adapter, no DSP, no transition logic**
+> this event. Cut from scope entirely unless the user asks otherwise:
+> - Signalsmith Stretch (pitch/tempo DSP) - MIDI pitch/tempo need no DSP,
+>   just transposing note-on/off events (skip channel 10 / index 9, the
+>   drum channel) and scaling tempo meta-events; YouTube has no pitch
+>   control via the official IFrame API at all - disable pitch adjust in
+>   the UI for `mediaSource: "youtube"` and reject non-zero `pitchAdj` for
+>   it server-side (Laravel `SubmitSongRequestRequest`).
+> - Essentia, AI stem separation (demucs/vocal-remover), pitch
+>   detection (basic-pitch/crepe/aubio) - no local_audio/video pipeline
+>   to feed them.
+> - DJ BeatMix, Smooth Mix (beat-sync), Live Band Transition, Ambient
+>   Bridge transition modes - only Gapless/SmartNonstop apply to
+>   MIDI<->MIDI; MIDI<->YouTube is a volume-ramp handoff via the IFrame
+>   API's `setVolume`, with accurate (not gapless) status shown per
+>   amendment section on honesty about network-media guarantees.
+> - Judge/scoring UI and logic, unless the user asks for it before the
+>   event.
+> Promoted to the critical path (no longer "before the event, do it
+> later"): Laravel's `PATCH .../requests/{id}` must stop trusting an
+> unauthenticated `actor` body field - issue a host/admin token at
+> session creation and check it in middleware, since a body field must
+> never grant authority. Also: outside guests need a song catalog to
+> pick from, and the Public Relay is write-only by design - ship the
+> catalog as static JSON alongside the Vercel relay page (metadata only,
+> per guardrail 3).
+
 # KUMA Karaoke Studio: Implementation Plan (Phase 0 and the start of Phase 1)
 
 Repo: `kuma-karaoke` (GitHub: `ptsuriya/kuma-karaoke`). It currently holds
