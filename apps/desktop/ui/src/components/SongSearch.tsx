@@ -1,31 +1,144 @@
-import type { SongEntry } from "../useQueue";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import type { QueueItem, SongEntry } from "../useQueue";
+import { youtubeId } from "../youtube";
+
+type YtResult = { videoId: string; title: string; channel: string };
+type YtCache = { at: number; results: YtResult[] };
+
+const ytCache = new Map<string, YtCache>();
+const YT_TTL_MS = 10 * 60 * 1000;
+
+// The API returns titles with HTML entities.
+const decode = (text: string) =>
+  new DOMParser().parseFromString(text, "text/html").documentElement
+    .textContent ?? text;
+
+async function searchYouTube(query: string, key: string): Promise<YtResult[]> {
+  const params = new URLSearchParams({
+    part: "snippet",
+    type: "video",
+    videoEmbeddable: "true",
+    maxResults: "10",
+    q: query,
+  });
+  const response = await fetch(
+    `https://www.googleapis.com/youtube/v3/search?${params}`,
+    { headers: { "X-goog-api-key": key } },
+  );
+  const body = await response.json();
+  if (!response.ok) throw new Error(body.error?.message ?? response.statusText);
+  return body.items.map(
+    (item: {
+      id: { videoId: string };
+      snippet: { title: string; channelTitle: string };
+    }) => ({
+      videoId: item.id.videoId,
+      title: decode(item.snippet.title),
+      channel: decode(item.snippet.channelTitle),
+    }),
+  );
+}
 
 export function SongSearch(props: {
-  tab: "songs" | "youtube" | "settings";
+  tab: "songs" | "settings";
   songs: SongEntry[];
   filter: string;
   setFilter: (value: string) => void;
   busy: boolean;
   onPlay: (song: SongEntry) => void;
-  onReserve: (song: SongEntry) => void;
+  onReserve: (item: QueueItem) => void;
 }) {
   const { tab, songs, filter, setFilter, busy, onPlay, onReserve } = props;
-  const needle = filter.trim().toLowerCase();
-  const shown = songs.filter((song) =>
-    `${song.id} ${song.title} ${song.artist}`.toLowerCase().includes(needle),
-  );
+  const deferred = useDeferredValue(filter);
+  const needle = deferred.trim().toLowerCase();
+  const shown = useMemo(() => {
+    if (!needle) return songs.slice(0, 200);
+    const out: SongEntry[] = [];
+    for (const song of songs) {
+      if (`${song.id} ${song.title} ${song.artist}`.toLowerCase().includes(needle)) {
+        out.push(song);
+        if (out.length >= 200) break;
+      }
+    }
+    return out;
+  }, [songs, needle]);
+
+  const [ytKey, setYtKey] = useState(() => localStorage.getItem("youtubeKey") ?? "");
+  const [ytResults, setYtResults] = useState<YtResult[]>([]);
+  const [ytStatus, setYtStatus] = useState("");
+  const [ytBusy, setYtBusy] = useState(false);
+  const [ytQuery, setYtQuery] = useState("");
+  const [link, setLink] = useState("");
+  const [linkTitle, setLinkTitle] = useState("");
+  useEffect(() => localStorage.setItem("youtubeKey", ytKey), [ytKey]);
+
+  async function runYouTubeSearch() {
+    const query = filter.trim();
+    if (ytBusy || query.length < 2) return;
+    if (!ytKey.trim()) {
+      setYtStatus("ใส่ YouTube Data API key ก่อน");
+      return;
+    }
+    const cached = ytCache.get(query);
+    if (cached && Date.now() - cached.at < YT_TTL_MS) {
+      setYtResults(cached.results);
+      setYtQuery(query);
+      setYtStatus(cached.results.length ? "" : "ไม่พบคลิป");
+      return;
+    }
+    setYtBusy(true);
+    setYtStatus("กำลังค้นหา...");
+    try {
+      // Every search costs quota, so it only runs on submit/button.
+      const found = await searchYouTube(`${query} คาราโอเกะ`, ytKey.trim());
+      ytCache.set(query, { at: Date.now(), results: found });
+      setYtResults(found);
+      setYtQuery(query);
+      setYtStatus(found.length ? "" : "ไม่พบคลิป");
+    } catch (error) {
+      setYtStatus(`ค้นหาไม่ได้: ${error}`);
+    } finally {
+      setYtBusy(false);
+    }
+  }
+
+  function reserveLink() {
+    const videoId = youtubeId(link);
+    if (!videoId) {
+      setYtStatus("ลิงก์ YouTube ไม่ถูกต้อง");
+      return;
+    }
+    onReserve({ kind: "youtube", videoId, title: linkTitle.trim() || videoId });
+    setLink("");
+    setLinkTitle("");
+    setYtStatus(`จองแล้ว: ${linkTitle.trim() || videoId}`);
+  }
 
   return (
     <section className="panel" hidden={tab !== "songs"}>
-      <input
-        className="search"
-        placeholder="ค้นหาชื่อเพลง นักร้อง หรือรหัส"
-        value={filter}
-        onChange={(e) => setFilter(e.target.value)}
-      />
+      <form
+        className="search-row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void runYouTubeSearch();
+        }}
+      >
+        <input
+          className="search"
+          placeholder="ค้นหาชื่อเพลง นักร้อง หรือรหัส"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+        />
+        <button type="submit" disabled={ytBusy || filter.trim().length < 2}>
+          ค้นหาใน YouTube ด้วย
+        </button>
+      </form>
+
+      <h3>เพลงในเครื่อง</h3>
       <ul className="songs">
         {shown.map((song) => (
           <li key={`${song.folder}/${song.id}`}>
+            <span className="badge midi">MIDI</span>
             <span>
               <strong>{song.title}</strong>
               <small>
@@ -43,13 +156,60 @@ export function SongSearch(props: {
             <button
               type="button"
               className="primary"
-              onClick={() => onReserve(song)}
+              onClick={() => onReserve({ kind: "midi", ...song })}
             >
               จอง
             </button>
           </li>
         ))}
       </ul>
+
+      <h3>YouTube{ytQuery ? `: ${ytQuery}` : ""}</h3>
+      <details>
+        <summary>YouTube Data API key (ใส่ครั้งเดียว)</summary>
+        <input
+          type="password"
+          aria-label="YouTube Data API key"
+          value={ytKey}
+          onChange={(e) => setYtKey(e.target.value)}
+        />
+      </details>
+      <p className="hint">{ytStatus || "กด Enter หรือปุ่มด้านบนเพื่อค้นหา YouTube"}</p>
+      <ul className="songs">
+        {ytResults.map((result) => (
+          <li key={result.videoId}>
+            <span className="badge yt">YouTube</span>
+            <span>
+              <strong>{result.title}</strong>
+              <small>{result.channel}</small>
+            </span>
+            <button
+              type="button"
+              className="primary"
+              onClick={() => onReserve({ kind: "youtube", videoId: result.videoId, title: result.title })}
+            >
+              จอง
+            </button>
+          </li>
+        ))}
+      </ul>
+
+      <h3>หรือวางลิงก์</h3>
+      <div className="link-row">
+        <input
+          placeholder="วางลิงก์ YouTube"
+          value={link}
+          onChange={(e) => setLink(e.target.value)}
+        />
+        <input
+          placeholder="ชื่อเพลง (ไม่ใส่ก็ได้)"
+          value={linkTitle}
+          onChange={(e) => setLinkTitle(e.target.value)}
+        />
+        <button type="button" onClick={reserveLink}>
+          + จองคลิปนี้
+        </button>
+      </div>
     </section>
   );
 }

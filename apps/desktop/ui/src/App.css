@@ -60,16 +60,22 @@ ol, ul { list-style: none; margin: 0; padding: 0; }
 .queue li b { color: var(--sung); width: 20px; text-align: right; }
 .queue li span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .queue li button { padding: 2px 8px; }
-nav { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 8px 12px; }
+nav { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; padding: 8px 12px; }
 nav button { padding: 6px; }
 nav button.active { background: #3a2b6e; border-color: var(--accent); }
 .panel { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 8px; padding: 0 12px 12px; }
 .panel > * { flex: none; }
+.search-row { display: flex; gap: 6px; position: sticky; top: 0; z-index: 1; background: var(--panel); padding: 2px 0; }
+.search-row .search { flex: 1; position: static; }
 .search { position: sticky; top: 0; z-index: 1; }
 .songs li { display: flex; align-items: center; gap: 6px; padding: 7px 0; border-bottom: 1px solid var(--line); }
 .songs li > span { flex: 1; min-width: 0; order: 0; }
 .songs li strong, .songs li small { display: block; overflow-wrap: anywhere; }
 .songs li small { color: var(--muted); }
+.badge { flex: none; font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.badge.midi { color: #9fd3ff; border-color: #2a4a66; }
+.badge.yt { color: #ff9fba; border-color: #5a2340; }
+.link-row { display: grid; gap: 6px; }
 form { display: flex; gap: 6px; }
 details input { margin-top: 6px; }
 label { display: grid; gap: 4px; color: var(--muted); font-size: 14px; }

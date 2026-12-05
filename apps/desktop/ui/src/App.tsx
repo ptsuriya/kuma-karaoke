@@ -4,7 +4,6 @@ import { NowPlayingView, type NowPlaying } from "./components/NowPlayingView";
 import { QueuePanel } from "./components/QueuePanel";
 import { SongSearch } from "./components/SongSearch";
 import { useQueue, type QueueItem, type SongEntry } from "./useQueue";
-import { YouTubeSearch } from "./youtubeSearch";
 import "./App.css";
 
 function useStored(name: string) {
@@ -73,11 +72,6 @@ function App() {
     updateQueue,
     next,
     reserve,
-    reserveLink,
-    link,
-    setLink,
-    linkTitle,
-    setLinkTitle,
   } = useQueue({
     playing: !!playing,
     video: !!video,
@@ -150,7 +144,7 @@ function App() {
     }
   }
 
-  const [tab, setTab] = useState<"songs" | "youtube" | "settings">("songs");
+  const [tab, setTab] = useState<"songs" | "settings">("songs");
   const [full, setFull] = useState(false);
 
   const upNext = queue[0];
@@ -181,7 +175,6 @@ function App() {
           {(
             [
               ["songs", `♪ เพลง (${songs.length})`],
-              ["youtube", "▶ YouTube"],
               ["settings", "⚙ ตั้งค่า"],
             ] as const
           ).map(([id, text]) => (
@@ -203,30 +196,8 @@ function App() {
           setFilter={setFilter}
           busy={busy}
           onPlay={(song) => play({ kind: "midi", ...song })}
-          onReserve={(song) => reserve({ kind: "midi", ...song })}
+          onReserve={reserve}
         />
-
-        <section className="panel" hidden={tab !== "youtube"}>
-          <YouTubeSearch
-            onPick={(videoId, title) =>
-              reserve({ kind: "youtube", videoId, title })
-            }
-          />
-          <h3>หรือวางลิงก์</h3>
-          <input
-            placeholder="วางลิงก์ YouTube"
-            value={link}
-            onChange={(e) => setLink(e.target.value)}
-          />
-          <input
-            placeholder="ชื่อเพลง (ไม่ใส่ก็ได้)"
-            value={linkTitle}
-            onChange={(e) => setLinkTitle(e.target.value)}
-          />
-          <button type="button" onClick={reserveLink}>
-            + จองคลิปนี้
-          </button>
-        </section>
 
         <section className="panel" hidden={tab !== "settings"}>
           <label>
