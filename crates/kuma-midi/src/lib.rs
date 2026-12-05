@@ -29,22 +29,18 @@ pub struct Song {
 }
 
 /// Errors raised while loading a karaoke MIDI file.
+///
+/// Lyric decoding is never a load error (see [`collect_lyrics`]): only a
+/// malformed SMF container itself can fail [`load`].
 #[derive(Debug)]
 pub enum MidiError {
     InvalidSmf(String),
-    InvalidLyricEncoding { tick: u32 },
 }
 
 impl fmt::Display for MidiError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidSmf(message) => write!(formatter, "invalid Standard MIDI File: {message}"),
-            Self::InvalidLyricEncoding { tick } => {
-                write!(
-                    formatter,
-                    "lyric at tick {tick} is not valid UTF-8 or Windows-874/TIS-620"
-                )
-            }
         }
     }
 }
@@ -52,21 +48,25 @@ impl fmt::Display for MidiError {
 impl Error for MidiError {}
 
 #[derive(Debug)]
-struct RawLyric {
+struct RawLyric<'a> {
     tick: u32,
-    text: String,
+    bytes: &'a [u8],
     is_lyric: bool,
 }
 
 /// Loads an SMF (`.mid` or `.kar`) and extracts its timed karaoke lyrics.
 ///
 /// Lyric meta events take precedence over generic text meta events at the same
-/// tick. `encoding_rs` follows the WHATWG Encoding Standard, where TIS-620 is
-/// unified into `WINDOWS_874`; Windows-874 is a strict superset of TIS-620, so
-/// one strict decode covers both required Thai legacy encodings.
+/// tick. Every lyric/text byte string in the file is decoded with the SAME
+/// encoding, chosen once for the whole file (see [`detect_encoding`]): trying
+/// UTF-8 independently per syllable is unsound, because a short Thai
+/// TIS-620/Windows-874 byte sequence can easily happen to also be valid
+/// (but wrong) UTF-8 - for example the syllable "สด" is `CA B4` in
+/// TIS-620/Windows-874, which UTF-8 would decode as the single wrong
+/// codepoint U+02B4 instead of raising an error.
 pub fn load(bytes: &[u8]) -> Result<Song, MidiError> {
     let smf = Smf::parse(bytes).map_err(|error| MidiError::InvalidSmf(format!("{error:?}")))?;
-    let lyrics = collect_lyrics(&smf)?;
+    let lyrics = collect_lyrics(&smf);
 
     Ok(Song {
         smf: smf.make_static(),
@@ -74,7 +74,48 @@ pub fn load(bytes: &[u8]) -> Result<Song, MidiError> {
     })
 }
 
-fn collect_lyrics(smf: &Smf<'_>) -> Result<Vec<LyricEvent>, MidiError> {
+/// `encoding_rs` follows the WHATWG Encoding Standard, where TIS-620 is
+/// unified into `WINDOWS_874` (a strict superset), so one decode covers both
+/// required Thai legacy encodings.
+///
+/// Byte-validity alone cannot choose between UTF-8 and Windows-874/TIS-620: a
+/// short TIS-620 byte pair can coincidentally also be a valid (but wrong)
+/// UTF-8 sequence - for example "สด" is the TIS-620 pair `CA B4`, which UTF-8
+/// also accepts as the single codepoint U+02B4. So a file is only treated as
+/// UTF-8 if decoding it that way is both valid AND produces at least one
+/// Thai-block codepoint (U+0E00..=U+0E7F) somewhere - genuine UTF-8-encoded
+/// Thai text always uses 3-byte sequences that land in that block, whereas a
+/// TIS-620 file misread as UTF-8 never does (its bytes are single Thai
+/// characters, which only ever coincide with UTF-8's 1- or 2-byte forms). A
+/// file with no non-ASCII bytes at all (plain English metadata) is UTF-8
+/// trivially, since ASCII is a subset of both candidate encodings.
+fn detect_encoding(raw_texts: &[&[u8]]) -> &'static encoding_rs::Encoding {
+    if raw_texts.iter().all(|bytes| bytes.is_ascii()) {
+        return encoding_rs::UTF_8;
+    }
+
+    let decoded: Option<Vec<&str>> = raw_texts
+        .iter()
+        .map(|bytes| std::str::from_utf8(bytes).ok())
+        .collect();
+    let all_valid_utf8_with_a_thai_codepoint = decoded.is_some_and(|texts| {
+        texts
+            .iter()
+            .any(|text| text.chars().any(|ch| ('\u{0E00}'..='\u{0E7F}').contains(&ch)))
+    });
+
+    if all_valid_utf8_with_a_thai_codepoint {
+        encoding_rs::UTF_8
+    } else {
+        WINDOWS_874
+    }
+}
+
+/// Lyrics are cosmetic, not safety- or security-critical, so a malformed or
+/// unexpectedly-encoded byte string never fails the whole song: it is decoded
+/// lossily (replacement characters) rather than rejected. One bad copyright
+/// string must not make an otherwise-playable song unloadable.
+fn collect_lyrics(smf: &Smf<'_>) -> Vec<LyricEvent> {
     let mut raw_lyrics = Vec::new();
 
     for track in &smf.tracks {
@@ -89,11 +130,14 @@ fn collect_lyrics(smf: &Smf<'_>) -> Result<Vec<LyricEvent>, MidiError> {
 
             raw_lyrics.push(RawLyric {
                 tick,
-                text: decode_lyric(bytes, tick)?,
+                bytes,
                 is_lyric,
             });
         }
     }
+
+    let all_bytes: Vec<&[u8]> = raw_lyrics.iter().map(|event| event.bytes).collect();
+    let encoding = detect_encoding(&all_bytes);
 
     raw_lyrics.sort_by_key(|event| event.tick);
     let mut lyric_ticks: Vec<u32> = raw_lyrics
@@ -103,25 +147,14 @@ fn collect_lyrics(smf: &Smf<'_>) -> Result<Vec<LyricEvent>, MidiError> {
         .collect();
     lyric_ticks.dedup();
 
-    Ok(raw_lyrics
+    raw_lyrics
         .into_iter()
         .filter(|event| event.is_lyric || lyric_ticks.binary_search(&event.tick).is_err())
         .map(|event| LyricEvent {
             tick: event.tick,
-            text: event.text,
+            text: encoding.decode(event.bytes).0.into_owned(),
         })
-        .collect())
-}
-
-fn decode_lyric(bytes: &[u8], tick: u32) -> Result<String, MidiError> {
-    if let Ok(text) = std::str::from_utf8(bytes) {
-        return Ok(text.to_owned());
-    }
-
-    WINDOWS_874
-        .decode_without_bom_handling_and_without_replacement(bytes)
-        .map(|text| text.into_owned())
-        .ok_or(MidiError::InvalidLyricEncoding { tick })
+        .collect()
 }
 
 /// Transposes note-on and note-off events, excluding MIDI channel 10.
@@ -149,15 +182,43 @@ pub fn transpose(song: &mut Song, semitones: i32) {
     }
 }
 
+/// The MIDI-standard default of 120 BPM (500,000 microseconds per quarter
+/// note), used when a file has no explicit tempo event at all. Without this,
+/// a file with no tempo event would silently ignore `tempoAdj` entirely,
+/// since there would be nothing to scale.
+const DEFAULT_TEMPO_US_PER_QUARTER: u32 = 500_000;
+
 /// Scales SMF tempo meta events. A factor above one makes playback faster.
 ///
 /// The public request protocol permits only `0.5..=2.0`; non-finite factors
-/// are ignored and finite out-of-range values are clamped to that range.
+/// are ignored and finite out-of-range values are clamped to that range. If
+/// `song` has no tempo event at all, a MIDI-default tempo event is inserted
+/// at the start of its first track before scaling, so `tempoAdj` is never
+/// silently a no-op.
 pub fn scale_tempo(song: &mut Song, factor: f64) {
     if !factor.is_finite() {
         return;
     }
     let factor = factor.clamp(0.5, 2.0);
+
+    let has_tempo_event = song.smf.tracks.iter().any(|track| {
+        track
+            .iter()
+            .any(|event| matches!(event.kind, TrackEventKind::Meta(MetaMessage::Tempo(_))))
+    });
+    if !has_tempo_event {
+        if let Some(first_track) = song.smf.tracks.first_mut() {
+            first_track.insert(
+                0,
+                midly::TrackEvent {
+                    delta: midly::num::u28::new(0),
+                    kind: TrackEventKind::Meta(MetaMessage::Tempo(u24::new(
+                        DEFAULT_TEMPO_US_PER_QUARTER,
+                    ))),
+                },
+            );
+        }
+    }
 
     for track in &mut song.smf.tracks {
         for event in track {
@@ -393,6 +454,60 @@ mod tests {
         scale_tempo(&mut song, 2.0);
 
         assert_eq!(tempos(&song), vec![250_000]);
+    }
+
+    #[test]
+    fn scale_tempo_inserts_a_default_tempo_event_when_none_exists() {
+        let smf = Smf {
+            header: Header::new(Format::SingleTrack, Timing::Metrical(u15::new(480))),
+            tracks: vec![vec![TrackEvent {
+                delta: u28::new(0),
+                kind: TrackEventKind::Meta(MetaMessage::EndOfTrack),
+            }]],
+        };
+        let mut bytes = Vec::new();
+        smf.write_std(&mut bytes).expect("fixture writes");
+        let mut song = load(&bytes).expect("fixture loads");
+
+        scale_tempo(&mut song, 2.0);
+
+        assert_eq!(tempos(&song), vec![250_000]);
+    }
+
+    #[test]
+    fn load_decodes_a_file_as_one_consistent_encoding_not_per_event() {
+        // "สด" in TIS-620/Windows-874 is the byte pair CA B4. That pair also
+        // happens to be a valid (but wrong) 2-byte UTF-8 sequence for U+02B4,
+        // so a per-event "try UTF-8 first" decode would silently corrupt this
+        // syllable even though the rest of the file is Windows-874. Deciding
+        // the encoding once for the whole file, from every lyric/text byte
+        // string together, avoids that: the "fallback" event's bytes below
+        // are invalid UTF-8, so the whole file - "สด" included - is decoded
+        // as Windows-874.
+        const THAI_SOD_TIS_620: &[u8] = b"\xCA\xB4";
+        let smf = Smf {
+            header: Header::new(Format::SingleTrack, Timing::Metrical(u15::new(480))),
+            tracks: vec![vec![
+                TrackEvent {
+                    delta: u28::new(0),
+                    kind: TrackEventKind::Meta(MetaMessage::Text(b"fallback")),
+                },
+                TrackEvent {
+                    delta: u28::new(0),
+                    kind: TrackEventKind::Meta(MetaMessage::Lyric(THAI_SOD_TIS_620)),
+                },
+                TrackEvent {
+                    delta: u28::new(0),
+                    kind: TrackEventKind::Meta(MetaMessage::EndOfTrack),
+                },
+            ]],
+        };
+        let mut bytes = Vec::new();
+        smf.write_std(&mut bytes).expect("fixture writes");
+
+        let song = load(&bytes).expect("fixture loads");
+
+        assert_eq!(song.lyrics, vec![LyricEvent { tick: 0, text: "สด".to_owned() }]);
     }
 
     #[test]
