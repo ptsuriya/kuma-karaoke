@@ -25,3 +25,4 @@ target/
 
 # OS / editor
 .DS_Store
+apps/backend-laravel/public/guest/

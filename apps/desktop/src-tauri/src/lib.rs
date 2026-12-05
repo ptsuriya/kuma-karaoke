@@ -17,6 +17,7 @@ fn ping() -> &'static str {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_http::init())
         .manage(player::Player::default())
         .invoke_handler(tauri::generate_handler![
             ping,

@@ -525,6 +525,31 @@ mod tests {
         for (message, count) in failures.iter().take(20) {
             println!("{count:>6}  {message}");
         }
+        // One-off diagnostic: bucket the "cursor file has A values, but
+        // lyrics require B" failures by delta (B - A), to see whether most
+        // are "missing exactly the final value" (delta 1, likely a real bug
+        // still worth fixing) versus a genuinely different sub-format
+        // (larger deltas).
+        let mut by_delta: std::collections::HashMap<i64, usize> = std::collections::HashMap::new();
+        let mut other = 0usize;
+        for (message, count) in &failures {
+            if let Some(rest) = message.strip_prefix("invalid NCN data: cursor file has ") {
+                let mut parts = rest.split(" values, but lyrics require ");
+                match (parts.next().and_then(|a| a.parse::<i64>().ok()), parts.next().and_then(|b| b.parse::<i64>().ok())) {
+                    (Some(a), Some(b)) => *by_delta.entry(b - a).or_insert(0) += count,
+                    _ => other += count,
+                }
+            } else {
+                other += count;
+            }
+        }
+        let mut by_delta: Vec<_> = by_delta.into_iter().collect();
+        by_delta.sort_by_key(|(delta, _)| *delta);
+        println!("--- cursor-shortfall failures by delta (required - available) ---");
+        for (delta, count) in &by_delta {
+            println!("delta {delta:>4}: {count:>6} songs");
+        }
+        println!("other failure kinds: {other}");
     }
 
     /// Local check with real files: set KUMA_NCN_ROOT and KUMA_SOUNDFONT,
