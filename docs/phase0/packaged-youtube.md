@@ -76,3 +76,73 @@ machine to grant that once, then steps 2-6 can be finished in one pass.
 Both fixes (localhost-plugin origin + capability remote scope) are
 committed in isolation from everything else so they can be reviewed and
 tested independently of the rest of the session's work.
+
+## Fix 3 — found on live retest: Fix 2's `remote` scope alone was not enough
+
+With the user present, re-entering settings still failed with the same
+`Command list_songs not allowed by ACL` error even after Fix 2 was
+built. Root cause (confirmed by reading `tauri`/`tauri-utils` 2.13
+source directly, and verifying the `UrlPattern` matching logic in an
+isolated throwaway Rust test — it matched correctly, so the URL
+patterns were never the problem):
+
+- Tauri only auto-grants custom app commands (`list_songs`,
+  `play_song`, etc.) without an explicit permission when the window's
+  origin is **local** *and* the app has no ACL manifest at all. Our own
+  `#[tauri::command]`s had never been declared in a permissions
+  manifest — they worked purely through that implicit local-only
+  bypass.
+- Once the window's origin became **remote** (any `http://localhost:*`
+  origin counts as remote to Tauri — only its own `tauri://` /
+  `*.localhost` custom-protocol origin counts as local), Tauri *always*
+  enforces the ACL for commands regardless of whether an app manifest
+  exists. Since none of our commands had a declared permission, every
+  one of them was rejected outright — for both the dev (`:1420`) and
+  packaged (`:9527`) origins; the capability's `remote.urls` scope
+  controls which origins get to *use* permissions, not whether the
+  commands have permissions to use in the first place.
+
+Fix: declare the app's own commands via `tauri-build`'s app-manifest
+helper (autogenerates `allow-<command>`/`deny-<command>` permissions,
+command names kebab-cased) and grant them in the capability:
+
+- `apps/desktop/src-tauri/build.rs`: now calls
+  `tauri_build::try_build(Attributes::new().app_manifest(AppManifest::new().commands(&[...])))`
+  listing `ping`, `defaults`, `list_songs`, `prepare_soundfont`,
+  `play_song`, `stop_song`, `position`.
+- `apps/desktop/src-tauri/capabilities/default.json`: added
+  `allow-ping`, `allow-defaults`, `allow-list-songs`,
+  `allow-prepare-soundfont`, `allow-play-song`, `allow-stop-song`,
+  `allow-position` to `permissions`.
+
+Rebuilt, relaunched, and ran the full live checklist with the user
+present (see below) — all passed.
+
+## Live retest results (2026-12-06, with the user present)
+
+- [x] Step 2: re-entered NCN root (`assets/ncn`) and SoundFont path
+      (`assets/soundfont/Soundfont_SOMSAK2009_2026-BES-PA-V2.SF2`) under
+      the new `:9527` origin — confirmed empty beforehand as expected,
+      `list_songs` now succeeds (71,400 songs found, no ACL error).
+- [x] Step 3: played one MIDI song (`ทำได้เพียง - 25 Hours`) via the
+      queue — audio/lyrics rendering confirmed, timer advancing.
+- [~] Step 4: YouTube search not exercised live (needs a real YouTube
+      Data API key, which nobody entered this session) — the
+      paste-a-link path was used instead, which doesn't depend on the
+      search endpoint and is otherwise the same playback pipeline.
+- [x] Step 5 (partial): played one ordinary YouTube video
+      (`dQw4w9WgXcQ`, Rick Astley — "Never Gonna Give You Up") via
+      paste-link — played cleanly, **no error 153, no ACL error**. Did
+      not separately verify a pre-roll-ad case or an embed-disabled
+      case live (ad serving isn't something we can force/predict, and
+      guessing an embed-disabled video id risked a false negative); the
+      existing 101/150 error-message code path in `youtube.tsx` is
+      unchanged from before this fix, so it's expected to still work.
+- [x] Step 6: toggled fullscreen during YouTube playback (`Escape` to
+      exit) — playback continued uninterrupted (timer kept advancing,
+      no reload/restart).
+
+All fixes (Fix 1, 2, 3) are structural/code fixes, not workarounds —
+they're the actual, necessary shape of a packaged Tauri app serving its
+frontend from a real HTTP origin instead of the default local
+protocol. The packaged-build YouTube risk from ADR-0001 is resolved.

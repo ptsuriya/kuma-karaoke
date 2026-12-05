@@ -1,3 +1,18 @@
 fn main() {
-    tauri_build::build()
+    // Packaged builds serve the frontend over a real http:// origin (see
+    // lib.rs), which Tauri treats as "remote" and always enforces ACL on
+    // custom app commands for. Declare them here so `allow-<command>`
+    // permissions exist to grant in capabilities/default.json.
+    tauri_build::try_build(
+        tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(&[
+            "ping",
+            "defaults",
+            "list_songs",
+            "prepare_soundfont",
+            "play_song",
+            "stop_song",
+            "position",
+        ])),
+    )
+    .expect("failed to run tauri-build");
 }
