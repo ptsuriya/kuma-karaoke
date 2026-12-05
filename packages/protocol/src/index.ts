@@ -27,3 +27,22 @@ export type {
   Actor,
   IllegalTransitionReason,
 } from "./state-machine.js";
+
+export {
+  eventSchema,
+  ackByEventIdSchema,
+  ackBySeqSchema,
+  ackSchema,
+  commandSchema,
+  isStale,
+  dedupe,
+  nextCursor,
+} from "./sync.js";
+
+export type {
+  Event,
+  AckByEventId,
+  AckBySeq,
+  Ack,
+  Command,
+} from "./sync.js";
