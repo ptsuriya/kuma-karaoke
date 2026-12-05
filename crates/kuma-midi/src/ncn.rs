@@ -110,12 +110,12 @@ fn split_lyr_lines(lyr: &[u8]) -> Result<Vec<&[u8]>, MidiError> {
             "lyric file must contain title, artist, key, and separator lines".to_owned(),
         ));
     }
-    if !lines[3].is_empty() {
-        return Err(MidiError::InvalidNcn(
-            "lyric file line 4 must be blank".to_owned(),
-        ));
-    }
 
+    // Line 3 is a separator between the title/artist/key header and the
+    // lyric lines that follow it. Real files vary (an empty line, a lone
+    // ".", or something else entirely) - its content is never used for
+    // anything, so it is never validated, only skipped (lyric lines start
+    // at index 4 regardless of what line 3 contains).
     Ok(lines)
 }
 
@@ -126,11 +126,20 @@ fn decode_windows_874(bytes: &[u8]) -> String {
         .into_owned()
 }
 
+/// `0xFFFF` is NOT a universal end-of-data terminator to strip: surveying the
+/// real NCN library (see the `real_songs_parse` test in
+/// `apps/desktop/src-tauri/src/player.rs`) showed that the overwhelming
+/// majority of "cursor file has N values, but lyrics require N+1" failures
+/// were off by exactly one value, because the last lyric line's own end-tick
+/// is commonly encoded AS `0xFFFF` itself (meaning "holds to the very end of
+/// the song," not "stop reading here"). Treating every `0xFFFF` as a value
+/// to drop silently discarded that last required value. Any trailing
+/// garbage bytes beyond what a song's lyrics actually require are harmless
+/// either way, since the caller truncates to exactly `required_values`.
 #[allow(clippy::chunks_exact_to_as_chunks)]
 fn read_cursor_values(cur: &[u8]) -> Vec<u16> {
     cur.chunks_exact(2)
         .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-        .take_while(|value| *value != u16::MAX)
         .collect()
 }
 
@@ -327,13 +336,25 @@ K
     }
 
     #[test]
-    fn stops_at_terminator_ignores_odd_byte_and_extra_values() {
+    fn ignores_trailing_values_and_an_odd_byte_beyond_what_is_required() {
         let mut cur = cursor(&[1, 2, 99, u16::MAX, 7]);
         cur.push(0xAA);
         let loaded = load_ncn(&midi(120), b"T\nA\nK\n\nx", &cur).unwrap();
 
         assert_eq!(loaded.lines[0].char_ticks, vec![5]);
         assert_eq!(loaded.lines[0].end_tick, 10);
+    }
+
+    #[test]
+    fn a_final_0xffff_value_supplies_the_last_line_end_tick() {
+        // The real NCN library commonly encodes "this line holds until the
+        // very end of the song" as 0xFFFF in the last required cursor slot,
+        // rather than a timed value - it must not be read as a terminator
+        // and silently dropped, leaving the file one value short.
+        let loaded = load_ncn(&midi(120), b"T\nA\nK\n\nx", &cursor(&[1, u16::MAX])).unwrap();
+
+        assert_eq!(loaded.lines[0].char_ticks, vec![5]);
+        assert_eq!(loaded.lines[0].end_tick, scale_tick(u16::MAX, 120));
     }
 
     #[test]

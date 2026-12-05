@@ -30,6 +30,13 @@ pub struct LyricEvent {
 pub struct Song {
     pub smf: Smf<'static>,
     pub lyrics: Vec<LyricEvent>,
+    /// The exact bytes `load` was given, before any parsing. A rendering
+    /// backend can fall back to these when it cannot accept `smf` re-encoded
+    /// by `write_std` (see `kuma-synth`'s `SoundFontSynth::new`, which must
+    /// fall back for the small fraction of real-world files where rustysynth
+    /// and midly's own writer disagree on re-encoded bytes even though midly
+    /// itself can re-parse them).
+    pub original: Vec<u8>,
 }
 
 /// Errors raised while loading a karaoke MIDI file.
@@ -77,6 +84,7 @@ pub fn load(bytes: &[u8]) -> Result<Song, MidiError> {
     Ok(Song {
         smf: smf.make_static(),
         lyrics,
+        original: bytes.to_vec(),
     })
 }
 
