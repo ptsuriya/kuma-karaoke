@@ -142,8 +142,12 @@ begin
 end;
 $$;
 
--- Read path for the LAN backend. The only public read RPC on this schema, and
--- it requires a sessionId plus the last seq the caller already has.
+-- Read path for the LAN backend only. NOT exposed to anon/public: sessionId
+-- alone is not a secret (it rides in the QR join URL), so if PostgREST ever
+-- granted anon EXECUTE here, anyone with the QR code could read every event
+-- in that session. Only the Laravel backend calls this, authenticated with
+-- the project's service_role key held server-side (never in client code or
+-- this repo, per AGENTS.md guardrail 2).
 create or replace function karaoke.fetch_events_since(
   p_session_id uuid,
   p_since_seq  bigint
@@ -159,3 +163,21 @@ as $$
      and "seq" > p_since_seq
    order by "seq" asc;
 $$;
+
+-- Lock down the schema and both RPCs: Postgres grants EXECUTE on new
+-- functions to PUBLIC by default, which would otherwise make both of these
+-- reachable through PostgREST once the schema below is exposed in the API.
+revoke all on schema karaoke from public;
+grant usage on schema karaoke to anon, authenticated, service_role;
+
+revoke execute on function karaoke.submit_request(
+  uuid, uuid, text, text, text, integer, numeric, text
+) from public;
+grant execute on function karaoke.submit_request(
+  uuid, uuid, text, text, text, integer, numeric, text
+) to anon, authenticated;
+
+revoke execute on function karaoke.fetch_events_since(uuid, bigint) from public;
+revoke execute on function karaoke.fetch_events_since(uuid, bigint) from anon;
+revoke execute on function karaoke.fetch_events_since(uuid, bigint) from authenticated;
+grant execute on function karaoke.fetch_events_since(uuid, bigint) to service_role;

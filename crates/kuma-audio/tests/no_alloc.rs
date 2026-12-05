@@ -12,7 +12,7 @@ struct Constant(f32);
 
 impl Source for Constant {
     fn render(&mut self, out: &mut [f32], frames: usize) {
-        out[..frames].fill(self.0);
+        out[..frames * 2].fill(self.0);
     }
 }
 
@@ -28,7 +28,7 @@ fn process_does_not_allocate() {
     mixer.set_crossfade_curve(Curve::EqualPower);
     mixer.set_crossfade(0.75, 64);
 
-    let mut output = vec![0.0; 96];
+    let mut output = vec![0.0; 96 * 2];
     assert_no_alloc(|| {
         for _ in 0..8 {
             mixer.process(&mut output);

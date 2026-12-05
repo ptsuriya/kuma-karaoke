@@ -195,9 +195,27 @@ impl Deck {
         self.source = Some(Box::new(source));
     }
 
-    /// Removes the current source.
+    /// Removes the current source, dropping it in place.
+    ///
+    /// Call this only from a non-real-time thread (e.g. a control thread
+    /// reacting to a deck-finished event). Dropping a `Box<dyn Source>` can
+    /// deallocate, so calling this from inside the audio callback (from
+    /// [`Mixer::process`] or anything it calls) would violate the
+    /// no-alloc/no-lock/no-I-O rule for that thread. If a future deck
+    /// lifecycle needs to clear a source from the callback itself, use
+    /// [`Deck::take_source`] instead and hand the box to a non-real-time
+    /// cleanup thread (e.g. over an `rtrb` channel) rather than dropping it
+    /// here.
     pub fn clear_source(&mut self) {
         self.source = None;
+    }
+
+    /// Takes the current source out without dropping it, so the caller can
+    /// dispose of it off the real-time thread. Safe to call from the audio
+    /// callback itself, since it performs no allocation, lock, or I/O - it
+    /// only moves an existing `Box` out of `self.source`.
+    pub fn take_source(&mut self) -> Option<Box<dyn Source>> {
+        self.source.take()
     }
 
     /// Sets the deck gain, ramping over `ramp_frames` samples.
@@ -222,7 +240,7 @@ impl Default for Deck {
     }
 }
 
-/// A two-deck mono mixer with per-deck gain, master gain, and a crossfader.
+/// A two-deck stereo mixer with per-deck gain, master gain, and a crossfader.
 ///
 /// All buffers are allocated in [`Mixer::new`]. [`Mixer::process`] only performs
 /// arithmetic on caller-owned slices and internal scratch buffers: it does not
@@ -233,12 +251,14 @@ pub struct Mixer {
     deck_b: Deck,
     master: GainRamp,
     crossfade: Crossfade,
+    /// Interleaved stereo scratch, one per deck, each sized `max_block_frames * 2`.
     scratch: [Vec<f32>; 2],
     max_block_frames: usize,
 }
 
 impl Mixer {
-    /// Creates a mixer with scratch buffers sized for `max_block_frames`.
+    /// Creates a mixer with scratch buffers sized for `max_block_frames`
+    /// stereo frames.
     pub fn new(sample_rate: u32, max_block_frames: usize) -> Self {
         let sample_rate = sample_rate.max(1);
         let max_block_frames = max_block_frames.max(1);
@@ -248,7 +268,10 @@ impl Mixer {
             deck_b: Deck::new(),
             master: GainRamp::new(1.0, Curve::Linear),
             crossfade: Crossfade::new(),
-            scratch: [vec![0.0; max_block_frames], vec![0.0; max_block_frames]],
+            scratch: [
+                vec![0.0; max_block_frames * 2],
+                vec![0.0; max_block_frames * 2],
+            ],
             max_block_frames,
         }
     }
@@ -303,21 +326,25 @@ impl Mixer {
         self.crossfade.set_curve(curve);
     }
 
-    /// Renders mono samples into `out`, advancing all gain and crossfade ramps
-    /// by `out.len()` frames.
+    /// Renders interleaved stereo samples into `out` (length must be a
+    /// multiple of 2), advancing all gain and crossfade ramps by
+    /// `out.len() / 2` frames.
     pub fn process(&mut self, out: &mut [f32]) {
+        debug_assert_eq!(out.len() % 2, 0, "stereo output must have an even length");
         let mut offset = 0;
         while offset < out.len() {
-            let frames = (out.len() - offset).min(self.max_block_frames);
-            self.process_chunk(&mut out[offset..offset + frames], frames);
-            offset += frames;
+            let frames = ((out.len() - offset) / 2).min(self.max_block_frames);
+            let len = frames * 2;
+            self.process_chunk(&mut out[offset..offset + len], frames);
+            offset += len;
         }
     }
 
     fn process_chunk(&mut self, out: &mut [f32], frames: usize) {
+        let len = frames * 2;
         {
             let source = &mut self.deck_a.source;
-            let buffer = &mut self.scratch[0][..frames];
+            let buffer = &mut self.scratch[0][..len];
             match source {
                 Some(source) => source.render(buffer, frames),
                 None => buffer.fill(0.0),
@@ -325,7 +352,7 @@ impl Mixer {
         }
         {
             let source = &mut self.deck_b.source;
-            let buffer = &mut self.scratch[1][..frames];
+            let buffer = &mut self.scratch[1][..len];
             match source {
                 Some(source) => source.render(buffer, frames),
                 None => buffer.fill(0.0),
@@ -340,15 +367,18 @@ impl Mixer {
             scratch,
             ..
         } = self;
-        let a = &scratch[0][..frames];
-        let b = &scratch[1][..frames];
-        for (index, sample) in out.iter_mut().enumerate() {
+        let a = &scratch[0][..len];
+        let b = &scratch[1][..len];
+        for frame in 0..frames {
             let (gain_a, gain_b) = crossfade.next_weights();
             let deck_a_gain = deck_a.gain.next();
             let deck_b_gain = deck_b.gain.next();
             let master_gain = master.next();
-            *sample =
-                (a[index] * deck_a_gain * gain_a + b[index] * deck_b_gain * gain_b) * master_gain;
+            for channel in 0..2 {
+                let index = frame * 2 + channel;
+                out[index] = (a[index] * deck_a_gain * gain_a + b[index] * deck_b_gain * gain_b)
+                    * master_gain;
+            }
         }
     }
 }
@@ -370,7 +400,7 @@ mod tests {
 
     impl Source for Constant {
         fn render(&mut self, out: &mut [f32], frames: usize) {
-            out[..frames].fill(self.0);
+            out[..frames * 2].fill(self.0);
         }
     }
 
@@ -390,8 +420,10 @@ mod tests {
 
     impl Source for Sine {
         fn render(&mut self, out: &mut [f32], frames: usize) {
-            for sample in &mut out[..frames] {
-                *sample = self.phase.sin();
+            for frame in 0..frames {
+                let value = self.phase.sin();
+                out[frame * 2] = value;
+                out[frame * 2 + 1] = value;
                 self.phase += self.step;
                 if self.phase >= TAU {
                     self.phase -= TAU;
@@ -400,14 +432,21 @@ mod tests {
         }
     }
 
-    fn max_adjacent_step(samples: &[f32]) -> f32 {
-        samples
+    /// Largest step between same-channel samples in consecutive frames of an
+    /// interleaved stereo buffer (skips the intra-frame L/R pair).
+    #[allow(clippy::chunks_exact_to_as_chunks)]
+    fn max_adjacent_step(interleaved: &[f32]) -> f32 {
+        interleaved
+            .chunks_exact(2)
+            .map(|frame| frame[0])
+            .collect::<Vec<_>>()
             .windows(2)
             .map(|pair| (pair[1] - pair[0]).abs())
             .fold(0.0, f32::max)
     }
 
     #[test]
+    #[allow(clippy::chunks_exact_to_as_chunks)]
     fn equal_power_crossfade_holds_output_power_within_half_db() {
         const FADE_FRAMES: usize = 48_000;
         const WINDOW_FRAMES: usize = 4_800;
@@ -421,12 +460,12 @@ mod tests {
         mixer.set_crossfade_curve(Curve::EqualPower);
         mixer.set_crossfade(1.0, FADE_FRAMES as u32);
 
-        let mut output = vec![0.0; FADE_FRAMES];
+        let mut output = vec![0.0; FADE_FRAMES * 2];
         mixer.process(&mut output);
 
         let mut min_rms = f32::INFINITY;
         let mut max_rms: f32 = 0.0;
-        for window in output.chunks_exact(WINDOW_FRAMES) {
+        for window in output.chunks_exact(WINDOW_FRAMES * 2) {
             let mean_square =
                 window.iter().map(|sample| sample * sample).sum::<f32>() / window.len() as f32;
             let rms = mean_square.sqrt();
@@ -455,7 +494,7 @@ mod tests {
             mixer.deck_a().set_gain(0.0, 0);
             mixer.deck_a().set_gain(1.0, RAMP_FRAMES as u32);
 
-            let mut output = vec![0.0; RAMP_FRAMES];
+            let mut output = vec![0.0; RAMP_FRAMES * 2];
             mixer.process(&mut output);
             largest_step = largest_step.max(max_adjacent_step(&output));
 
@@ -466,7 +505,7 @@ mod tests {
             mixer.set_master_gain(0.0, 0);
             mixer.set_master_gain(1.0, RAMP_FRAMES as u32);
 
-            let mut output = vec![0.0; RAMP_FRAMES];
+            let mut output = vec![0.0; RAMP_FRAMES * 2];
             mixer.process(&mut output);
             largest_step = largest_step.max(max_adjacent_step(&output));
 
@@ -479,7 +518,7 @@ mod tests {
             mixer.set_crossfade_curve(curve);
             mixer.set_crossfade(1.0, RAMP_FRAMES as u32);
 
-            let mut output = vec![0.0; RAMP_FRAMES];
+            let mut output = vec![0.0; RAMP_FRAMES * 2];
             mixer.process(&mut output);
             largest_step = largest_step.max(max_adjacent_step(&output));
         }

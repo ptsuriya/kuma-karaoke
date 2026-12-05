@@ -2,3 +2,12 @@
 # Local CLI stack only per AGENTS.md guardrail 2: no `supabase link` / `db push`
 # and no production migrations from this repo.
 project_id = "kuma-karaoke"
+
+[api]
+enabled = true
+port = 54321
+# "karaoke" must be listed here or PostgREST never routes to its RPCs at all,
+# regardless of the GRANT/REVOKE statements in the S01 migration.
+schemas = ["public", "karaoke"]
+extra_search_path = ["public"]
+max_rows = 1000

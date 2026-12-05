@@ -1,14 +1,17 @@
 //! Audio source abstraction.
 
-/// A mono audio provider that renders into a caller-owned buffer.
+/// A stereo audio provider that renders into a caller-owned, interleaved
+/// buffer.
 ///
-/// `out` must contain at least `frames` samples; the implementation fills
-/// exactly `out[..frames]`. The core mixer uses a mono bus so gain staging and
-/// future DSP can be tested without locking in a channel layout. Channel
-/// mapping belongs in the adapters added by later tickets.
+/// `out` must contain at least `frames * 2` samples (L, R, L, R, ...); the
+/// implementation fills exactly `out[..frames * 2]`. The mixer bus is stereo
+/// because every real source in this app (MIDI synth, decoded audio/video,
+/// YouTube) is stereo-or-wider; a mono source adapter can duplicate its one
+/// channel into both slots.
 ///
 /// Implementations must not allocate, lock, or perform I/O inside `render`.
 pub trait Source {
-    /// Renders exactly `frames` samples into `out[..frames]`.
+    /// Renders exactly `frames` interleaved stereo frames into
+    /// `out[..frames * 2]`.
     fn render(&mut self, out: &mut [f32], frames: usize);
 }
