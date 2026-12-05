@@ -326,14 +326,18 @@ impl Mixer {
         self.crossfade.set_curve(curve);
     }
 
-    /// Renders interleaved stereo samples into `out` (length must be a
-    /// multiple of 2), advancing all gain and crossfade ramps by
-    /// `out.len() / 2` frames.
+    /// Renders interleaved stereo samples into `out`. If `out.len()` is odd,
+    /// the trailing sample is zeroed and left unrendered (never passed to
+    /// [`Source::render`] as a fractional frame); advances all gain and
+    /// crossfade ramps by `out.len() / 2` frames.
     pub fn process(&mut self, out: &mut [f32]) {
-        debug_assert_eq!(out.len() % 2, 0, "stereo output must have an even length");
+        let usable = out.len() - (out.len() % 2);
+        if usable < out.len() {
+            out[usable] = 0.0;
+        }
         let mut offset = 0;
-        while offset < out.len() {
-            let frames = ((out.len() - offset) / 2).min(self.max_block_frames);
+        while offset < usable {
+            let frames = ((usable - offset) / 2).min(self.max_block_frames);
             let len = frames * 2;
             self.process_chunk(&mut out[offset..offset + len], frames);
             offset += len;
@@ -527,5 +531,22 @@ mod tests {
             largest_step < CLICK_STEP_THRESHOLD,
             "largest adjacent sample step was {largest_step}, threshold is {CLICK_STEP_THRESHOLD}"
         );
+    }
+
+    #[test]
+    fn process_terminates_on_an_odd_length_buffer() {
+        // Regression: an odd-length `out` used to leave `usable` behind
+        // `out.len()` by one, so `offset` never reached `out.len()` and the
+        // loop never terminated (a release-build audio-thread hang; the
+        // original code only caught this via a debug_assert).
+        let mut mixer = Mixer::new(SAMPLE_RATE, 64);
+        mixer.deck_a().set_source(Constant(1.0));
+        mixer.deck_a().set_gain(1.0, 0);
+
+        let mut output = vec![-1.0; 7];
+        mixer.process(&mut output);
+
+        assert_eq!(&output[..6], &[1.0; 6], "every full frame should render");
+        assert_eq!(output[6], 0.0, "the trailing unpaired sample is zeroed");
     }
 }
