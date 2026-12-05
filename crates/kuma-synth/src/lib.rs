@@ -78,13 +78,24 @@ impl SoundFontSynth {
     }
 
     /// Same as [`Self::new`], reusing an already parsed SoundFont.
+    ///
+    /// Surveying the real NCN library found a small fraction (about 0.8%) of
+    /// real-world files where `midly` can re-parse its own `write_std`
+    /// output just fine, but RustySynth's own, stricter MIDI reader rejects
+    /// it with an EOF error - the two libraries disagree about something in
+    /// `write_std`'s re-encoding that neither considers a bug in isolation.
+    /// Rather than fail playback entirely for those songs, fall back to the
+    /// original, untransformed bytes RustySynth was always going to accept
+    /// (confirmed during that same survey: RustySynth accepts every original
+    /// file that failed only after the transform-and-reserialize step). This
+    /// means `pitchAdj`/`tempoAdj` are silently not applied for that small
+    /// minority of songs rather than the song failing to play at all.
     pub fn with_sound_font(
         sound_font: &Arc<SoundFont>,
         song: &kuma_midi::Song,
         sample_rate: u32,
         max_block_frames: usize,
     ) -> Result<Self, SynthError> {
-        let serialized = serialize_song(song)?;
         let sample_rate = i32::try_from(sample_rate)
             .map_err(|_| SynthError::Construction("sample rate exceeds i32::MAX".to_owned()))?;
         if sample_rate <= 0 {
@@ -93,11 +104,7 @@ impl SoundFontSynth {
             ));
         }
 
-        let mut midi_reader = serialized.as_slice();
-        let midi_file = Arc::new(
-            MidiFile::new(&mut midi_reader)
-                .map_err(|error| SynthError::MidiFile(format!("{error:?}")))?,
-        );
+        let midi_file = Arc::new(parse_transformed_or_original(song)?);
 
         let settings = SynthesizerSettings::new(sample_rate);
         let synthesizer = Synthesizer::new(sound_font, &settings)
@@ -159,6 +166,25 @@ fn serialize_song(song: &kuma_midi::Song) -> Result<Vec<u8>, SynthError> {
         .write_std(&mut serialized)
         .map_err(|error| SynthError::SmfSerialization(format!("{error:?}")))?;
     Ok(serialized)
+}
+
+/// Tries RustySynth's own MIDI parser on `song`'s transformed-and-reserialized
+/// bytes first (so a transpose/tempo-scale actually takes effect); if
+/// RustySynth rejects those bytes, falls back to parsing `song.original`
+/// directly instead of failing the whole song. `song.original` is expected to
+/// already have been accepted once (by `kuma_midi::load`'s `midly::Smf::parse`
+/// call), but RustySynth's own, independent parser is tried on it too rather
+/// than assumed to succeed.
+fn parse_transformed_or_original(song: &kuma_midi::Song) -> Result<MidiFile, SynthError> {
+    if let Ok(serialized) = serialize_song(song) {
+        let mut reader = serialized.as_slice();
+        if let Ok(midi_file) = MidiFile::new(&mut reader) {
+            return Ok(midi_file);
+        }
+    }
+
+    let mut reader = song.original.as_slice();
+    MidiFile::new(&mut reader).map_err(|error| SynthError::MidiFile(format!("{error:?}")))
 }
 
 #[cfg(test)]
@@ -246,5 +272,121 @@ mod tests {
 
         assert!(out.iter().all(|sample| sample.is_finite()));
         assert!(out.iter().any(|sample| *sample != 0.0));
+    }
+
+    /// Diagnostic for a real MIDI file that `rustysynth::MidiFile::new`
+    /// rejects after `kuma-midi`'s re-serialization round trip, even though
+    /// `midly` itself parses the original file fine. Set `KUMA_TEST_MID_PATH`
+    /// to a real `.mid` file and run with `--ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn diagnose_a_real_midi_file_reserialization() {
+        let path = env::var("KUMA_TEST_MID_PATH").expect("set KUMA_TEST_MID_PATH");
+        let original = fs::read(&path).expect("test MIDI file is readable");
+
+        let song = load(&original).expect("kuma-midi parses the original file");
+        println!(
+            "original: {} bytes, {} tracks, format {:?}",
+            original.len(),
+            song.smf.tracks.len(),
+            song.smf.header.format
+        );
+
+        let serialized = serialize_song(&song).expect("song SMF serializes");
+        println!("re-serialized: {} bytes", serialized.len());
+
+        match midly::Smf::parse(&serialized) {
+            Ok(parsed) => println!(
+                "midly re-parses the re-serialized bytes fine: {} tracks",
+                parsed.tracks.len()
+            ),
+            Err(error) => println!("midly FAILS to re-parse the re-serialized bytes: {error}"),
+        }
+
+        let mut reader = serialized.as_slice();
+        match rustysynth::MidiFile::new(&mut reader) {
+            Ok(_) => println!("rustysynth accepts the re-serialized bytes"),
+            Err(error) => println!("rustysynth REJECTS the re-serialized bytes: {error:?}"),
+        }
+
+        let mut original_reader = original.as_slice();
+        match rustysynth::MidiFile::new(&mut original_reader) {
+            Ok(_) => println!("rustysynth accepts the ORIGINAL bytes directly"),
+            Err(error) => println!("rustysynth REJECTS the ORIGINAL bytes directly: {error:?}"),
+        }
+    }
+
+    /// Regression test for a real file known to trigger the
+    /// midly-writes-it-fine/RustySynth-rejects-it disagreement (see
+    /// `diagnose_a_real_midi_file_reserialization` above and
+    /// `parse_transformed_or_original`'s doc comment): set
+    /// `KUMA_TEST_PROBLEM_MID_PATH` to such a file and confirm
+    /// `parse_transformed_or_original` still succeeds, via its fallback to
+    /// `song.original`, instead of failing the song outright.
+    #[test]
+    #[ignore]
+    fn falls_back_to_original_bytes_for_a_known_problem_file() {
+        let path = env::var("KUMA_TEST_PROBLEM_MID_PATH")
+            .expect("set KUMA_TEST_PROBLEM_MID_PATH to a file rustysynth rejects post-reserialize");
+        let original = fs::read(&path).expect("test MIDI file is readable");
+        let song = load(&original).expect("kuma-midi parses the original file");
+
+        let serialized = serialize_song(&song).expect("song SMF serializes");
+        let mut reader = serialized.as_slice();
+        assert!(
+            rustysynth::MidiFile::new(&mut reader).is_err(),
+            "this file no longer reproduces the disagreement - point \
+             KUMA_TEST_PROBLEM_MID_PATH at a different file from \
+             find_a_real_midi_file_rustysynth_rejects's output"
+        );
+
+        parse_transformed_or_original(&song)
+            .expect("parse_transformed_or_original falls back to the original bytes");
+    }
+
+    /// Scans every `.mid` under `KUMA_TEST_MID_DIR` (recursively) for files
+    /// where rustysynth rejects kuma-midi's re-serialized bytes, printing the
+    /// first several failing paths plus their error so a real failing file
+    /// can be fed to `diagnose_a_real_midi_file_reserialization` above.
+    #[test]
+    #[ignore]
+    fn find_a_real_midi_file_rustysynth_rejects() {
+        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            let Ok(entries) = fs::read_dir(dir) else {
+                return;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(&path, out);
+                } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mid")) {
+                    out.push(path);
+                }
+            }
+        }
+
+        let root = env::var("KUMA_TEST_MID_DIR").expect("set KUMA_TEST_MID_DIR");
+        let mut paths = Vec::new();
+        walk(std::path::Path::new(&root), &mut paths);
+        println!("scanning {} MIDI files", paths.len());
+
+        let mut checked = 0;
+        let mut failures = 0;
+        for path in &paths {
+            let Ok(bytes) = fs::read(path) else { continue };
+            let Ok(song) = load(&bytes) else { continue };
+            let Ok(serialized) = serialize_song(&song) else {
+                continue;
+            };
+            checked += 1;
+            let mut reader = serialized.as_slice();
+            if let Err(error) = rustysynth::MidiFile::new(&mut reader) {
+                failures += 1;
+                if failures <= 10 {
+                    println!("REJECTED {}: {error:?}", path.display());
+                }
+            }
+        }
+        println!("checked {checked}, rejected {failures}");
     }
 }
