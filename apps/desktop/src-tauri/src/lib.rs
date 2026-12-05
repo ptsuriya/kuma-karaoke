@@ -6,6 +6,8 @@
 //! into real separate windows is deferred to a later ticket once the UI
 //! has distinct TV/Host views to show.
 
+mod player;
+
 #[tauri::command]
 fn ping() -> &'static str {
     "pong"
@@ -15,7 +17,16 @@ fn ping() -> &'static str {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![ping])
+        .manage(player::Player::default())
+        .invoke_handler(tauri::generate_handler![
+            ping,
+            player::defaults,
+            player::list_songs,
+            player::prepare_soundfont,
+            player::play_song,
+            player::stop_song,
+            player::position
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
