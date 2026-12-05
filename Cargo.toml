@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/kuma-audio",
     "crates/kuma-midi",
+    "crates/kuma-synth",
     "crates/kuma-protocol",
     "apps/desktop/src-tauri",
 ]
