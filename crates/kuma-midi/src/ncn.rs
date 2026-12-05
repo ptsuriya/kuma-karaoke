@@ -126,6 +126,7 @@ fn decode_windows_874(bytes: &[u8]) -> String {
         .into_owned()
 }
 
+#[allow(clippy::chunks_exact_to_as_chunks)]
 fn read_cursor_values(cur: &[u8]) -> Vec<u16> {
     cur.chunks_exact(2)
         .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))

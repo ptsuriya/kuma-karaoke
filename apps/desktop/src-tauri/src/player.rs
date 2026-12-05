@@ -87,10 +87,11 @@ impl Player {
             .and_then(|m| m.modified())
             .map_err(error)?;
         let mut cache = self.soundfont.lock().map_err(|e| e.to_string())?;
-        if let Some((cached, time, font)) = cache.as_ref() {
-            if cached == path && *time == modified {
-                return Ok(font.clone());
-            }
+        if let Some((cached, time, font)) = cache.as_ref()
+            && cached == path
+            && *time == modified
+        {
+            return Ok(font.clone());
         }
         *cache = None;
         let font = load_sound_font(&fs::read(path).map_err(error)?).map_err(|e| e.to_string())?;
