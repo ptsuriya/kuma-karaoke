@@ -1,0 +1,13 @@
+{
+  "requestId": "018f2b3c-4d5e-7f60-8a1b-2c3d4e5f6b31",
+  "sessionId": "018f2b3c-4d5e-7f60-8a1b-2c3d4e5f6b32",
+  "guestId": "018f2b3c-4d5e-7f60-8a1b-2c3d4e5f6b33",
+  "singerName": "Too Slow",
+  "songId": "song-104",
+  "mediaSource": "local_audio",
+  "pitchAdj": 0,
+  "tempoAdj": 3,
+  "timestamp": "2026-01-15T20:30:00Z",
+  "status": "Pending",
+  "idempotencyKey": "idem-tempo-out-of-range"
+}

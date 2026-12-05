@@ -1,0 +1,12 @@
+{
+  "requestId": "018f2b3c-4d5e-7f60-8a1b-2c3d4e5f6b01",
+  "sessionId": "018f2b3c-4d5e-7f60-8a1b-2c3d4e5f6b02",
+  "guestId": "018f2b3c-4d5e-7f60-8a1b-2c3d4e5f6b03",
+  "songId": "song-101",
+  "mediaSource": "midi",
+  "pitchAdj": 0,
+  "tempoAdj": 1,
+  "timestamp": "2026-01-15T20:30:00Z",
+  "status": "Pending",
+  "idempotencyKey": "idem-missing-singer"
+}

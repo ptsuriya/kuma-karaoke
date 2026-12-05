@@ -1,0 +1,13 @@
+{
+  "requestId": "018f2b3c-4d5e-7f60-8a1b-2c3d4e5f6a9b",
+  "sessionId": "018f2b3c-4d5e-7f60-8a1b-2c3d4e5f6a9c",
+  "guestId": "018f2b3c-4d5e-7f60-8a1b-2c3d4e5f6a9d",
+  "singerName": "Ploy",
+  "songId": "song-003",
+  "mediaSource": "youtube",
+  "pitchAdj": 2,
+  "tempoAdj": 1.05,
+  "timestamp": "2026-01-15T20:32:00+07:00",
+  "status": "Playing",
+  "idempotencyKey": "idem-youtube-003"
+}

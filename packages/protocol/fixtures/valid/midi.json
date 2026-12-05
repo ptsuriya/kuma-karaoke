@@ -1,0 +1,13 @@
+{
+  "requestId": "018f2b3c-4d5e-7f60-8a1b-2c3d4e5f6a7b",
+  "sessionId": "018f2b3c-4d5e-7f60-8a1b-2c3d4e5f6a7c",
+  "guestId": "018f2b3c-4d5e-7f60-8a1b-2c3d4e5f6a7d",
+  "singerName": "Somchai",
+  "songId": "song-001",
+  "mediaSource": "midi",
+  "pitchAdj": 0,
+  "tempoAdj": 1,
+  "timestamp": "2026-01-15T20:30:00+07:00",
+  "status": "Pending",
+  "idempotencyKey": "idem-midi-001"
+}

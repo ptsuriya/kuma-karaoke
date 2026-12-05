@@ -3,8 +3,17 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "KUMA Karaoke Studio shared protocol schemas (scaffold placeholder)",
+  "description": "KUMA Karaoke Studio shared protocol schemas",
+  "exports": {
+    ".": "./src/index.ts"
+  },
   "scripts": {
-    "test": "echo \"no tests yet\""
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "zod": "^3"
+  },
+  "devDependencies": {
+    "vitest": "^2"
   }
 }
