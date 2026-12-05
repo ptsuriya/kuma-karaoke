@@ -1,7 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { youtubeId } from "./youtube";
 
-export type SongEntry = { folder: string; id: string; title: string; artist: string };
+export type SongEntry = {
+  folder: string;
+  id: string;
+  title: string;
+  artist: string;
+  lyr: string;
+  cur: string;
+};
 export type QueueItem =
   | ({ kind: "midi" } & SongEntry)
   | { kind: "youtube"; videoId: string; title: string };

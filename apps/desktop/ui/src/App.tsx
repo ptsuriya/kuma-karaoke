@@ -53,6 +53,8 @@ function App() {
         root,
         folder: item.folder,
         id: item.id,
+        lyr: item.lyr,
+        cur: item.cur,
         soundfont,
       });
       setNow(0);

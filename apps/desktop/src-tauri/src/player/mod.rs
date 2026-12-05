@@ -13,7 +13,7 @@ pub use catalog::SongEntry;
 pub use tempo::NowPlaying;
 
 use audio::{Command, Current};
-use catalog::{list_songs_inner, safe_name, song_path};
+use catalog::{companion_path, list_songs_inner, resolve_companion, safe_name, song_path};
 use tempo::now_playing;
 
 #[tauri::command(async)]
@@ -44,18 +44,31 @@ pub fn play_song(
     root: String,
     folder: String,
     id: String,
+    lyr: Option<String>,
+    cur: Option<String>,
     soundfont: String,
 ) -> Result<NowPlaying, String> {
     let root = PathBuf::from(root);
     let (folder, id) = (safe_name(&folder)?, safe_name(&id)?);
-    let read = |kind: &str, ext: &str| {
-        fs::read(song_path(&root, kind, folder, id, ext))
-            .map_err(|e| format!("cannot read .{ext}: {e}"))
+    // Prefer the on-disk companion names recorded by `list_songs`; fall back to
+    // a case-insensitive lookup for callers that predate those fields.
+    let lyr = match lyr {
+        Some(name) => safe_name(&name)?.to_owned(),
+        None => resolve_companion(&root, "LYRICS", "lyr", folder, id)
+            .unwrap_or_else(|| format!("{id}.lyr")),
     };
+    let cur = match cur {
+        Some(name) => safe_name(&name)?.to_owned(),
+        None => resolve_companion(&root, "CURSOR", "cur", folder, id)
+            .unwrap_or_else(|| format!("{id}.cur")),
+    };
+    let mid = song_path(&root, "SONG", folder, id, "mid");
     let ncn = load_ncn(
-        &read("SONG", "mid")?,
-        &read("LYRICS", "lyr")?,
-        &read("CURSOR", "cur")?,
+        &fs::read(&mid).map_err(|e| format!("cannot read .mid: {e}"))?,
+        &fs::read(companion_path(&root, "LYRICS", folder, &lyr)?)
+            .map_err(|e| format!("cannot read .lyr: {e}"))?,
+        &fs::read(companion_path(&root, "CURSOR", folder, &cur)?)
+            .map_err(|e| format!("cannot read .cur: {e}"))?,
     )
     .map_err(|e| e.to_string())?;
     let info = now_playing(&ncn)?;
