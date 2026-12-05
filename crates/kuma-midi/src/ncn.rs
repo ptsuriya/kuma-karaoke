@@ -21,7 +21,16 @@ pub struct NcnSong {
     pub artist: String,
     pub key: String,
     pub lines: Vec<NcnLine>,
+    /// Trailing body lines with no cursor timing (credits/metadata and
+    /// whitespace-only lines). They are dropped from `lines` and
+    /// `song.lyrics` rather than shown mistimed.
+    pub untimed_tail: Vec<String>,
 }
+
+/// At most this many trailing lines may be dropped as untimed credits; a
+/// larger shortfall while the last line is still timed means the file is
+/// genuinely malformed and is not guessed past this cap.
+const MAX_UNTIMED_TAIL_LINES: usize = 3;
 
 /// Loads an NCN karaoke song from its three component files.
 pub fn load_ncn(mid: &[u8], lyr: &[u8], cur: &[u8]) -> Result<NcnSong, MidiError> {
@@ -39,21 +48,17 @@ pub fn load_ncn(mid: &[u8], lyr: &[u8], cur: &[u8]) -> Result<NcnSong, MidiError
     let title = decode_windows_874(lyric_lines[0]);
     let artist = decode_windows_874(lyric_lines[1]);
     let key = decode_windows_874(lyric_lines[2]);
-    let lyric_lines = &lyric_lines[4..];
-
-    let required_values = lyric_lines
-        .iter()
-        .try_fold(0_usize, |count, line| {
-            count.checked_add(line.len())?.checked_add(1)
-        })
-        .ok_or_else(|| MidiError::InvalidNcn("lyric timing count overflow".to_owned()))?;
+    let mut lyric_lines: Vec<&[u8]> = lyric_lines[4..].to_vec();
+    let mut untimed_tail: Vec<String> = Vec::new();
 
     let mut values = read_cursor_values(cur);
+    let mut required_values = required_lyric_values(&lyric_lines)?;
     if values.len() < required_values {
-        return Err(MidiError::InvalidNcn(format!(
-            "cursor file has {} values, but lyrics require {required_values}",
-            values.len()
-        )));
+        drop_untimed_tail(&mut lyric_lines, &mut untimed_tail, values.len())?;
+        required_values = required_lyric_values(&lyric_lines)?;
+        if values.len() < required_values {
+            return Err(shortfall_error(values.len(), required_values));
+        }
     }
     values.truncate(required_values);
 
@@ -66,7 +71,7 @@ pub fn load_ncn(mid: &[u8], lyr: &[u8], cur: &[u8]) -> Result<NcnSong, MidiError
     let mut position = 0;
     let mut lines = Vec::with_capacity(lyric_lines.len());
     let mut clustered_lyrics = Vec::new();
-    for raw_line in lyric_lines {
+    for raw_line in &lyric_lines {
         let char_count = raw_line.len();
         let next_position = position + char_count;
         let char_ticks = ticks[position..next_position].to_vec();
@@ -90,6 +95,7 @@ pub fn load_ncn(mid: &[u8], lyr: &[u8], cur: &[u8]) -> Result<NcnSong, MidiError
         artist,
         key,
         lines,
+        untimed_tail,
     })
 }
 
@@ -119,6 +125,73 @@ fn split_lyr_lines(lyr: &[u8]) -> Result<Vec<&[u8]>, MidiError> {
     Ok(lines)
 }
 
+fn required_lyric_values(lines: &[&[u8]]) -> Result<usize, MidiError> {
+    lines
+        .iter()
+        .try_fold(0_usize, |count, line| {
+            count.checked_add(line.len())?.checked_add(1)
+        })
+        .ok_or_else(|| MidiError::InvalidNcn("lyric timing count overflow".to_owned()))
+}
+
+fn shortfall_error(value_count: usize, required: usize) -> MidiError {
+    MidiError::InvalidNcn(format!(
+        "cursor file has {value_count} values, but lyrics require {required}"
+    ))
+}
+
+/// A trailing body line is untimed when it holds nothing but ASCII whitespace
+/// and/or the DOS EOF byte `0x1a` (real files commonly end a lone `\x1a`
+/// line). Such lines carry no cursor timing and are dropped from the display.
+fn is_untimed_blank(line: &[u8]) -> bool {
+    line.iter()
+        .all(|byte| byte.is_ascii_whitespace() || *byte == 0x1a)
+}
+
+/// Reconciles a cursor shortfall caused by untimed trailer lines. Only a
+/// trailing suffix of lines whose combined requirement exactly absorbs the
+/// shortfall (and is no longer than `MAX_UNTIMED_TAIL_LINES`) is dropped;
+/// anything else is a genuine malformation and is not guessed at. Timed
+/// lines are never shifted or have tick values invented.
+fn drop_untimed_tail(
+    lines: &mut Vec<&[u8]>,
+    untimed_tail: &mut Vec<String>,
+    value_count: usize,
+) -> Result<(), MidiError> {
+    let mut removed: Vec<String> = Vec::new();
+
+    while let Some(last) = lines.last() {
+        if !is_untimed_blank(last) {
+            break;
+        }
+        removed.push(decode_windows_874(last));
+        lines.pop();
+    }
+
+    let required = required_lyric_values(lines)?;
+    if value_count < required {
+        let shortfall = required - value_count;
+        let mut running = 0_usize;
+        let mut count = 0_usize;
+        while count < lines.len() && running < shortfall {
+            let line = lines[lines.len() - 1 - count];
+            running += line.len() + 1;
+            count += 1;
+        }
+        if running != shortfall || count > MAX_UNTIMED_TAIL_LINES {
+            return Err(shortfall_error(value_count, required));
+        }
+        for _ in 0..count {
+            let line = lines.pop().expect("count is within bounds");
+            removed.push(decode_windows_874(line));
+        }
+    }
+
+    removed.reverse();
+    untimed_tail.extend(removed);
+    Ok(())
+}
+
 fn decode_windows_874(bytes: &[u8]) -> String {
     WINDOWS_874
         .decode_without_bom_handling(bytes)
@@ -136,11 +209,23 @@ fn decode_windows_874(bytes: &[u8]) -> String {
 /// to drop silently discarded that last required value. Any trailing
 /// garbage bytes beyond what a song's lyrics actually require are harmless
 /// either way, since the caller truncates to exactly `required_values`.
+///
+/// Observed real-library trait (not a guess): many `.cur` files have an odd
+/// byte length ending in a lone `0xFF`. This is the final required cursor
+/// value `0xFFFF` split across the file boundary (low byte present, high byte
+/// implied), not corruption, so an odd trailing byte is completed as one more
+/// `0xFFFF` value. This is consistent with the whole-value `0xFFFF` "hold to
+/// the end of the song" handling described above.
 #[allow(clippy::chunks_exact_to_as_chunks)]
 fn read_cursor_values(cur: &[u8]) -> Vec<u16> {
-    cur.chunks_exact(2)
+    let mut values: Vec<u16> = cur
+        .chunks_exact(2)
         .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-        .collect()
+        .collect();
+    if cur.len() % 2 == 1 {
+        values.push(u16::MAX);
+    }
+    values
 }
 
 fn scale_tick(value: u16, ticks_per_quarter: u64) -> u32 {
@@ -374,5 +459,59 @@ K
                 .collect::<Vec<_>>(),
             vec!["a", "", "b"]
         );
+    }
+
+    #[test]
+    fn completes_an_odd_length_cursor_file_with_a_final_ffff_value() {
+        // A lone trailing 0xFF is the low byte of the final required 0xFFFF.
+        let mut cur = cursor(&[1]);
+        cur.push(0xFF);
+
+        assert_eq!(read_cursor_values(&cur), vec![1, u16::MAX]);
+
+        let loaded = load_ncn(&midi(120), b"T\nA\nK\n\nx", &cur).unwrap();
+        assert_eq!(loaded.lines[0].char_ticks, vec![5]);
+        assert_eq!(loaded.lines[0].end_tick, scale_tick(u16::MAX, 120));
+    }
+
+    #[test]
+    fn drops_a_trailing_credit_only_line_as_untimed() {
+        let loaded = load_ncn(
+            &midi(120),
+            b"T\nA\nK\n\nab\nMusic_By_Test",
+            &cursor(&[1, 2, 3]),
+        )
+        .unwrap();
+
+        assert_eq!(loaded.lines.len(), 1);
+        assert_eq!(loaded.lines[0].text, "ab");
+        assert_eq!(loaded.untimed_tail, vec!["Music_By_Test".to_owned()]);
+        assert!(loaded.song.lyrics.iter().all(|event| event.text != "M"));
+    }
+
+    #[test]
+    fn drops_a_trailing_whitespace_and_eof_line_as_untimed() {
+        let loaded = load_ncn(
+            &midi(120),
+            b"T\nA\nK\n\nab\n \x1a",
+            &cursor(&[1, 2, 3]),
+        )
+        .unwrap();
+
+        assert_eq!(loaded.lines.len(), 1);
+        assert_eq!(loaded.lines[0].text, "ab");
+        assert_eq!(loaded.untimed_tail, vec![" \u{1a}".to_owned()]);
+    }
+
+    #[test]
+    fn rejects_a_shortfall_that_reaches_a_fourth_trailing_line() {
+        let error = load_ncn(
+            &midi(120),
+            b"T\nA\nK\n\nx\na\nb\nc\nd",
+            &cursor(&[1, 2]),
+        )
+        .expect_err("more than three untimed trailing lines must not be guessed");
+
+        assert!(matches!(error, MidiError::InvalidNcn(_)));
     }
 }
