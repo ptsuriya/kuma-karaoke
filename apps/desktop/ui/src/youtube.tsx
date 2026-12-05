@@ -1,0 +1,98 @@
+// YouTube playback through the official IFrame Player API only. Ads and
+// playback restrictions are left entirely to YouTube.
+import { useEffect, useRef } from "react";
+
+type YTPlayer = { destroy(): void };
+type YTApi = {
+  Player: new (element: HTMLElement, options: object) => YTPlayer;
+};
+
+declare global {
+  interface Window {
+    YT?: YTApi;
+    onYouTubeIframeAPIReady?: () => void;
+  }
+}
+
+let api: Promise<YTApi> | null = null;
+
+function loadApi() {
+  api ??= new Promise<YTApi>((resolve, reject) => {
+    window.onYouTubeIframeAPIReady = () => resolve(window.YT!);
+    const script = document.createElement("script");
+    script.src = "https://www.youtube.com/iframe_api";
+    script.onerror = () => {
+      api = null;
+      script.remove();
+      reject(new Error("offline"));
+    };
+    document.head.appendChild(script);
+  });
+  return api;
+}
+
+/** Returns the video id of a YouTube link, or null for anything else. */
+export function youtubeId(input: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(input.trim());
+  } catch {
+    return null;
+  }
+  const host = url.hostname.replace(/^(www\.|m\.|music\.)/, "");
+  const parts = url.pathname.split("/").filter(Boolean);
+  let id: string | null | undefined;
+  if (host === "youtu.be") id = parts[0];
+  else if (host === "youtube.com") {
+    id = ["shorts", "embed", "live"].includes(parts[0])
+      ? parts[1]
+      : url.searchParams.get("v");
+  }
+  return id && /^[\w-]{11}$/.test(id) ? id : null;
+}
+
+export function YouTubeScreen(props: {
+  videoId: string;
+  onEnded: () => void;
+  onError: (message: string) => void;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const handlers = useRef(props);
+  handlers.current = props;
+
+  useEffect(() => {
+    let player: YTPlayer | undefined;
+    let disposed = false;
+    loadApi().then(
+      (yt) => {
+        if (disposed || !box.current) return;
+        const target = document.createElement("div");
+        box.current.replaceChildren(target);
+        player = new yt.Player(target, {
+          videoId: props.videoId,
+          width: "100%",
+          height: "100%",
+          playerVars: { autoplay: 1, rel: 0 },
+          events: {
+            onStateChange: (event: { data: number }) => {
+              if (event.data === 0) handlers.current.onEnded();
+            },
+            onError: (event: { data: number }) =>
+              handlers.current.onError(
+                [101, 150].includes(event.data)
+                  ? "เจ้าของคลิปไม่อนุญาตให้เล่นนอก YouTube เลือกคลิปอื่น"
+                  : `YouTube เล่นคลิปนี้ไม่ได้ (รหัส ${event.data})`,
+              ),
+          },
+        });
+      },
+      () => handlers.current.onError("ต่อ YouTube ไม่ได้ ตรวจอินเทอร์เน็ต"),
+    );
+    return () => {
+      disposed = true;
+      player?.destroy();
+    };
+  }, [props.videoId]);
+
+  return <div className="video" ref={box} />;
+}

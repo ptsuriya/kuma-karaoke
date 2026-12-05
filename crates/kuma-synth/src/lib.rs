@@ -3,7 +3,7 @@
 use std::{error::Error, fmt, sync::Arc};
 
 use kuma_audio::Source;
-use rustysynth::{MidiFile, MidiFileSequencer, SoundFont, Synthesizer, SynthesizerSettings};
+use rustysynth::{MidiFile, MidiFileSequencer, Synthesizer, SynthesizerSettings};
 
 /// Errors raised while preparing a SoundFont-backed MIDI source.
 #[derive(Debug)]
@@ -39,6 +39,16 @@ impl fmt::Display for SynthError {
 
 impl Error for SynthError {}
 
+/// Parses SoundFont bytes once so several songs can share the result.
+pub fn load_sound_font(bytes: &[u8]) -> Result<Arc<SoundFont>, SynthError> {
+    let mut reader = bytes;
+    SoundFont::new(&mut reader)
+        .map(Arc::new)
+        .map_err(|error| SynthError::SoundFont(format!("{error:?}")))
+}
+
+pub use rustysynth::SoundFont;
+
 /// A prepared, stereo SoundFont renderer for a transformed karaoke MIDI song.
 ///
 /// RustySynth's [`MidiFileSequencer`] owns its [`Synthesizer`], so keeping the
@@ -63,6 +73,17 @@ impl SoundFontSynth {
         sample_rate: u32,
         max_block_frames: usize,
     ) -> Result<Self, SynthError> {
+        let sound_font = load_sound_font(soundfont_bytes)?;
+        Self::with_sound_font(&sound_font, song, sample_rate, max_block_frames)
+    }
+
+    /// Same as [`Self::new`], reusing an already parsed SoundFont.
+    pub fn with_sound_font(
+        sound_font: &Arc<SoundFont>,
+        song: &kuma_midi::Song,
+        sample_rate: u32,
+        max_block_frames: usize,
+    ) -> Result<Self, SynthError> {
         let serialized = serialize_song(song)?;
         let sample_rate = i32::try_from(sample_rate)
             .map_err(|_| SynthError::Construction("sample rate exceeds i32::MAX".to_owned()))?;
@@ -72,11 +93,6 @@ impl SoundFontSynth {
             ));
         }
 
-        let mut soundfont_reader = soundfont_bytes;
-        let sound_font = Arc::new(
-            SoundFont::new(&mut soundfont_reader)
-                .map_err(|error| SynthError::SoundFont(format!("{error:?}")))?,
-        );
         let mut midi_reader = serialized.as_slice();
         let midi_file = Arc::new(
             MidiFile::new(&mut midi_reader)
@@ -84,7 +100,7 @@ impl SoundFontSynth {
         );
 
         let settings = SynthesizerSettings::new(sample_rate);
-        let synthesizer = Synthesizer::new(&sound_font, &settings)
+        let synthesizer = Synthesizer::new(sound_font, &settings)
             .map_err(|error| SynthError::Construction(format!("{error:?}")))?;
         let mut sequencer = MidiFileSequencer::new(synthesizer);
         sequencer.play(&midi_file, false);

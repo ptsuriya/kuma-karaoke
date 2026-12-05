@@ -7,3 +7,10 @@ members = [
     "crates/kuma-protocol",
     "apps/desktop/src-tauri",
 ]
+
+# The synthesizer cannot keep up with real time without optimisation.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.dev.package.kuma-synth]
+opt-level = 3
