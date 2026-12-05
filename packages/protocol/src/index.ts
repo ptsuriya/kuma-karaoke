@@ -13,3 +13,17 @@ export type {
   RequestStatus,
   SongRequest,
 } from "./song-request.js";
+
+export {
+  ACTORS,
+  TRANSITION_TABLE,
+  allowedActors,
+  canTransition,
+  applyTransition,
+  IllegalTransitionError,
+} from "./state-machine.js";
+
+export type {
+  Actor,
+  IllegalTransitionReason,
+} from "./state-machine.js";
