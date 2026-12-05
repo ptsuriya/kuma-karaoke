@@ -1,0 +1,86 @@
+{
+  "$ref": "#/definitions/SongRequest",
+  "definitions": {
+    "SongRequest": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "sessionId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "guestId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "singerName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "songId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mediaSource": {
+          "type": "string",
+          "enum": [
+            "midi",
+            "local_audio",
+            "local_video",
+            "youtube"
+          ]
+        },
+        "pitchAdj": {
+          "type": "integer",
+          "minimum": -12,
+          "maximum": 12
+        },
+        "tempoAdj": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 2
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "Pending",
+            "Accepted",
+            "Queued",
+            "Preparing",
+            "Ready",
+            "Playing",
+            "Completed",
+            "Cancelled",
+            "Failed"
+          ]
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "requestId",
+        "sessionId",
+        "guestId",
+        "singerName",
+        "songId",
+        "mediaSource",
+        "pitchAdj",
+        "tempoAdj",
+        "timestamp",
+        "status",
+        "idempotencyKey"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "$schema": "http://json-schema.org/draft-07/schema#"
+}

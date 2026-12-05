@@ -8,10 +8,12 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "test": "vitest run"
+    "test": "vitest run",
+    "build:schema": "node --experimental-strip-types scripts/build-schema.ts"
   },
   "dependencies": {
-    "zod": "^3"
+    "zod": "^3",
+    "zod-to-json-schema": "^3.24.6"
   },
   "devDependencies": {
     "vitest": "^2"

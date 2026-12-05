@@ -1,3 +1,3 @@
 [workspace]
 resolver = "2"
-members = ["crates/kuma-audio", "apps/desktop/src-tauri"]
+members = ["crates/kuma-audio", "crates/kuma-protocol", "apps/desktop/src-tauri"]
