@@ -1,0 +1,135 @@
+import { useEffect } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { YouTubeScreen } from "../youtube";
+import { label, type QueueItem } from "../useQueue";
+
+export type Line = { segments: { text: string; start: number }[]; end: number };
+export type NowPlaying = {
+  title: string;
+  artist: string;
+  key: string;
+  duration: number;
+  lines: Line[];
+};
+
+function LyricLine({ line, now }: { line?: Line; now: number }) {
+  return (
+    <p className="lyric">
+      {line?.segments.map((segment, index) => (
+        <span key={index} className={segment.start <= now ? "sung" : ""}>
+          {segment.text}
+        </span>
+      ))}
+      {" "}
+    </p>
+  );
+}
+
+export function NowPlayingView(props: {
+  video: { videoId: string; run: number } | null;
+  playing: NowPlaying | null;
+  now: number;
+  upNext: QueueItem | undefined;
+  busy: boolean;
+  queueLength: number;
+  message: string;
+  full: boolean;
+  setFull: (value: boolean) => void;
+  next: () => void;
+  stop: () => void;
+  skipFailed: (message: string) => void;
+}) {
+  const { video, playing, now, upNext, busy, queueLength, message, full, setFull, next, stop, skipFailed } =
+    props;
+
+  async function toggleFull(value: boolean) {
+    setFull(value);
+    try {
+      await getCurrentWindow().setFullscreen(value);
+    } catch {
+      // Outside the desktop app only the layout changes.
+    }
+  }
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") toggleFull(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // Two lyric rows that alternate, as on a karaoke screen.
+  const lines = playing?.lines.filter((line) => line.segments.length > 0) ?? [];
+  let current = 0;
+  while (current + 1 < lines.length && now >= lines[current].end) current += 1;
+  const top = current % 2 === 0 ? lines[current] : lines[current + 1];
+  const bottom = current % 2 === 0 ? lines[current + 1] : lines[current];
+
+  const clock = (seconds: number) =>
+    `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
+  const progress = playing
+    ? Math.min(100, (now / Math.max(playing.duration, 1)) * 100)
+    : 0;
+
+  return (
+    <>
+      <section className="stage">
+        {video ? (
+          <YouTubeScreen
+            key={video.run}
+            videoId={video.videoId}
+            onEnded={next}
+            onError={skipFailed}
+          />
+        ) : playing ? (
+          <>
+            <header>
+              <h1>{playing.title}</h1>
+              <p>
+                {playing.artist} · คีย์ {playing.key}
+              </p>
+            </header>
+            <div className="lyrics">
+              <LyricLine line={top} now={now} />
+              <LyricLine line={bottom} now={now} />
+            </div>
+          </>
+        ) : (
+          <div className="idle">
+            <div className="logo">
+              KUMA <span>KARAOKE</span>
+            </div>
+            <p>เลือกเพลงจากด้านขวาได้เลย</p>
+          </div>
+        )}
+        {upNext && <p className="upnext">เพลงต่อไป: {label(upNext)}</p>}
+      </section>
+
+      <div className="progress">
+        <div style={{ width: `${progress}%` }} />
+      </div>
+
+      <footer className="transport">
+        <button type="button" onClick={stop} disabled={!playing && !video}>
+          ■ หยุด
+        </button>
+        <button
+          type="button"
+          className="primary"
+          onClick={next}
+          disabled={busy || queueLength === 0}
+        >
+          ⏭ เพลงถัดไป
+        </button>
+        <span className="time">
+          {playing ? `${clock(now)} / ${clock(playing.duration)}` : ""}
+        </span>
+        <p role="status">{message}</p>
+        <button type="button" onClick={() => toggleFull(!full)}>
+          {full ? "ออกจากเต็มจอ (Esc)" : "⛶ เต็มจอ"}
+        </button>
+      </footer>
+    </>
+  );
+}

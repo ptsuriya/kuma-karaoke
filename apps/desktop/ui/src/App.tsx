@@ -1,55 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { getCurrentWindow } from "@tauri-apps/api/window";
-import { YouTubeScreen, youtubeId } from "./youtube";
+import { NowPlayingView, type NowPlaying } from "./components/NowPlayingView";
+import { QueuePanel } from "./components/QueuePanel";
+import { SongSearch } from "./components/SongSearch";
+import { useQueue, type QueueItem, type SongEntry } from "./useQueue";
 import { YouTubeSearch } from "./youtubeSearch";
 import "./App.css";
-
-type SongEntry = { folder: string; id: string; title: string; artist: string };
-type QueueItem =
-  | ({ kind: "midi" } & SongEntry)
-  | { kind: "youtube"; videoId: string; title: string };
-type Line = { segments: { text: string; start: number }[]; end: number };
-type NowPlaying = {
-  title: string;
-  artist: string;
-  key: string;
-  duration: number;
-  lines: Line[];
-};
 
 function useStored(name: string) {
   const [value, setValue] = useState(() => localStorage.getItem(name) ?? "");
   useEffect(() => localStorage.setItem(name, value), [name, value]);
   return [value, setValue] as const;
-}
-
-const label = (item: QueueItem) =>
-  item.kind === "midi"
-    ? `${item.title} - ${item.artist}`
-    : `YouTube: ${item.title}`;
-
-// The queue survives a restart of the app.
-function storedQueue(): QueueItem[] {
-  try {
-    const value = JSON.parse(localStorage.getItem("queue") ?? "[]");
-    return Array.isArray(value) ? value : [];
-  } catch {
-    return [];
-  }
-}
-
-function LyricLine({ line, now }: { line?: Line; now: number }) {
-  return (
-    <p className="lyric">
-      {line?.segments.map((segment, index) => (
-        <span key={index} className={segment.start <= now ? "sung" : ""}>
-          {segment.text}
-        </span>
-      ))}
-      {" "}
-    </p>
-  );
 }
 
 function App() {
@@ -60,22 +21,71 @@ function App() {
   const [playing, setPlaying] = useState<NowPlaying | null>(null);
   const [now, setNow] = useState(0);
   const [message, setMessage] = useState("");
-  const [queue, setQueue] = useState<QueueItem[]>(storedQueue);
   const [video, setVideo] = useState<{ videoId: string; run: number } | null>(null);
-  const [link, setLink] = useState("");
-  const [linkTitle, setLinkTitle] = useState("");
-  useEffect(() => localStorage.setItem("queue", JSON.stringify(queue)), [queue]);
   const [busy, setBusy] = useState(false);
   // Guards against two starts at once (double click, or end of song).
   const starting = useRef(false);
-  const queueRef = useRef(queue);
   // Bumped on every start and stop, so a delayed skip never hits a newer song.
   const run = useRef(0);
-  // The ref changes immediately; a song ending right now sees the new queue.
-  function updateQueue(change: (items: QueueItem[]) => QueueItem[]) {
-    queueRef.current = change(queueRef.current);
-    setQueue(queueRef.current);
+
+  async function stop() {
+    run.current += 1;
+    await invoke("stop_song");
+    setPlaying(null);
+    setVideo(null);
   }
+
+  async function play(item: QueueItem) {
+    if (starting.current) return;
+    starting.current = true;
+    run.current += 1;
+    setBusy(true);
+    setMessage("");
+    setPlaying(null);
+    setVideo(null);
+    try {
+      await invoke("stop_song");
+      if (item.kind === "youtube") {
+        setVideo({ videoId: item.videoId, run: Date.now() });
+        return;
+      }
+      setMessage("กำลังโหลดเพลง...");
+      const info = await invoke<NowPlaying>("play_song", {
+        root,
+        folder: item.folder,
+        id: item.id,
+        soundfont,
+      });
+      setNow(0);
+      setPlaying(info);
+      setMessage("");
+    } catch (error) {
+      skipFailed(`เล่น ${item.title} ไม่ได้: ${error}`);
+    } finally {
+      starting.current = false;
+      setBusy(false);
+    }
+  }
+
+  const {
+    queue,
+    queueRef,
+    updateQueue,
+    next,
+    reserve,
+    reserveLink,
+    link,
+    setLink,
+    linkTitle,
+    setLinkTitle,
+  } = useQueue({
+    playing: !!playing,
+    video: !!video,
+    starting,
+    play,
+    stop,
+    setMessage,
+  });
 
   function skipFailed(message: string) {
     setMessage(message);
@@ -140,199 +150,32 @@ function App() {
     }
   }
 
-  async function play(item: QueueItem) {
-    if (starting.current) return;
-    starting.current = true;
-    run.current += 1;
-    setBusy(true);
-    setMessage("");
-    setPlaying(null);
-    setVideo(null);
-    try {
-      await invoke("stop_song");
-      if (item.kind === "youtube") {
-        setVideo({ videoId: item.videoId, run: Date.now() });
-        return;
-      }
-      setMessage("กำลังโหลดเพลง...");
-      const info = await invoke<NowPlaying>("play_song", {
-        root,
-        folder: item.folder,
-        id: item.id,
-        soundfont,
-      });
-      setNow(0);
-      setPlaying(info);
-      setMessage("");
-    } catch (error) {
-      skipFailed(`เล่น ${item.title} ไม่ได้: ${error}`);
-    } finally {
-      starting.current = false;
-      setBusy(false);
-    }
-  }
-
-  async function stop() {
-    run.current += 1;
-    await invoke("stop_song");
-    setPlaying(null);
-    setVideo(null);
-  }
-
-  // Starts the first queued song, or stops when the queue is empty.
-  async function next() {
-    if (starting.current) return;
-    const [item, ...rest] = queueRef.current;
-    if (!item) return stop();
-    updateQueue(() => rest);
-    await play(item);
-  }
-
-  function reserve(item: QueueItem) {
-    const idle = !playing && !video && !starting.current;
-    if (idle && queueRef.current.length === 0) {
-      play(item);
-    } else {
-      updateQueue((current) => [...current, item]);
-      setMessage(`จองแล้ว: ${label(item)}`);
-    }
-  }
-
-  function reserveLink() {
-    const videoId = youtubeId(link);
-    if (!videoId) {
-      setMessage("ลิงก์ YouTube ไม่ถูกต้อง");
-      return;
-    }
-    reserve({ kind: "youtube", videoId, title: linkTitle.trim() || videoId });
-    setLink("");
-    setLinkTitle("");
-  }
-
-  // Two lyric rows that alternate, as on a karaoke screen.
-  const lines = playing?.lines.filter((line) => line.segments.length > 0) ?? [];
-  let current = 0;
-  while (current + 1 < lines.length && now >= lines[current].end) current += 1;
-  const top = current % 2 === 0 ? lines[current] : lines[current + 1];
-  const bottom = current % 2 === 0 ? lines[current + 1] : lines[current];
-
   const [tab, setTab] = useState<"songs" | "youtube" | "settings">("songs");
   const [full, setFull] = useState(false);
 
-  async function toggleFull(value: boolean) {
-    setFull(value);
-    try {
-      await getCurrentWindow().setFullscreen(value);
-    } catch {
-      // Outside the desktop app only the layout changes.
-    }
-  }
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") toggleFull(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-
-  const clock = (seconds: number) =>
-    `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
-  const progress = playing
-    ? Math.min(100, (now / Math.max(playing.duration, 1)) * 100)
-    : 0;
   const upNext = queue[0];
-
-  const needle = filter.trim().toLowerCase();
-  const shown = songs.filter((song) =>
-    `${song.id} ${song.title} ${song.artist}`.toLowerCase().includes(needle),
-  );
 
   return (
     <main className={full ? "app full" : "app"}>
       <div className="left">
-        <section className="stage">
-          {video ? (
-            <YouTubeScreen
-              key={video.run}
-              videoId={video.videoId}
-              onEnded={next}
-              onError={skipFailed}
-            />
-          ) : playing ? (
-            <>
-              <header>
-                <h1>{playing.title}</h1>
-                <p>
-                  {playing.artist} · คีย์ {playing.key}
-                </p>
-              </header>
-              <div className="lyrics">
-                <LyricLine line={top} now={now} />
-                <LyricLine line={bottom} now={now} />
-              </div>
-            </>
-          ) : (
-            <div className="idle">
-              <div className="logo">
-                KUMA <span>KARAOKE</span>
-              </div>
-              <p>เลือกเพลงจากด้านขวาได้เลย</p>
-            </div>
-          )}
-          {upNext && <p className="upnext">เพลงต่อไป: {label(upNext)}</p>}
-        </section>
-
-        <div className="progress">
-          <div style={{ width: `${progress}%` }} />
-        </div>
-
-        <footer className="transport">
-          <button type="button" onClick={stop} disabled={!playing && !video}>
-            ■ หยุด
-          </button>
-          <button
-            type="button"
-            className="primary"
-            onClick={next}
-            disabled={busy || queue.length === 0}
-          >
-            ⏭ เพลงถัดไป
-          </button>
-          <span className="time">
-            {playing ? `${clock(now)} / ${clock(playing.duration)}` : ""}
-          </span>
-          <p role="status">{message}</p>
-          <button type="button" onClick={() => toggleFull(!full)}>
-            {full ? "ออกจากเต็มจอ (Esc)" : "⛶ เต็มจอ"}
-          </button>
-        </footer>
+        <NowPlayingView
+          video={video}
+          playing={playing}
+          now={now}
+          upNext={upNext}
+          busy={busy}
+          queueLength={queue.length}
+          message={message}
+          full={full}
+          setFull={setFull}
+          next={next}
+          stop={stop}
+          skipFailed={skipFailed}
+        />
       </div>
 
       <aside>
-        <section className="queue">
-          <h2>
-            คิวเพลง <b>{queue.length}</b>
-          </h2>
-          {queue.length === 0 && <p className="hint">ยังไม่มีเพลงในคิว</p>}
-          <ol>
-            {queue.map((item, index) => (
-              <li key={index}>
-                <b>{index + 1}</b>
-                <span>{label(item)}</span>
-                <button
-                  type="button"
-                  aria-label={`ลบ ${label(item)}`}
-                  onClick={() =>
-                    updateQueue((items) => items.filter((_, i) => i !== index))
-                  }
-                >
-                  ✕
-                </button>
-              </li>
-            ))}
-          </ol>
-        </section>
+        <QueuePanel queue={queue} updateQueue={updateQueue} />
 
         <nav>
           {(
@@ -353,41 +196,15 @@ function App() {
           ))}
         </nav>
 
-        <section className="panel" hidden={tab !== "songs"}>
-          <input
-            className="search"
-            placeholder="ค้นหาชื่อเพลง นักร้อง หรือรหัส"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-          />
-          <ul className="songs">
-            {shown.map((song) => (
-              <li key={`${song.folder}/${song.id}`}>
-                <span>
-                  <strong>{song.title}</strong>
-                  <small>
-                    {song.artist} · {song.id}
-                  </small>
-                </span>
-                <button
-                  type="button"
-                  disabled={busy}
-                  aria-label={`เล่น ${song.title}`}
-                  onClick={() => play({ kind: "midi", ...song })}
-                >
-                  ▶
-                </button>
-                <button
-                  type="button"
-                  className="primary"
-                  onClick={() => reserve({ kind: "midi", ...song })}
-                >
-                  จอง
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
+        <SongSearch
+          tab={tab}
+          songs={songs}
+          filter={filter}
+          setFilter={setFilter}
+          busy={busy}
+          onPlay={(song) => play({ kind: "midi", ...song })}
+          onReserve={(song) => reserve({ kind: "midi", ...song })}
+        />
 
         <section className="panel" hidden={tab !== "youtube"}>
           <YouTubeSearch

@@ -26,3 +26,6 @@ target/
 # OS / editor
 .DS_Store
 apps/backend-laravel/public/guest/
+
+# Local asset symlinks (NCN songs / SoundFonts) — real data stays off-git.
+/assets/
