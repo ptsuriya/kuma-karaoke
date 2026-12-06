@@ -10,6 +10,8 @@ export type NowPlaying = {
   key: string;
   duration: number;
   lines: Line[];
+  pitch: number;
+  pitch_applied: boolean;
 };
 
 function LyricLine({ line, now }: { line?: Line; now: number }) {
@@ -38,9 +40,25 @@ export function NowPlayingView(props: {
   next: () => void;
   stop: () => void;
   skipFailed: (message: string) => void;
+  playingPitch: number | null;
+  onPlayingPitchChange: (pitch: number) => void;
 }) {
-  const { video, playing, now, upNext, busy, queueLength, message, full, setFull, next, stop, skipFailed } =
-    props;
+  const {
+    video,
+    playing,
+    now,
+    upNext,
+    busy,
+    queueLength,
+    message,
+    full,
+    setFull,
+    next,
+    stop,
+    skipFailed,
+    playingPitch,
+    onPlayingPitchChange,
+  } = props;
 
   async function toggleFull(value: boolean) {
     setFull(value);
@@ -76,12 +94,15 @@ export function NowPlayingView(props: {
     <>
       <section className="stage">
         {video ? (
-          <YouTubeScreen
-            key={video.run}
-            videoId={video.videoId}
-            onEnded={next}
-            onError={skipFailed}
-          />
+          <>
+            <YouTubeScreen
+              key={video.run}
+              videoId={video.videoId}
+              onEnded={next}
+              onError={skipFailed}
+            />
+            <p className="pitch-note">YouTube ปรับคีย์ไม่ได้</p>
+          </>
         ) : playing ? (
           <>
             <header>
@@ -94,6 +115,33 @@ export function NowPlayingView(props: {
               <LyricLine line={top} now={now} />
               <LyricLine line={bottom} now={now} />
             </div>
+            {playingPitch !== null && (
+              <div className="pitch-control">
+                <span>คีย์</span>
+                <button
+                  type="button"
+                  aria-label="ลดคีย์เพลงที่กำลังเล่น"
+                  disabled={busy || playingPitch <= -6}
+                  onClick={() => onPlayingPitchChange(playingPitch - 1)}
+                >
+                  -
+                </button>
+                <b>{playingPitch > 0 ? `+${playingPitch}` : playingPitch}</b>
+                <button
+                  type="button"
+                  aria-label="เพิ่มคีย์เพลงที่กำลังเล่น"
+                  disabled={busy || playingPitch >= 6}
+                  onClick={() => onPlayingPitchChange(playingPitch + 1)}
+                >
+                  +
+                </button>
+                {playing.pitch_applied === false && (
+                  <small className="pitch-note">
+                    เพลงนี้ปรับคีย์ไม่ได้ เล่นคีย์เดิม
+                  </small>
+                )}
+              </div>
+            )}
           </>
         ) : (
           <div className="idle">

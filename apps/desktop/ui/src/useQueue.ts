@@ -10,13 +10,17 @@ export type SongEntry = {
   cur: string;
 };
 export type QueueItem =
-  | ({ kind: "midi" } & SongEntry)
+  | ({ kind: "midi"; pitch: number } & SongEntry)
   | { kind: "youtube"; videoId: string; title: string };
 
 export function label(item: QueueItem) {
   return item.kind === "midi"
     ? `${item.title} - ${item.artist}`
     : `YouTube: ${item.title}`;
+}
+
+export function midiPitch(value: number | undefined) {
+  return Math.max(-6, Math.min(6, Math.round(value ?? 0)));
 }
 
 // The queue survives a restart of the app.

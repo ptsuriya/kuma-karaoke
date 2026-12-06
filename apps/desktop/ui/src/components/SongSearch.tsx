@@ -156,7 +156,7 @@ export function SongSearch(props: {
             <button
               type="button"
               className="primary"
-              onClick={() => onReserve({ kind: "midi", ...song })}
+              onClick={() => onReserve({ kind: "midi", pitch: 0, ...song })}
             >
               จอง
             </button>

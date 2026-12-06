@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { NowPlayingView, type NowPlaying } from "./components/NowPlayingView";
 import { QueuePanel } from "./components/QueuePanel";
 import { SongSearch } from "./components/SongSearch";
-import { useQueue, type QueueItem, type SongEntry } from "./useQueue";
+import { midiPitch, useQueue, type QueueItem, type SongEntry } from "./useQueue";
 import "./App.css";
 
 function useStored(name: string) {
@@ -18,6 +18,9 @@ function App() {
   const [songs, setSongs] = useState<SongEntry[]>([]);
   const [filter, setFilter] = useState("");
   const [playing, setPlaying] = useState<NowPlaying | null>(null);
+  const [currentMidi, setCurrentMidi] = useState<
+    (QueueItem & { kind: "midi" }) | null
+  >(null);
   const [now, setNow] = useState(0);
   const [message, setMessage] = useState("");
   const [video, setVideo] = useState<{ videoId: string; run: number } | null>(null);
@@ -31,6 +34,7 @@ function App() {
     run.current += 1;
     await invoke("stop_song");
     setPlaying(null);
+    setCurrentMidi(null);
     setVideo(null);
   }
 
@@ -41,6 +45,7 @@ function App() {
     setBusy(true);
     setMessage("");
     setPlaying(null);
+    setCurrentMidi(null);
     setVideo(null);
     try {
       await invoke("stop_song");
@@ -49,6 +54,7 @@ function App() {
         return;
       }
       setMessage("กำลังโหลดเพลง...");
+      const pitch = midiPitch(item.pitch);
       const info = await invoke<NowPlaying>("play_song", {
         root,
         folder: item.folder,
@@ -56,9 +62,11 @@ function App() {
         lyr: item.lyr,
         cur: item.cur,
         soundfont,
+        pitch,
       });
       setNow(0);
       setPlaying(info);
+      setCurrentMidi({ ...item, pitch });
       setMessage("");
     } catch (error) {
       skipFailed(`เล่น ${item.title} ไม่ได้: ${error}`);
@@ -66,6 +74,14 @@ function App() {
       starting.current = false;
       setBusy(false);
     }
+  }
+
+  async function changePlayingPitch(pitch: number) {
+    if (!currentMidi || busy || starting.current) return;
+    const nextPitch = midiPitch(pitch);
+    if (nextPitch === midiPitch(currentMidi.pitch)) return;
+    if (!window.confirm("เริ่มเพลงใหม่ในคีย์ใหม่?")) return;
+    await play({ ...currentMidi, pitch: nextPitch });
   }
 
   const {
@@ -167,6 +183,10 @@ function App() {
           next={next}
           stop={stop}
           skipFailed={skipFailed}
+          playingPitch={currentMidi ? midiPitch(currentMidi.pitch) : null}
+          onPlayingPitchChange={(pitch) => {
+            void changePlayingPitch(pitch);
+          }}
         />
       </div>
 
@@ -197,7 +217,7 @@ function App() {
           filter={filter}
           setFilter={setFilter}
           busy={busy}
-          onPlay={(song) => play({ kind: "midi", ...song })}
+          onPlay={(song) => play({ kind: "midi", pitch: 0, ...song })}
           onReserve={reserve}
         />
 

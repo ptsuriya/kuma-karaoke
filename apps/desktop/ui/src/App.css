@@ -60,6 +60,11 @@ ol, ul { list-style: none; margin: 0; padding: 0; }
 .queue li b { color: var(--sung); width: 20px; text-align: right; }
 .queue li span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .queue li button { padding: 2px 8px; }
+.pitch-control { display: flex; align-items: center; gap: 4px; flex: none !important; }
+.pitch-control button { padding: 2px 8px; }
+.pitch-note { color: var(--muted); font-size: 13px; }
+.stage .pitch-control { justify-content: center; margin-top: 12px; }
+.stage .pitch-note { display: block; margin-top: 6px; }
 nav { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; padding: 8px 12px; }
 nav button { padding: 6px; }
 nav button.active { background: #3a2b6e; border-color: var(--accent); }
