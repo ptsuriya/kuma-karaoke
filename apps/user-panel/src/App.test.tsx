@@ -1,25 +1,22 @@
-import { render, screen } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 
-function mockFetch(snapshot: unknown) {
-  return vi.fn().mockResolvedValue({
-    ok: true,
-    status: 200,
-    json: async () => snapshot,
+function jsonResponse(data: unknown, status = 200) {
+  return Promise.resolve({
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => data,
   })
 }
 
-describe('App', () => {
-  beforeEach(() => {
-    window.location.hash = '#/j/ROOM1'
-    vi.restoreAllMocks()
-  })
-
-  it('renders now playing and queue from snapshot', async () => {
-    vi.stubGlobal(
-      'fetch',
-      mockFetch({
+function makeFetchMock(overrides?: { library?: unknown[]; requests?: unknown[]; postStatus?: number }) {
+  const calls: Array<{ url: string; init?: RequestInit }> = []
+  const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    calls.push({ url, init })
+    if (url.includes('/snapshot')) {
+      return jsonResponse({
         queue_version: 1,
         now_playing: {
           request_id: 'np1',
@@ -38,8 +35,36 @@ describe('App', () => {
             singer_name: 'นัท',
           },
         ],
-      }),
-    )
+      })
+    }
+    if (url.includes('/library')) {
+      return jsonResponse(overrides?.library ?? [])
+    }
+    if (url.includes('/requests') && (!init || init.method === undefined || init.method === 'GET')) {
+      return jsonResponse(overrides?.requests ?? [])
+    }
+    if (url.includes('/requests') && init?.method === 'POST') {
+      return jsonResponse({}, overrides?.postStatus ?? 201)
+    }
+    return jsonResponse({}, 404)
+  })
+  return { fn, calls }
+}
+
+describe('App', () => {
+  beforeEach(() => {
+    window.location.hash = '#/j/ROOM1'
+    localStorage.clear()
+    vi.restoreAllMocks()
+  })
+
+  afterEach(() => {
+    cleanup()
+  })
+
+  it('renders now playing and queue from snapshot', async () => {
+    const { fn } = makeFetchMock()
+    vi.stubGlobal('fetch', fn)
 
     render(<App />)
 
@@ -55,5 +80,139 @@ describe('App', () => {
     vi.stubGlobal('fetch', vi.fn())
     render(<App />)
     expect(await screen.findByText('ไม่พบรหัสห้อง กรุณาสแกน QR Code อีกครั้ง')).toBeInTheDocument()
+  })
+
+  it('shows pitch control for MIDI pick and submits with idempotency key', async () => {
+    const { fn, calls } = makeFetchMock({
+      library: [{ song_id: 'folder/1', title: 'เพลง MIDI', artist: 'ศิลปิน' }],
+    })
+    vi.stubGlobal('fetch', fn)
+
+    // deterministic key
+    Object.defineProperty(globalThis, 'crypto', {
+      value: {
+        getRandomValues: (arr: Uint8Array) => {
+          for (let i = 0; i < arr.length; i += 1) arr[i] = i + 1
+          return arr
+        },
+      },
+      configurable: true,
+    })
+
+    render(<App />)
+
+    fireEvent.change(await screen.findByPlaceholderText('เช่น โบว์'), { target: { value: 'โบว์' } })
+    fireEvent.change(screen.getByPlaceholderText('พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์'), {
+      target: { value: 'เพลง' },
+    })
+
+    const result = await screen.findByRole('button', { name: /เพลง MIDI/ })
+    fireEvent.click(result)
+
+    expect(screen.getByText('คีย์ (Pitch)')).toBeInTheDocument()
+    const plus = screen.getByRole('button', { name: 'เพิ่มคีย์' })
+    fireEvent.click(plus)
+    fireEvent.click(plus)
+    expect(screen.getByText('+2')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'ส่งคำขอ' }))
+
+    await waitFor(() => {
+      expect(calls.some((c) => c.url.includes('/requests') && c.init?.method === 'POST')).toBe(true)
+    })
+
+    const post = calls.find((c) => c.url.includes('/requests') && c.init?.method === 'POST')
+    const body = JSON.parse(String(post?.init?.body)) as Record<string, unknown>
+    expect(body.media_source).toBe('midi')
+    expect(body.pitch_adj).toBe(2)
+    expect(body.singer_name).toBe('โบว์')
+    expect(typeof body.idempotency_key).toBe('string')
+    expect(String(body.idempotency_key)).toMatch(/^[0-9a-f-]{36}$/)
+    expect(body.song_id).toBe('folder/1')
+  })
+
+  it('does not render pitch control for YouTube-sourced request', async () => {
+    const { fn, calls } = makeFetchMock()
+    vi.stubGlobal('fetch', fn)
+    Object.defineProperty(globalThis, 'crypto', {
+      value: {
+        getRandomValues: (arr: Uint8Array) => {
+          for (let i = 0; i < arr.length; i += 1) arr[i] = 7
+          return arr
+        },
+      },
+      configurable: true,
+    })
+
+    render(<App />)
+
+    fireEvent.change(await screen.findByPlaceholderText('เช่น โบว์'), { target: { value: 'นัท' } })
+    fireEvent.change(screen.getByPlaceholderText('พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์'), {
+      target: { value: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' },
+    })
+
+    const useLink = await screen.findByRole('button', { name: 'ใช้ลิงก์นี้' })
+    fireEvent.click(useLink)
+
+    expect(screen.queryByText('คีย์ (Pitch)')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'เพิ่มคีย์' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'ลดคีย์' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'ส่งคำขอ' }))
+
+    await waitFor(() => {
+      expect(calls.some((c) => c.url.includes('/requests') && c.init?.method === 'POST')).toBe(true)
+    })
+    const post = calls.find((c) => c.url.includes('/requests') && c.init?.method === 'POST')
+    const body = JSON.parse(String(post?.init?.body)) as Record<string, unknown>
+    expect(body.media_source).toBe('youtube')
+    expect(body.pitch_adj).toBe(0)
+    expect(body.video_id).toBe('dQw4w9WgXcQ')
+    expect(body.song_id).toBe('dQw4w9WgXcQ')
+  })
+
+  it('reuses same idempotency key when retrying same failed attempt', async () => {
+    let postCount = 0
+    const keys: string[] = []
+    const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/snapshot')) {
+        return jsonResponse({ queue_version: 1, now_playing: null, queue: [] })
+      }
+      if (url.includes('/library')) {
+        return jsonResponse([{ song_id: 's1', title: 'Song A' }])
+      }
+      if (url.includes('/requests') && init?.method === 'POST') {
+        postCount += 1
+        const body = JSON.parse(String(init.body)) as { idempotency_key: string }
+        keys.push(body.idempotency_key)
+        if (postCount === 1) return jsonResponse({}, 500)
+        return jsonResponse({}, 201)
+      }
+      if (url.includes('/requests')) return jsonResponse([])
+      return jsonResponse({}, 404)
+    })
+    vi.stubGlobal('fetch', fn)
+    Object.defineProperty(globalThis, 'crypto', {
+      value: { getRandomValues: (arr: Uint8Array) => { arr.fill(9); return arr } },
+      configurable: true,
+    })
+
+    render(<App />)
+
+    fireEvent.change(await screen.findByPlaceholderText('เช่น โบว์'), { target: { value: 'A' } })
+    fireEvent.change(screen.getByPlaceholderText('พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์'), {
+      target: { value: 'Song' },
+    })
+    fireEvent.click(await screen.findByRole('button', { name: /Song A/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'ส่งคำขอ' }))
+
+    expect(await screen.findByText('ส่งไม่สำเร็จ กดลองใหม่ได้ (จะไม่ส่งซ้ำ)')).toBeInTheDocument()
+    const retry = screen.getByRole('button', { name: 'ลองส่งอีกครั้ง' })
+    fireEvent.click(retry)
+
+    await waitFor(() => expect(postCount).toBe(2))
+    expect(keys[0]).toBeTruthy()
+    expect(keys[0]).toBe(keys[1])
   })
 })

@@ -1,8 +1,21 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { fetchLibrary, submitRequest, type LibraryItem } from './api'
 import { coverArt, youtubeThumbnail } from './coverArt'
+import { createIdempotencyKey } from './idempotency'
+import {
+  clearPendingAttempt,
+  loadPendingAttempt,
+  loadSingerName,
+  rememberSubmittedKey,
+  savePendingAttempt,
+  saveSingerName,
+  type PendingAttempt,
+} from './requestStore'
 import { currentJoinCode } from './route'
-import type { QueueItem } from './types'
+import type { QueueItem, SessionRequest } from './types'
+import { useMyRequests } from './useRequests'
 import { useSnapshot } from './useSnapshot'
+import { youtubeId } from './youtube'
 
 function itemKey(item: QueueItem, index: number): string {
   return item.request_id ?? `${item.media_source}-${item.video_id ?? item.title}-${index}`
@@ -83,6 +96,324 @@ function NowPlaying({ item }: { item: QueueItem | null }) {
   )
 }
 
+type Picked =
+  | { kind: 'midi'; song: LibraryItem }
+  | { kind: 'youtube'; videoId: string; url: string }
+
+function statusLabel(status: string): string {
+  const map: Record<string, string> = {
+    Pending: 'รอคิว',
+    Accepted: 'รับแล้ว',
+    Queued: 'อยู่ในคิว',
+    Preparing: 'กำลังเตรียม',
+    Ready: 'พร้อม',
+    Playing: 'กำลังเล่น',
+    Completed: 'เล่นจบแล้ว',
+    Cancelled: 'ยกเลิก',
+    Failed: 'ล้มเหลว',
+  }
+  return map[status] ?? status
+}
+
+function RequestRow({ req }: { req: SessionRequest }) {
+  return (
+    <li className="my-request-row">
+      <div className="my-request-main">
+        <div className="queue-title">{req.title}</div>
+        {req.artist ? <div className="queue-artist">{req.artist}</div> : null}
+      </div>
+      <span className={`status-pill status-${req.status.toLowerCase()}`}>{statusLabel(req.status)}</span>
+    </li>
+  )
+}
+
+function RequestSection({
+  code,
+  onSubmitted,
+}: {
+  code: string
+  onSubmitted: () => Promise<void>
+}) {
+  const [singerName, setSingerName] = useState<string>(() => loadSingerName())
+  const [query, setQuery] = useState('')
+  const [results, setResults] = useState<LibraryItem[]>([])
+  const [searching, setSearching] = useState(false)
+  const [picked, setPicked] = useState<Picked | null>(null)
+  const [pitchAdj, setPitchAdj] = useState(0)
+  const [submitting, setSubmitting] = useState(false)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [pendingAttempt, setPendingAttempt] = useState<PendingAttempt | null>(() => loadPendingAttempt())
+  const debounceRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    saveSingerName(singerName)
+  }, [singerName])
+
+  useEffect(() => {
+    if (debounceRef.current !== null) {
+      window.clearTimeout(debounceRef.current)
+      debounceRef.current = null
+    }
+    const trimmed = query.trim()
+    if (!trimmed) {
+      setResults([])
+      setSearching(false)
+      return
+    }
+    const yt = youtubeId(trimmed)
+    if (yt) {
+      // Direct YouTube link: no library search.
+      setResults([])
+      setSearching(false)
+      return
+    }
+    setSearching(true)
+    debounceRef.current = window.setTimeout(() => {
+      const controller = new AbortController()
+      void fetchLibrary(code, trimmed, controller.signal)
+        .then((items) => {
+          setResults(items)
+        })
+        .catch((err) => {
+          if ((err as { name?: string }).name === 'AbortError') return
+          setResults([])
+        })
+        .finally(() => {
+          setSearching(false)
+        })
+    }, 300)
+    return () => {
+      if (debounceRef.current !== null) {
+        window.clearTimeout(debounceRef.current)
+        debounceRef.current = null
+      }
+    }
+  }, [code, query])
+
+  const youtubeFromQuery = useMemo(() => youtubeId(query), [query])
+
+  function pickMidi(song: LibraryItem) {
+    setPicked({ kind: 'midi', song })
+    setNotice(null)
+    setError(null)
+  }
+
+  function pickYoutube(videoId: string) {
+    setPicked({ kind: 'youtube', videoId, url: query.trim() })
+    setPitchAdj(0)
+    setNotice(null)
+    setError(null)
+  }
+
+  async function doSubmit(attempt: PendingAttempt) {
+    setSubmitting(true)
+    setError(null)
+    setNotice(null)
+    try {
+      await submitRequest({
+        code,
+        idempotencyKey: attempt.idempotencyKey,
+        singerName: attempt.singerName,
+        mediaSource: attempt.mediaSource,
+        songId: attempt.songId,
+        title: attempt.title,
+        artist: attempt.artist,
+        videoId: attempt.videoId,
+        pitchAdj: attempt.pitchAdj,
+      })
+      rememberSubmittedKey(attempt.idempotencyKey)
+      clearPendingAttempt()
+      setPendingAttempt(null)
+      setPicked(null)
+      setQuery('')
+      setResults([])
+      setPitchAdj(0)
+      setNotice('ส่งคำขอแล้ว')
+      await onSubmitted()
+    } catch {
+      // Keep pending attempt so a retry reuses the same idempotency key.
+      setError('ส่งไม่สำเร็จ กดลองใหม่ได้ (จะไม่ส่งซ้ำ)')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  async function onSubmit() {
+    if (submitting) return
+    const name = singerName.trim()
+    if (!name) {
+      setError('กรุณาใส่ชื่อผู้ร้อง')
+      return
+    }
+    if (!picked) {
+      setError('กรุณาเลือกเพลงหรือวางลิงก์ YouTube')
+      return
+    }
+    const attempt: PendingAttempt = {
+      idempotencyKey: createIdempotencyKey(),
+      singerName: name,
+      mediaSource: picked.kind,
+      songId: picked.kind === 'midi' ? picked.song.song_id : picked.videoId,
+      title: picked.kind === 'midi' ? picked.song.title : `YouTube ${picked.videoId}`,
+      artist: picked.kind === 'midi' ? picked.song.artist : undefined,
+      videoId: picked.kind === 'youtube' ? picked.videoId : undefined,
+      pitchAdj: picked.kind === 'midi' ? pitchAdj : 0,
+    }
+    savePendingAttempt(attempt)
+    setPendingAttempt(attempt)
+    await doSubmit(attempt)
+  }
+
+  async function onRetry() {
+    if (!pendingAttempt || submitting) return
+    await doSubmit(pendingAttempt)
+  }
+
+  const canSubmit = !submitting && !!picked && singerName.trim().length > 0
+
+  return (
+    <section className="panel">
+      <p className="panel-label">ขอเพลง</p>
+
+      <label className="field">
+        <span className="field-label">ชื่อผู้ร้อง</span>
+        <input
+          className="input"
+          value={singerName}
+          onChange={(e) => setSingerName(e.target.value)}
+          placeholder="เช่น โบว์"
+          autoComplete="nickname"
+          maxLength={60}
+        />
+      </label>
+
+      <label className="field">
+        <span className="field-label">ค้นหาเพลง หรือวางลิงก์ YouTube</span>
+        <input
+          className="input"
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value)
+            setPicked(null)
+            setError(null)
+            setNotice(null)
+          }}
+          placeholder="พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์"
+          autoComplete="off"
+        />
+      </label>
+
+      {youtubeFromQuery ? (
+        <div className="pick-box">
+          <div className="pick-info">
+            <span className="tag tag-youtube">YouTube</span>
+            <span className="pick-title">วิดีโอ: {youtubeFromQuery}</span>
+          </div>
+          <button type="button" className="btn-secondary" onClick={() => pickYoutube(youtubeFromQuery)}>
+            ใช้ลิงก์นี้
+          </button>
+        </div>
+      ) : null}
+
+      {!youtubeFromQuery && query.trim() && results.length > 0 ? (
+        <ul className="search-results">
+          {results.map((song) => (
+            <li key={song.song_id}>
+              <button type="button" className="search-result" onClick={() => pickMidi(song)}>
+                <span className="queue-title">{song.title}</span>
+                {song.artist ? <span className="queue-artist"> {song.artist}</span> : null}
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      {!youtubeFromQuery && searching ? <div className="muted">กำลังค้นหา...</div> : null}
+
+      {picked ? (
+        <div className="picked-box">
+          <div className="picked-head">
+            <span className="field-label">เพลงที่เลือก</span>
+            <span className={`tag tag-${picked.kind === 'youtube' ? 'youtube' : 'midi'}`}>
+              {picked.kind === 'youtube' ? 'YouTube' : 'MIDI'}
+            </span>
+          </div>
+          <div className="pick-title">
+            {picked.kind === 'midi' ? picked.song.title : `YouTube ${picked.videoId}`}
+          </div>
+          {picked.kind === 'midi' && picked.song.artist ? (
+            <div className="queue-artist">{picked.song.artist}</div>
+          ) : null}
+
+          {picked.kind === 'midi' ? (
+            <label className="field pitch-field">
+              <span className="field-label">คีย์ (Pitch)</span>
+              <div className="pitch-control">
+                <button
+                  type="button"
+                  className="btn-step"
+                  aria-label="ลดคีย์"
+                  onClick={() => setPitchAdj((v) => Math.max(-6, v - 1))}
+                  disabled={pitchAdj <= -6}
+                >
+                  -
+                </button>
+                <span className="pitch-value" aria-live="polite">
+                  {pitchAdj > 0 ? `+${pitchAdj}` : pitchAdj}
+                </span>
+                <button
+                  type="button"
+                  className="btn-step"
+                  aria-label="เพิ่มคีย์"
+                  onClick={() => setPitchAdj((v) => Math.min(6, v + 1))}
+                  disabled={pitchAdj >= 6}
+                >
+                  +
+                </button>
+              </div>
+            </label>
+          ) : null}
+        </div>
+      ) : null}
+
+      {error ? <div className="form-error" role="alert">{error}</div> : null}
+      {notice ? <div className="form-notice" role="status">{notice}</div> : null}
+
+      <div className="actions">
+        <button type="button" className="btn-primary" onClick={() => void onSubmit()} disabled={!canSubmit}>
+          {submitting ? 'กำลังส่ง...' : 'ส่งคำขอ'}
+        </button>
+        {pendingAttempt && !submitting ? (
+          <button type="button" className="btn-secondary" onClick={() => void onRetry()}>
+            ลองส่งอีกครั้ง
+          </button>
+        ) : null}
+      </div>
+    </section>
+  )
+}
+
+function MyRequests({ requests }: { requests: SessionRequest[] }) {
+  return (
+    <section className="panel">
+      <div className="panel-head">
+        <p className="panel-label">คำขอของฉัน</p>
+        <span className="queue-count">{requests.length} รายการ</span>
+      </div>
+      {requests.length === 0 ? (
+        <div className="empty-state">ยังไม่มีคำขอจากเครื่องนี้</div>
+      ) : (
+        <ul className="my-requests">
+          {requests.map((req) => (
+            <RequestRow key={req.idempotency_key} req={req} />
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
 function App() {
   const [code, setCode] = useState<string | null>(() => currentJoinCode())
 
@@ -93,6 +424,7 @@ function App() {
   }, [])
 
   const { snapshot, offline, loading, error } = useSnapshot(code)
+  const { mine, refresh } = useMyRequests(code)
 
   return (
     <div className="app">
@@ -109,6 +441,9 @@ function App() {
           <div className="empty-state">ไม่พบรหัสห้อง กรุณาสแกน QR Code อีกครั้ง</div>
         </section>
       ) : null}
+
+      {code ? <RequestSection code={code} onSubmitted={refresh} /> : null}
+      {code ? <MyRequests requests={mine} /> : null}
 
       {code && loading && !snapshot ? (
         <section className="panel">

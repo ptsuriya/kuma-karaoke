@@ -17,6 +17,16 @@ export interface Snapshot {
   queue: QueueItem[]
 }
 
+export interface SessionRequest {
+  idempotency_key: string
+  status: string
+  title: string
+  artist?: string
+  singer_name?: string
+  media_source: MediaSource
+  pitch_adj?: number
+}
+
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
