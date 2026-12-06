@@ -5,6 +5,7 @@ import type { QueueItem, SongEntry } from "../useQueue";
 import {
   buildCatalog,
   buildSnapshot,
+  applyHostCommand,
   snapshotSignature,
   type Snapshot,
 } from "./pure";
@@ -12,6 +13,7 @@ import {
   createHostSession,
   pushPlaybackStatus,
   pushSnapshot,
+  runHostCommandSync,
   runPendingSync,
   uploadCatalog,
 } from "./loop";
@@ -33,6 +35,8 @@ type Accessors = {
   getQueue: () => QueueItem[];
   getNowPlaying: () => QueueItem | null;
   enqueue: (items: QueueItem[]) => void;
+  updateQueue: (change: (items: QueueItem[]) => QueueItem[]) => void;
+  advance: () => void;
 };
 
 export function useHostSync(songs: SongEntry[], accessors: Accessors) {
@@ -45,6 +49,9 @@ export function useHostSync(songs: SongEntry[], accessors: Accessors) {
   const accessorsRef = useRef(accessors);
   const catalog = useMemo(() => buildCatalog(songs), [songs]);
   const catalogRef = useRef(catalog);
+  const commandAfterRef = useRef(0);
+  const appliedCommandsRef = useRef(new Set<number>());
+  const commandSessionRef = useRef("");
 
   configRef.current = config;
   songsRef.current = songs;
@@ -67,6 +74,12 @@ export function useHostSync(songs: SongEntry[], accessors: Accessors) {
       if (cancelled || busy || !hasSession(cfg)) return;
       busy = true;
       try {
+        const sessionKey = `${cfg.backendUrl}\u0000${cfg.joinCode}\u0000${cfg.hostToken}`;
+        if (commandSessionRef.current !== sessionKey) {
+          commandSessionRef.current = sessionKey;
+          commandAfterRef.current = 0;
+          appliedCommandsRef.current.clear();
+        }
         const queue = accessorsRef.current.getQueue();
         const existing = new Set(
           queue
@@ -78,7 +91,25 @@ export function useHostSync(songs: SongEntry[], accessors: Accessors) {
         if (result.enqueue.length > 0) {
           accessorsRef.current.enqueue(result.enqueue);
         }
-        setOnlineState(result.online);
+        const commands = await runHostCommandSync(
+          cfg,
+          commandAfterRef.current,
+          appliedCommandsRef.current,
+          (command) => {
+            const current = accessorsRef.current;
+            const applied = applyHostCommand(
+              command,
+              current.getQueue(),
+              current.getNowPlaying(),
+            );
+            if (applied.queue !== current.getQueue()) {
+              current.updateQueue(() => applied.queue);
+            }
+            if (applied.advance) current.advance();
+          },
+        );
+        commandAfterRef.current = commands.after;
+        setOnlineState(result.online && commands.online);
       } finally {
         busy = false;
       }

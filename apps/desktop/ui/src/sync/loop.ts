@@ -2,9 +2,11 @@
 // logic lives in ./pure; this file only wires it to the API and handles the
 // version-conflict retry the backend requires.
 import * as api from "./api";
+import type { HostCommand } from "./api";
 import type { SyncConfig } from "./config";
 import {
   buildLibraryChunks,
+  parseHostCommand,
   resolveRequest,
   shouldRetryConflict,
   type GuestRequest,
@@ -70,6 +72,60 @@ async function rejectRequest(
 }
 
 export type PendingResult = { enqueue: QueueItem[]; online: boolean };
+
+export type CommandResult = { after: number; online: boolean };
+
+type ApplyHostCommand = (command: HostCommand) => void;
+
+/**
+ * One polling pass for host commands. A command is only advanced past after
+ * its local action and server ack both succeed. Applied-but-unacked command
+ * ids are remembered so an ack retry cannot skip/play twice after a network
+ * drop.
+ */
+export async function runHostCommandSync(
+  endpoint: Endpoint,
+  after: number,
+  applied: Set<number>,
+  apply: ApplyHostCommand,
+): Promise<CommandResult> {
+  let cursor = after;
+  try {
+    const pending = await api.listHostCommands(
+      endpoint.backendUrl,
+      endpoint.hostToken,
+      endpoint.joinCode,
+      cursor,
+    );
+    if (!pending.ok || !Array.isArray(pending.data)) {
+      return { after: cursor, online: false };
+    }
+
+    for (const raw of pending.data) {
+      const command = parseHostCommand(raw);
+      if (!command) return { after: cursor, online: false };
+
+      if (!applied.has(command.id)) {
+        apply(command);
+        applied.add(command.id);
+      }
+
+      const ack = await api.ackHostCommand(
+        endpoint.backendUrl,
+        endpoint.hostToken,
+        endpoint.joinCode,
+        command.id,
+      );
+      if (!ack.ok) return { after: cursor, online: false };
+      applied.delete(command.id);
+      cursor = command.id;
+    }
+
+    return { after: cursor, online: true };
+  } catch {
+    return { after: cursor, online: false };
+  }
+}
 
 /**
  * One polling pass: fetch Pending requests, resolve them against the local

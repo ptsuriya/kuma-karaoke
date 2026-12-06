@@ -147,6 +147,8 @@ function App() {
     getQueue: () => queueRef.current,
     getNowPlaying: () => playingItem.current,
     enqueue: appendRequested,
+    updateQueue,
+    advance,
   });
   notifyPlaybackRef.current = sync.notifyPlayback;
 

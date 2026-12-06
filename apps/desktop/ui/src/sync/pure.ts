@@ -2,6 +2,7 @@
 // React, or localStorage, so it can be unit-tested independently once the
 // desktop UI package gets a test runner.
 import { midiPitch, type QueueItem, type SongEntry } from "../useQueue";
+import type { HostCommand } from "./api";
 
 export type RequestMeta = {
   requestId?: string;
@@ -37,6 +38,100 @@ export type Snapshot = {
 export type Resolution =
   | { kind: "enqueue"; item: QueueItem }
   | { kind: "cancel"; reason: string };
+
+export type CommandApplication = {
+  queue: QueueItem[];
+  advance: boolean;
+};
+
+/** Reject malformed command payloads before they can reach queue/playback code. */
+export function parseHostCommand(value: unknown): HostCommand | null {
+  if (!value || typeof value !== "object") return null;
+  const command = value as Record<string, unknown>;
+  const id = command.id;
+  const type = command.type;
+  const expectedVersion = command.expected_queue_version;
+  if (
+    typeof id !== "number" ||
+    !Number.isSafeInteger(id) ||
+    id < 1 ||
+    (type !== "skip" && type !== "remove" && type !== "move") ||
+    typeof expectedVersion !== "number" ||
+    !Number.isSafeInteger(expectedVersion) ||
+    expectedVersion < 0
+  ) {
+    return null;
+  }
+
+  const requestId = command.request_id;
+  const toIndex = command.to_index;
+  if (type === "skip") {
+    if (requestId !== null && requestId !== undefined) return null;
+    if (toIndex !== null && toIndex !== undefined) return null;
+    return {
+      id,
+      type,
+      request_id: null,
+      to_index: null,
+      expected_queue_version: expectedVersion,
+    };
+  }
+
+  if (typeof requestId !== "string" || requestId.length === 0) return null;
+  if (type === "remove") {
+    if (toIndex !== null && toIndex !== undefined) return null;
+    return {
+      id,
+      type,
+      request_id: requestId,
+      to_index: null,
+      expected_queue_version: expectedVersion,
+    };
+  }
+
+  if (
+    typeof toIndex !== "number" ||
+    !Number.isSafeInteger(toIndex) ||
+    toIndex < 0
+  ) {
+    return null;
+  }
+  return {
+    id,
+    type,
+    request_id: requestId,
+    to_index: toIndex,
+    expected_queue_version: expectedVersion,
+  };
+}
+
+/** Applies one admin command without touching network, React, or playback. */
+export function applyHostCommand(
+  command: HostCommand,
+  queue: QueueItem[],
+  nowPlaying: QueueItem | null,
+): CommandApplication {
+  if (command.type === "skip") {
+    return { queue, advance: nowPlaying !== null };
+  }
+
+  if (!command.request_id) return { queue, advance: false };
+  const index = queue.findIndex((item) => item.requestId === command.request_id);
+  if (index < 0) return { queue, advance: false };
+
+  if (command.type === "remove") {
+    return {
+      queue: queue.filter((_, itemIndex) => itemIndex !== index),
+      advance: false,
+    };
+  }
+
+  const reordered = queue.slice();
+  const [item] = reordered.splice(index, 1);
+  const target = Math.min(command.to_index ?? 0, reordered.length);
+  reordered.splice(target, 0, item);
+  return { queue: reordered, advance: false };
+}
 
 const YOUTUBE_ID = /^[\w-]{11}$/;
 

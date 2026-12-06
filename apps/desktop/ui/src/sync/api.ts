@@ -15,6 +15,14 @@ export type PatchResult = {
   ok: boolean;
 };
 
+export type HostCommand = {
+  id: number;
+  type: "skip" | "remove" | "move";
+  request_id: string | null;
+  to_index: number | null;
+  expected_queue_version: number;
+};
+
 const sessionPath = (code: string) =>
   `/api/sessions/${encodeURIComponent(code)}`;
 
@@ -47,6 +55,33 @@ export function listPendingRequests(
     baseUrl,
     path: `${sessionPath(code)}/requests?status=Pending`,
     token,
+  });
+}
+
+export function listHostCommands(
+  baseUrl: string,
+  token: string,
+  code: string,
+  after: number,
+): Promise<HttpResult<unknown>> {
+  return httpRequest<unknown>({
+    baseUrl,
+    path: `${sessionPath(code)}/commands?after=${encodeURIComponent(String(after))}`,
+    token,
+  });
+}
+
+export function ackHostCommand(
+  baseUrl: string,
+  token: string,
+  code: string,
+  commandId: number,
+): Promise<HttpResult<unknown>> {
+  return httpRequest<unknown>({
+    baseUrl,
+    token,
+    method: "POST",
+    path: `${sessionPath(code)}/commands/${encodeURIComponent(String(commandId))}/ack`,
   });
 }
 
