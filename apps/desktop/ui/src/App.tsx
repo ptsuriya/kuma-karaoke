@@ -76,11 +76,21 @@ function App() {
     }
   }
 
-  async function changePlayingPitch(pitch: number) {
+  // window.confirm doesn't show a dialog in Tauri's webview, so a request
+  // to change key while playing waits here for an in-app yes/no instead.
+  const [pendingPitch, setPendingPitch] = useState<number | null>(null);
+
+  function requestPlayingPitchChange(pitch: number) {
     if (!currentMidi || busy || starting.current) return;
     const nextPitch = midiPitch(pitch);
     if (nextPitch === midiPitch(currentMidi.pitch)) return;
-    if (!window.confirm("เริ่มเพลงใหม่ในคีย์ใหม่?")) return;
+    setPendingPitch(nextPitch);
+  }
+
+  async function confirmPlayingPitchChange() {
+    if (pendingPitch === null || !currentMidi) return;
+    const nextPitch = pendingPitch;
+    setPendingPitch(null);
     await play({ ...currentMidi, pitch: nextPitch });
   }
 
@@ -184,11 +194,25 @@ function App() {
           stop={stop}
           skipFailed={skipFailed}
           playingPitch={currentMidi ? midiPitch(currentMidi.pitch) : null}
-          onPlayingPitchChange={(pitch) => {
-            void changePlayingPitch(pitch);
-          }}
+          onPlayingPitchChange={requestPlayingPitchChange}
         />
       </div>
+
+      {pendingPitch !== null && (
+        <div className="confirm-overlay">
+          <div className="confirm-box">
+            <p>เริ่มเพลงใหม่ในคีย์ใหม่?</p>
+            <div className="confirm-actions">
+              <button type="button" onClick={() => setPendingPitch(null)}>
+                ยกเลิก
+              </button>
+              <button type="button" className="primary" onClick={() => void confirmPlayingPitchChange()}>
+                ตกลง
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <aside>
         <QueuePanel queue={queue} updateQueue={updateQueue} />
