@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\CreateSessionRequest;
 use App\Models\Session;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Str;
 
 class SessionController extends Controller
 {
@@ -15,14 +16,19 @@ class SessionController extends Controller
 
     public function store(CreateSessionRequest $request): JsonResponse
     {
+        $hostToken = Str::random(48);
+
         $session = Session::create([
             'join_code' => $this->uniqueJoinCode(),
             'host_device_id' => $request->validated('host_device_id'),
             'queue_version' => 0,
             'status' => 'active',
+            'host_token_hash' => hash('sha256', $hostToken),
         ]);
 
-        return response()->json($session, 201);
+        return response()->json(array_merge($session->toArray(), [
+            'host_token' => $hostToken,
+        ]), 201);
     }
 
     public function show(string $joinCode): JsonResponse

@@ -16,7 +16,11 @@ class Session extends Model
         'host_device_id',
         'queue_version',
         'status',
+        'host_token_hash',
     ];
+
+    /** Never serialize the stored hash into a JSON response. */
+    protected $hidden = ['host_token_hash'];
 
     protected function casts(): array
     {

@@ -20,7 +20,6 @@ class UpdateRequestStatusRequest extends FormRequest
     {
         return [
             'status' => ['required', 'string', Rule::in(RequestStateMachine::REQUEST_STATUSES)],
-            'actor' => ['required', 'string', Rule::in(RequestStateMachine::ACTORS)],
             'expected_queue_version' => ['nullable', 'integer', 'min:0'],
         ];
     }

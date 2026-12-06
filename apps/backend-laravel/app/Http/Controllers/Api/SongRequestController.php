@@ -117,24 +117,45 @@ class SongRequestController extends Controller
             ], 409);
         }
 
-        try {
-            $newStatus = RequestStateMachine::applyTransition(
-                $songRequest->status,
-                $data['status'],
-                $data['actor'],
-            );
-        } catch (IllegalTransitionException $exception) {
+        $roles = $request->attributes->get('roles');
+        if (! is_array($roles) || $roles === []) {
+            return response()->json([
+                'message' => 'Unauthenticated.',
+            ], 401);
+        }
+
+        // Try each role from verified token until one allows the transition.
+        $newStatus = null;
+        $lastException = null;
+        foreach ($roles as $role) {
+            if (! is_string($role)) {
+                continue;
+            }
+            try {
+                $newStatus = RequestStateMachine::applyTransition(
+                    $songRequest->status,
+                    $data['status'],
+                    $role,
+                );
+                $lastException = null;
+                break;
+            } catch (IllegalTransitionException $exception) {
+                $lastException = $exception;
+            }
+        }
+
+        if ($lastException !== null) {
             return response()->json([
                 'error' => 'illegal_transition',
-                'message' => $exception->getMessage(),
-                'from' => $exception->from,
-                'to' => $exception->to,
-                'actor' => $exception->actor,
-                'reason' => $exception->reason,
+                'message' => $lastException->getMessage(),
+                'from' => $lastException->from,
+                'to' => $lastException->to,
+                'actor' => $lastException->actor,
+                'reason' => $lastException->reason,
             ], 422);
         }
 
-        $songRequest->status = $newStatus;
+        $songRequest->status = $newStatus ?? $songRequest->status;
         $songRequest->save();
 
         return response()->json($songRequest);

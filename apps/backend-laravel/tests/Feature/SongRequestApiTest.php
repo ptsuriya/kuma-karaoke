@@ -5,19 +5,33 @@ namespace Tests\Feature;
 use App\Models\Session;
 use App\Models\SongRequest;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class SongRequestApiTest extends TestCase
 {
     use RefreshDatabase;
 
+    private string $hostToken;
+
     private function makeSession(): Session
     {
+        $this->hostToken = Str::random(48);
+
         return Session::create([
             'join_code' => 'JOIN23',
             'queue_version' => 0,
             'status' => 'active',
+            'host_token_hash' => hash('sha256', $this->hostToken),
         ]);
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function hostAuth(): array
+    {
+        return ['Authorization' => "Bearer {$this->hostToken}"];
     }
 
     /**
@@ -101,6 +115,7 @@ class SongRequestApiTest extends TestCase
         $response = $this->patchJson(
             "/api/sessions/{$session->join_code}/requests/{$songRequest->id}",
             ['status' => 'Playing', 'actor' => 'host'],
+            $this->hostAuth(),
         );
 
         $response->assertStatus(422);
@@ -110,19 +125,23 @@ class SongRequestApiTest extends TestCase
         $this->assertSame('Pending', $songRequest->fresh()->status);
     }
 
-    public function test_forbidden_actor_transition_is_rejected(): void
+    public function test_actor_field_in_body_is_ignored(): void
     {
+        // Per docs/specs/lan-hub.md §A, `actor` is no longer read from the
+        // request body; authority comes only from the verified token's
+        // roles. A valid host token covers both roles, so this transition
+        // succeeds even though the body claims an unprivileged actor.
         $session = $this->makeSession();
         $songRequest = $this->submit($session);
 
         $response = $this->patchJson(
             "/api/sessions/{$session->join_code}/requests/{$songRequest->id}",
             ['status' => 'Accepted', 'actor' => 'guest'],
+            $this->hostAuth(),
         );
 
-        $response->assertStatus(422);
-        $response->assertJsonPath('error', 'illegal_transition');
-        $response->assertJsonPath('reason', 'forbidden-actor');
+        $response->assertOk();
+        $this->assertSame('Accepted', $songRequest->fresh()->status);
     }
 
     public function test_stale_expected_queue_version_is_rejected(): void
@@ -137,6 +156,7 @@ class SongRequestApiTest extends TestCase
                 'actor' => 'admin',
                 'expected_queue_version' => 0,
             ],
+            $this->hostAuth(),
         );
 
         $response->assertStatus(409);
@@ -168,6 +188,7 @@ class SongRequestApiTest extends TestCase
                     'actor' => $actor,
                     'expected_queue_version' => 1,
                 ],
+                $this->hostAuth(),
             )->assertOk()->assertJsonPath('status', $status);
         }
 
