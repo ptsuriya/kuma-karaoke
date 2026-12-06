@@ -15,6 +15,8 @@ pub struct SongEntry {
     pub id: String,
     pub title: String,
     pub artist: String,
+    /// Actual on-disk `.mid` file name for this song.
+    pub mid: String,
     /// Actual on-disk `.lyr` file name for this song (may differ in letter
     /// case from `id`), so `play_song` can read it on a case-sensitive disk.
     pub lyr: String,
@@ -43,7 +45,7 @@ struct CachedFolder {
 type CatalogCache = std::collections::HashMap<String, CachedFolder>;
 
 fn catalog_cache_path(root: &Path) -> PathBuf {
-    root.join(".kuma_catalog.v3.json")
+    root.join(".kuma_catalog.v4.json")
 }
 
 fn read_catalog_cache(root: &Path) -> CatalogCache {
@@ -108,6 +110,9 @@ fn scan_folder(root: &Path, folder: &str, dir: &Path) -> Vec<SongEntry> {
         let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
             continue;
         };
+        let Some(mid_name) = path.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
         if !is_mid {
             continue;
         }
@@ -137,6 +142,7 @@ fn scan_folder(root: &Path, folder: &str, dir: &Path) -> Vec<SongEntry> {
             id: id.to_owned(),
             title: header.next().unwrap_or_default(),
             artist: header.next().unwrap_or_default(),
+            mid: mid_name.to_owned(),
             lyr: lyr_name.clone(),
             cur: cur_name,
             playable,
@@ -194,10 +200,6 @@ pub fn safe_name(name: &str) -> Result<&str, String> {
         return Err("invalid song name".into());
     }
     Ok(name)
-}
-
-pub fn song_path(root: &Path, kind: &str, folder: &str, id: &str, ext: &str) -> PathBuf {
-    root.join(kind).join(folder).join(format!("{id}.{ext}"))
 }
 
 /// Path to a companion file given its actual on-disk name (from `SongEntry`).
@@ -267,6 +269,7 @@ mod tests {
         let songs = list_songs_inner(root.to_string_lossy().into_owned()).unwrap();
         let entry = songs.iter().find(|s| s.id == "X").expect("song listed");
 
+        assert_eq!(entry.mid, "X.MID");
         assert_eq!(entry.lyr, "x.Lyr");
         assert_eq!(entry.cur, "X.CUR");
         // This fixture's .mid is not real MIDI data, so it must be flagged
@@ -391,7 +394,7 @@ mod tests {
                 continue;
             }
             let result = (|| -> Result<_, String> {
-                let mid = fs::read(song_path(&root, "SONG", &entry.folder, &entry.id, "mid"))
+                let mid = fs::read(companion_path(&root, "SONG", &entry.folder, &entry.mid)?)
                     .map_err(|e| e.to_string())?;
                 let lyr = fs::read(companion_path(&root, "LYRICS", &entry.folder, &entry.lyr)?)
                     .map_err(|e| e.to_string())?;

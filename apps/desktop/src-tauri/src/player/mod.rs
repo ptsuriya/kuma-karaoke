@@ -15,7 +15,7 @@ pub use audio::Player;
 pub use catalog::SongEntry;
 
 use audio::{Command, Current};
-use catalog::{companion_path, list_songs_inner, resolve_companion, safe_name, song_path};
+use catalog::{companion_path, list_songs_inner, resolve_companion, safe_name};
 use tempo::now_playing;
 use transition::{PlaybackNowPlaying, TransitionSettings, song_timing};
 
@@ -68,9 +68,11 @@ pub fn play_song(
         None => resolve_companion(&root, "CURSOR", "cur", folder, id)
             .unwrap_or_else(|| format!("{id}.cur")),
     };
-    let mid = song_path(&root, "SONG", folder, id, "mid");
+    let mid = resolve_companion(&root, "SONG", "mid", folder, id)
+        .unwrap_or_else(|| format!("{id}.mid"));
     let mut ncn = load_ncn(
-        &fs::read(&mid).map_err(|e| format!("cannot read .mid: {e}"))?,
+        &fs::read(companion_path(&root, "SONG", folder, &mid)?)
+            .map_err(|e| format!("cannot read .mid: {e}"))?,
         &fs::read(companion_path(&root, "LYRICS", folder, &lyr)?)
             .map_err(|e| format!("cannot read .lyr: {e}"))?,
         &fs::read(companion_path(&root, "CURSOR", folder, &cur)?)
@@ -146,9 +148,11 @@ pub fn prepare_next(
         .unwrap_or_else(|| format!("{id}.lyr"));
     let cur = resolve_companion(&root, "CURSOR", "cur", folder, id)
         .unwrap_or_else(|| format!("{id}.cur"));
-    let mid = song_path(&root, "SONG", folder, id, "mid");
+    let mid = resolve_companion(&root, "SONG", "mid", folder, id)
+        .unwrap_or_else(|| format!("{id}.mid"));
     let mut ncn = load_ncn(
-        &fs::read(&mid).map_err(|e| format!("cannot read .mid: {e}"))?,
+        &fs::read(companion_path(&root, "SONG", folder, &mid)?)
+            .map_err(|e| format!("cannot read .mid: {e}"))?,
         &fs::read(companion_path(&root, "LYRICS", folder, &lyr)?)
             .map_err(|e| format!("cannot read .lyr: {e}"))?,
         &fs::read(companion_path(&root, "CURSOR", folder, &cur)?)

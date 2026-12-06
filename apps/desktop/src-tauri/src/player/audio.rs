@@ -515,7 +515,7 @@ pub(crate) struct Playback {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::player::catalog::{list_songs_inner as list_songs, song_path};
+    use crate::player::catalog::{companion_path, list_songs_inner as list_songs};
     use kuma_midi::load_ncn;
     use std::{path::PathBuf, thread};
 
@@ -540,8 +540,15 @@ mod tests {
 
         let mut first_playable = None;
         for entry in &sample {
-            let read = |kind, ext| fs::read(song_path(&root, kind, &entry.folder, &entry.id, ext));
-            let (Ok(song), Ok(lyrics), Ok(cursor)) = (read("SONG", "mid"), read("LYRICS", "lyr"), read("CURSOR", "cur"))
+            let read = |kind: &str, name: &str| {
+                companion_path(&root, kind, &entry.folder, name)
+                    .and_then(|path| fs::read(path).map_err(|e| e.to_string()))
+            };
+            let (Ok(song), Ok(lyrics), Ok(cursor)) = (
+                read("SONG", &entry.mid),
+                read("LYRICS", &entry.lyr),
+                read("CURSOR", &entry.cur),
+            )
             else {
                 continue;
             };
