@@ -8,6 +8,8 @@ type YtCache = { at: number; results: YtResult[] };
 const ytCache = new Map<string, YtCache>();
 const YT_TTL_MS = 10 * 60 * 1000;
 
+const normalize = (text: string) => text.toLowerCase().trim().replace(/[\s._-]+/g, "");
+
 // The API returns titles with HTML entities.
 const decode = (text: string) =>
   new DOMParser().parseFromString(text, "text/html").documentElement
@@ -50,18 +52,28 @@ export function SongSearch(props: {
 }) {
   const { tab, songs, filter, setFilter, busy, onPlay, onReserve } = props;
   const deferred = useDeferredValue(filter);
-  const needle = deferred.trim().toLowerCase();
+  // Karaoke filenames use ".", "_", "-" and extra spaces as arbitrary
+  // fillers ("ไม่รักไม่ต้อง" vs "ไม่รัก....ไม่ต้อง", "นิวจิ๋ว" vs
+  // "นิว_จิ๋ว" are the same song/artist) - strip them from both sides
+  // before matching so these don't look like different results.
+  const needle = normalize(deferred);
+  // Computed once per catalog load, not per keystroke, since the raw
+  // 71,400-song catalog is too large to normalize on every render.
+  const searchKeys = useMemo(
+    () => songs.map((song) => normalize(`${song.id} ${song.title} ${song.artist}`)),
+    [songs],
+  );
   const shown = useMemo(() => {
     if (!needle) return songs.slice(0, 200);
     const out: SongEntry[] = [];
-    for (const song of songs) {
-      if (`${song.id} ${song.title} ${song.artist}`.toLowerCase().includes(needle)) {
-        out.push(song);
+    for (let i = 0; i < songs.length; i++) {
+      if (searchKeys[i].includes(needle)) {
+        out.push(songs[i]);
         if (out.length >= 200) break;
       }
     }
     return out;
-  }, [songs, needle]);
+  }, [songs, searchKeys, needle]);
 
   const [ytKey, setYtKey] = useState(() => localStorage.getItem("youtubeKey") ?? "");
   const [ytResults, setYtResults] = useState<YtResult[]>([]);
