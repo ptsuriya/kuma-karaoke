@@ -3,18 +3,21 @@
 mod audio;
 mod catalog;
 mod tempo;
+mod transition;
 
 use std::{fs, path::PathBuf, sync::{Arc, atomic::{AtomicBool, AtomicU64, Ordering}, mpsc}};
 
 use kuma_midi::load_ncn;
+use serde::Serialize;
+use tauri::AppHandle;
 
 pub use audio::Player;
 pub use catalog::SongEntry;
-pub use tempo::NowPlaying;
 
 use audio::{Command, Current};
 use catalog::{companion_path, list_songs_inner, resolve_companion, safe_name, song_path};
 use tempo::now_playing;
+use transition::{PlaybackNowPlaying, TransitionSettings, song_timing};
 
 #[tauri::command(async)]
 pub fn list_songs(root: String) -> Result<Vec<SongEntry>, String> {
@@ -41,6 +44,7 @@ pub fn prepare_soundfont(
 #[tauri::command(async)]
 pub fn play_song(
     player: tauri::State<'_, Player>,
+    app: AppHandle,
     root: String,
     folder: String,
     id: String,
@@ -48,7 +52,8 @@ pub fn play_song(
     cur: Option<String>,
     soundfont: String,
     pitch: i32,
-) -> Result<NowPlaying, String> {
+) -> Result<PlaybackNowPlaying, String> {
+    player.register_app(&app);
     let root = PathBuf::from(root);
     let (folder, id) = (safe_name(&folder)?, safe_name(&id)?);
     // Prefer the on-disk companion names recorded by `list_songs`; fall back to
@@ -76,33 +81,119 @@ pub fn play_song(
     if pitch != 0 {
         kuma_midi::transpose(&mut ncn.song, pitch);
     }
-    let info = now_playing(&ncn, pitch, true)?;
     let soundfont = player.sound_font(&soundfont)?;
+    let settings = *player.transition.lock().map_err(|e| e.to_string())?;
+    let (start_offset, transition_point) = song_timing(&ncn, settings)?;
+    let (mut synth, pitch_applied) = player.prepare_source(&soundfont, &ncn.song)?;
+    let start_offset = if settings.mode == transition::TransitionMode::SmartNonstop {
+        audio::trim_source(&mut synth, start_offset, player.sample_rate)
+    } else {
+        0.0
+    };
+    let generation = player.next_generation.fetch_add(1, Ordering::Relaxed);
+    let info = now_playing(&ncn, pitch, pitch_applied)?;
+    let response = PlaybackNowPlaying {
+        now_playing: info,
+        generation,
+        start_offset,
+        transition_point,
+    };
+    let event_payload = Arc::new(serde_json::to_value(&response).map_err(|e| e.to_string())?);
 
     let frames = Arc::new(AtomicU64::new(0));
-    let failed = Arc::new(AtomicBool::new(false));
+    let finished = Arc::new(AtomicBool::new(false));
+    let failed = player.device_failed.clone();
+    let snapshot = Arc::new(audio::Snapshot {
+        generation,
+        frames: frames.clone(),
+        finished: finished.clone(),
+        failed: failed.clone(),
+        transition_point,
+        now_playing: event_payload,
+    });
     let (reply, result) = mpsc::channel();
     player
         .commands
         .lock()
         .map_err(|e| e.to_string())?
-        .send(Command::Play {
-            soundfont,
-            song: Box::new(ncn.song),
-            frames: frames.clone(),
-            failed: failed.clone(),
-            reply,
-        })
+        .send(Command::Play { source: Box::new(synth), snapshot, reply })
         .map_err(|e| e.to_string())?;
-    let (sample_rate, pitch_applied) = result.recv().map_err(|e| e.to_string())??;
+    result.recv().map_err(|e| e.to_string())??;
     *player.current.lock().map_err(|e| e.to_string())? = Some(Current {
+        generation,
         frames,
+        finished,
         failed,
-        sample_rate,
+        sample_rate: player.sample_rate,
     });
-    let mut info = info;
-    info.pitch_applied = pitch_applied;
-    Ok(info)
+    Ok(response)
+}
+
+#[tauri::command(async)]
+pub fn prepare_next(
+    player: tauri::State<'_, Player>,
+    app: AppHandle,
+    root: String,
+    folder: String,
+    id: String,
+    soundfont: String,
+    pitch: i32,
+) -> Result<(), String> {
+    player.register_app(&app);
+    let root = PathBuf::from(root);
+    let (folder, id) = (safe_name(&folder)?, safe_name(&id)?);
+    let lyr = resolve_companion(&root, "LYRICS", "lyr", folder, id)
+        .unwrap_or_else(|| format!("{id}.lyr"));
+    let cur = resolve_companion(&root, "CURSOR", "cur", folder, id)
+        .unwrap_or_else(|| format!("{id}.cur"));
+    let mid = song_path(&root, "SONG", folder, id, "mid");
+    let mut ncn = load_ncn(
+        &fs::read(&mid).map_err(|e| format!("cannot read .mid: {e}"))?,
+        &fs::read(companion_path(&root, "LYRICS", folder, &lyr)?)
+            .map_err(|e| format!("cannot read .lyr: {e}"))?,
+        &fs::read(companion_path(&root, "CURSOR", folder, &cur)?)
+            .map_err(|e| format!("cannot read .cur: {e}"))?,
+    )
+    .map_err(|e| e.to_string())?;
+    let pitch = pitch.clamp(-12, 12);
+    if pitch != 0 {
+        kuma_midi::transpose(&mut ncn.song, pitch);
+    }
+    let soundfont = player.sound_font(&soundfont)?;
+    let settings = *player.transition.lock().map_err(|e| e.to_string())?;
+    let (start_offset, transition_point) = song_timing(&ncn, settings)?;
+    let (mut synth, pitch_applied) = player.prepare_source(&soundfont, &ncn.song)?;
+    let start_offset = if settings.mode == transition::TransitionMode::SmartNonstop {
+        audio::trim_source(&mut synth, start_offset, player.sample_rate)
+    } else {
+        0.0
+    };
+    let generation = player.next_generation.fetch_add(1, Ordering::Relaxed);
+    let info = now_playing(&ncn, pitch, pitch_applied)?;
+    let response = PlaybackNowPlaying {
+        now_playing: info,
+        generation,
+        start_offset,
+        transition_point,
+    };
+    let event_payload = Arc::new(serde_json::to_value(&response).map_err(|e| e.to_string())?);
+    let snapshot = Arc::new(audio::Snapshot {
+        generation,
+        frames: Arc::new(AtomicU64::new(0)),
+        finished: Arc::new(AtomicBool::new(false)),
+        failed: player.device_failed.clone(),
+        transition_point,
+        now_playing: event_payload,
+    });
+    let (reply, result) = mpsc::channel();
+    player
+        .commands
+        .lock()
+        .map_err(|e| e.to_string())?
+        .send(Command::PrepareNext { source: Box::new(synth), snapshot, reply })
+        .map_err(|e| e.to_string())?;
+    result.recv().map_err(|e| e.to_string())??;
+    Ok(())
 }
 
 #[tauri::command]
@@ -117,14 +208,53 @@ pub fn stop_song(player: tauri::State<'_, Player>) -> Result<(), String> {
     Ok(())
 }
 
-/// Seconds of audio rendered for the current song, null when stopped, or a
-/// negative value after the output device failed.
 #[tauri::command]
-pub fn position(player: tauri::State<'_, Player>) -> Option<f64> {
+pub fn fade_out(player: tauri::State<'_, Player>, seconds: f64) -> Result<(), String> {
+    player
+        .commands
+        .lock()
+        .map_err(|e| e.to_string())?
+        .send(Command::FadeOut { seconds })
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_transition(
+    player: tauri::State<'_, Player>,
+    mode: String,
+    crossfade_s: f64,
+) -> Result<(), String> {
+    let settings = TransitionSettings::new(&mode, crossfade_s)?;
+    *player.transition.lock().map_err(|e| e.to_string())? = settings;
+    player
+        .commands
+        .lock()
+        .map_err(|e| e.to_string())?
+        .send(Command::SetTransition(settings))
+        .map_err(|e| e.to_string())
+}
+
+#[derive(Serialize)]
+pub struct Position {
+    pub generation: u64,
+    pub seconds: f64,
+    pub finished: bool,
+}
+
+/// Position of the current deck, null when stopped, or a negative seconds
+/// value after the output device failed.
+#[tauri::command]
+pub fn position(player: tauri::State<'_, Player>) -> Option<Position> {
     let current = player.current.lock().ok()?;
     let current = current.as_ref()?;
-    if current.failed.load(Ordering::Relaxed) {
-        return Some(-1.0);
-    }
-    Some(current.frames.load(Ordering::Relaxed) as f64 / f64::from(current.sample_rate))
+    let seconds = if current.failed.load(Ordering::Relaxed) {
+        -1.0
+    } else {
+        current.frames.load(Ordering::Relaxed) as f64 / f64::from(current.sample_rate.max(1))
+    };
+    Some(Position {
+        generation: current.generation,
+        seconds,
+        finished: current.finished.load(Ordering::Relaxed),
+    })
 }

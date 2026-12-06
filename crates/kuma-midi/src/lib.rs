@@ -265,6 +265,47 @@ pub fn transpose(song: &mut Song, semitones: i32) {
     }
 }
 
+/// Returns the absolute tick of the first sounding MIDI note.
+pub fn first_note_tick(song: &Song) -> Option<u32> {
+    note_bounds(song).map(|(first, _)| first)
+}
+
+/// Returns the absolute tick at which the last MIDI note ends.
+pub fn last_note_end_tick(song: &Song) -> Option<u32> {
+    note_bounds(song).map(|(_, last)| last)
+}
+
+fn note_bounds(song: &Song) -> Option<(u32, u32)> {
+    let mut first = None;
+    let mut last_start = None;
+    let mut last_end = None;
+
+    for track in &song.smf.tracks {
+        let mut tick = 0_u32;
+        for event in track {
+            tick = tick.saturating_add(event.delta.as_int());
+            let TrackEventKind::Midi { message, .. } = event.kind else {
+                continue;
+            };
+            match message {
+                MidiMessage::NoteOn { vel, .. } if vel.as_int() != 0 => {
+                    first = Some(first.map_or(tick, |value: u32| value.min(tick)));
+                    last_start = Some(last_start.map_or(tick, |value: u32| value.max(tick)));
+                }
+                MidiMessage::NoteOff { .. } => {
+                    last_end = Some(last_end.map_or(tick, |value: u32| value.max(tick)));
+                }
+                MidiMessage::NoteOn { vel, .. } if vel.as_int() == 0 => {
+                    last_end = Some(last_end.map_or(tick, |value: u32| value.max(tick)));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    first.map(|first| (first, last_end.or(last_start).unwrap_or(first)))
+}
+
 /// The MIDI-standard default of 120 BPM (500,000 microseconds per quarter
 /// note), used when a file has no explicit tempo event at all. Without this,
 /// a file with no tempo event would silently ignore `tempoAdj` entirely,

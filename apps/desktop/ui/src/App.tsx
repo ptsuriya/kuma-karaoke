@@ -7,6 +7,12 @@ import { midiPitch, useQueue, type QueueItem, type SongEntry } from "./useQueue"
 import { useHostSync, type PlaybackStatus } from "./sync/useHostSync";
 import "./App.css";
 
+type PlaybackInfo = NowPlaying & {
+  generation: number;
+  start_offset: number;
+  transition_point: number;
+};
+
 function useStored(name: string) {
   const [value, setValue] = useState(() => localStorage.getItem(name) ?? "");
   useEffect(() => localStorage.setItem(name, value), [name, value]);
@@ -18,7 +24,7 @@ function App() {
   const [soundfont, setSoundfont] = useStored("soundfont");
   const [songs, setSongs] = useState<SongEntry[]>([]);
   const [filter, setFilter] = useState("");
-  const [playing, setPlaying] = useState<NowPlaying | null>(null);
+  const [playing, setPlaying] = useState<PlaybackInfo | null>(null);
   const [currentMidi, setCurrentMidi] = useState<
     (QueueItem & { kind: "midi" }) | null
   >(null);
@@ -76,7 +82,7 @@ function App() {
       }
       setMessage("กำลังโหลดเพลง...");
       const pitch = midiPitch(item.pitch);
-      const info = await invoke<NowPlaying>("play_song", {
+      const info = await invoke<PlaybackInfo>("play_song", {
         root,
         folder: item.folder,
         id: item.id,
@@ -181,9 +187,14 @@ function App() {
       if (waiting || done) return;
       waiting = true;
       try {
-        const seconds = await invoke<number | null>("position");
+        const position = await invoke<{
+          generation: number;
+          seconds: number;
+          finished: boolean;
+        } | null>("position");
         if (done) return;
-        if (seconds === null) return;
+        if (position === null || position.generation !== playing.generation) return;
+        const seconds = position.seconds;
         if (seconds < 0) {
           done = true;
           const failedId = playingItem.current?.requestId;
@@ -193,7 +204,7 @@ function App() {
           return;
         }
         setNow(seconds);
-        if (seconds > playing.duration + 2) {
+        if (position.finished || seconds > playing.duration + 2) {
           done = true;
           const finishedId = playingItem.current?.requestId;
           if (finishedId) notifyPlaybackRef.current("Completed", finishedId);

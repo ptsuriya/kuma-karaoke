@@ -56,6 +56,9 @@ pub fn run() {
             player::list_songs,
             player::prepare_soundfont,
             player::play_song,
+            player::prepare_next,
+            player::fade_out,
+            player::set_transition,
             player::stop_song,
             player::position
         ])
