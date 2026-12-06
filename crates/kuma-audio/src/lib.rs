@@ -5,9 +5,13 @@
 //! [`Mixer`] primitives defined here.
 
 pub mod clock;
+pub mod engine;
 pub mod mixer;
 pub mod source;
 
 pub use clock::Clock;
+pub use engine::{
+    Command, CrossfadeCurve, DeckId, DeckStatus, Engine, EngineCommand, EngineCore, EngineHandle,
+};
 pub use mixer::{Curve, Deck, Mixer};
 pub use source::Source;

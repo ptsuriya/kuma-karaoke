@@ -195,6 +195,25 @@ impl Deck {
         self.source = Some(Box::new(source));
     }
 
+    pub(crate) fn install_source(&mut self, source: Box<dyn Source>) {
+        debug_assert!(self.source.is_none());
+        self.source = Some(source);
+    }
+
+    pub(crate) fn has_source(&self) -> bool {
+        self.source.is_some()
+    }
+
+    pub(crate) fn source_is_finished(&self) -> bool {
+        self.source
+            .as_ref()
+            .is_some_and(|source| source.is_finished())
+    }
+
+    fn should_render(&self) -> bool {
+        self.gain.active || self.gain.current() > f32::EPSILON
+    }
+
     /// Removes the current source, dropping it in place.
     ///
     /// Call this only from a non-real-time thread (e.g. a control thread
@@ -291,9 +310,17 @@ impl Mixer {
         &mut self.deck_a
     }
 
+    pub(crate) fn deck_a_ref(&self) -> &Deck {
+        &self.deck_a
+    }
+
     /// Mutable access to deck B.
     pub fn deck_b(&mut self) -> &mut Deck {
         &mut self.deck_b
+    }
+
+    pub(crate) fn deck_b_ref(&self) -> &Deck {
+        &self.deck_b
     }
 
     /// Sets master gain, ramping over `ramp_frames` samples.
@@ -347,19 +374,29 @@ impl Mixer {
     fn process_chunk(&mut self, out: &mut [f32], frames: usize) {
         let len = frames * 2;
         {
+            let should_render = self.deck_a.should_render();
             let source = &mut self.deck_a.source;
             let buffer = &mut self.scratch[0][..len];
-            match source {
-                Some(source) => source.render(buffer, frames),
-                None => buffer.fill(0.0),
+            if should_render {
+                match source {
+                    Some(source) => source.render(buffer, frames),
+                    None => buffer.fill(0.0),
+                }
+            } else {
+                buffer.fill(0.0);
             }
         }
         {
+            let should_render = self.deck_b.should_render();
             let source = &mut self.deck_b.source;
             let buffer = &mut self.scratch[1][..len];
-            match source {
-                Some(source) => source.render(buffer, frames),
-                None => buffer.fill(0.0),
+            if should_render {
+                match source {
+                    Some(source) => source.render(buffer, frames),
+                    None => buffer.fill(0.0),
+                }
+            } else {
+                buffer.fill(0.0);
             }
         }
 

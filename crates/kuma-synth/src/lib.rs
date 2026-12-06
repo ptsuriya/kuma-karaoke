@@ -166,6 +166,10 @@ impl Source for SoundFontSynth {
             rendered += chunk_frames;
         }
     }
+
+    fn is_finished(&self) -> bool {
+        self.sequencer.end_of_sequence()
+    }
 }
 
 fn serialize_song(song: &kuma_midi::Song) -> Result<Vec<u8>, SynthError> {
@@ -369,7 +373,10 @@ mod tests {
                 let path = entry.path();
                 if path.is_dir() {
                     walk(&path, out);
-                } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mid")) {
+                } else if path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("mid"))
+                {
                     out.push(path);
                 }
             }

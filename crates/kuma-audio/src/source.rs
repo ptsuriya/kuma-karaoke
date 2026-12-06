@@ -10,8 +10,16 @@
 /// channel into both slots.
 ///
 /// Implementations must not allocate, lock, or perform I/O inside `render`.
-pub trait Source {
+pub trait Source: Send {
     /// Renders exactly `frames` interleaved stereo frames into
     /// `out[..frames * 2]`.
     fn render(&mut self, out: &mut [f32], frames: usize);
+
+    /// Whether this source has rendered its final frame.
+    ///
+    /// Called from the same real-time audio callback as `render`: this
+    /// must not allocate, lock, or perform I/O either.
+    fn is_finished(&self) -> bool {
+        false
+    }
 }

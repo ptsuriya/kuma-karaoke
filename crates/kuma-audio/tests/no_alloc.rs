@@ -2,7 +2,12 @@ use assert_no_alloc::assert_no_alloc;
 #[cfg(debug_assertions)]
 use assert_no_alloc::AllocDisabler;
 
-use kuma_audio::{Curve, Mixer, Source};
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
+
+use kuma_audio::{Command, Curve, DeckId, Engine, Mixer, Source};
 
 #[cfg(debug_assertions)]
 #[global_allocator]
@@ -34,4 +39,133 @@ fn process_does_not_allocate() {
             mixer.process(&mut output);
         }
     });
+}
+
+struct FinishedAfter {
+    value: f32,
+    remaining: usize,
+}
+
+impl Source for FinishedAfter {
+    fn render(&mut self, out: &mut [f32], frames: usize) {
+        let rendered = frames.min(self.remaining);
+        out[..rendered * 2].fill(self.value);
+        out[rendered * 2..frames * 2].fill(0.0);
+        self.remaining -= rendered;
+    }
+
+    fn is_finished(&self) -> bool {
+        self.remaining == 0
+    }
+}
+
+#[test]
+fn engine_gapless_start_is_on_the_next_frame() {
+    let (mut handle, mut core) = Engine::new(48_000, 8);
+    handle
+        .send(Command::Load {
+            deck: DeckId::A,
+            source: Box::new(FinishedAfter {
+                value: 1.0,
+                remaining: 1,
+            }),
+            generation: 1,
+        })
+        .unwrap();
+    handle
+        .send(Command::Start {
+            deck: DeckId::A,
+            fade_in_frames: 0,
+        })
+        .unwrap();
+    handle
+        .send(Command::Load {
+            deck: DeckId::B,
+            source: Box::new(FinishedAfter {
+                value: 2.0,
+                remaining: 2,
+            }),
+            generation: 2,
+        })
+        .unwrap();
+    handle
+        .send(Command::ArmOnFinish { deck: DeckId::B })
+        .unwrap();
+
+    let mut output = [0.0; 6];
+    core.process(&mut output);
+
+    assert_eq!(output, [1.0, 1.0, 2.0, 2.0, 2.0, 2.0]);
+}
+
+struct DropProbe(Arc<AtomicUsize>);
+
+impl Source for DropProbe {
+    fn render(&mut self, out: &mut [f32], frames: usize) {
+        out[..frames * 2].fill(0.0);
+    }
+}
+
+impl Drop for DropProbe {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+#[test]
+fn engine_retires_sources_until_control_collects_garbage() {
+    let drops = Arc::new(AtomicUsize::new(0));
+    let (mut handle, mut core) = Engine::new(48_000, 8);
+    handle
+        .send(Command::Load {
+            deck: DeckId::A,
+            source: Box::new(DropProbe(drops.clone())),
+            generation: 1,
+        })
+        .unwrap();
+    handle
+        .send(Command::Start {
+            deck: DeckId::A,
+            fade_in_frames: 0,
+        })
+        .unwrap();
+    core.process(&mut [0.0; 2]);
+    handle
+        .send(Command::Stop {
+            deck: DeckId::A,
+            fade_out_frames: 0,
+        })
+        .unwrap();
+    core.process(&mut [0.0; 2]);
+
+    assert_eq!(drops.load(Ordering::Relaxed), 0);
+    handle.collect_garbage();
+    assert_eq!(drops.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn engine_process_drains_commands_without_allocating() {
+    let (mut handle, mut core) = Engine::new(48_000, 8);
+    handle
+        .send(Command::Load {
+            deck: DeckId::A,
+            source: Box::new(Constant(0.25)),
+            generation: 1,
+        })
+        .unwrap();
+    handle
+        .send(Command::Start {
+            deck: DeckId::A,
+            fade_in_frames: 8,
+        })
+        .unwrap();
+    handle
+        .send(Command::SetMaster {
+            gain: 0.75,
+            frames: 8,
+        })
+        .unwrap();
+    let mut output = [0.0; 16];
+
+    assert_no_alloc(|| core.process(&mut output));
 }
