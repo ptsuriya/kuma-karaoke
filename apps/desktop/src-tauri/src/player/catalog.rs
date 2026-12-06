@@ -136,6 +136,10 @@ pub fn list_songs_inner(root: String) -> Result<Vec<SongEntry>, String> {
     let mut cache = read_catalog_cache(&root);
     let mut fresh = CatalogCache::new();
     let mut songs = Vec::new();
+    // Rewriting the cache file costs a full (de)serialize of every song in
+    // the library: skip it unless a folder was actually rescanned or
+    // dropped, so a click that finds nothing changed stays cheap.
+    let mut changed = false;
     for folder in folders.flatten() {
         let Ok(metadata) = folder.metadata() else {
             continue;
@@ -146,12 +150,19 @@ pub fn list_songs_inner(root: String) -> Result<Vec<SongEntry>, String> {
         let name = folder.file_name().to_string_lossy().into_owned();
         let entries = match cache.remove(&name) {
             Some(cached) if cached.modified == modified => cached.songs,
-            _ => scan_folder(&root, &name, &folder.path()),
+            _ => {
+                changed = true;
+                scan_folder(&root, &name, &folder.path())
+            }
         };
         songs.extend(entries.iter().cloned());
         fresh.insert(name, CachedFolder { modified, songs: entries });
     }
-    write_catalog_cache(&root, &fresh);
+    // Any folder left in `cache` no longer exists on disk; dropping it is
+    // also a change worth persisting.
+    if changed || !cache.is_empty() {
+        write_catalog_cache(&root, &fresh);
+    }
     songs.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(songs)
 }
