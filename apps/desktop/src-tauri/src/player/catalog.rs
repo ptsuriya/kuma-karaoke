@@ -82,7 +82,9 @@ fn companion_names(dir: &Path, ext: &str) -> HashMap<String, String> {
         let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
             continue;
         };
-        names.entry(stem.to_lowercase()).or_insert_with(|| name.to_owned());
+        names
+            .entry(stem.to_lowercase())
+            .or_insert_with(|| name.to_owned());
     }
     names
 }
@@ -123,11 +125,12 @@ fn scan_folder(root: &Path, folder: &str, dir: &Path) -> Vec<SongEntry> {
                 .trim()
                 .to_owned()
         });
-        let cur_name = cursors.get(&key).cloned().unwrap_or_else(|| format!("{id}.cur"));
+        let cur_name = cursors
+            .get(&key)
+            .cloned()
+            .unwrap_or_else(|| format!("{id}.cur"));
         let playable = fs::read(&path)
-            .and_then(|mid| {
-                fs::read(cursor_dir.join(&cur_name)).map(|cur| (mid, cur))
-            })
+            .and_then(|mid| fs::read(cursor_dir.join(&cur_name)).map(|cur| (mid, cur)))
             .is_ok_and(|(mid, cur)| kuma_midi::load_ncn(&mid, &lyr, &cur).is_ok());
         songs.push(SongEntry {
             folder: folder.to_owned(),
@@ -144,8 +147,8 @@ fn scan_folder(root: &Path, folder: &str, dir: &Path) -> Vec<SongEntry> {
 
 pub fn list_songs_inner(root: String) -> Result<Vec<SongEntry>, String> {
     let root = PathBuf::from(root);
-    let folders = fs::read_dir(root.join("SONG"))
-        .map_err(|e| format!("cannot read the SONG folder: {e}"))?;
+    let folders =
+        fs::read_dir(root.join("SONG")).map_err(|e| format!("cannot read the SONG folder: {e}"))?;
     let mut cache = read_catalog_cache(&root);
     let mut fresh = CatalogCache::new();
     let mut songs = Vec::new();
@@ -169,7 +172,13 @@ pub fn list_songs_inner(root: String) -> Result<Vec<SongEntry>, String> {
             }
         };
         songs.extend(entries.iter().cloned());
-        fresh.insert(name, CachedFolder { modified, songs: entries });
+        fresh.insert(
+            name,
+            CachedFolder {
+                modified,
+                songs: entries,
+            },
+        );
     }
     // Any folder left in `cache` no longer exists on disk; dropping it is
     // also a change worth persisting.
@@ -192,8 +201,16 @@ pub fn song_path(root: &Path, kind: &str, folder: &str, id: &str, ext: &str) -> 
 }
 
 /// Path to a companion file given its actual on-disk name (from `SongEntry`).
-pub fn companion_path(root: &Path, kind: &str, folder: &str, name: &str) -> Result<PathBuf, String> {
-    Ok(root.join(kind).join(safe_name(folder)?).join(safe_name(name)?))
+pub fn companion_path(
+    root: &Path,
+    kind: &str,
+    folder: &str,
+    name: &str,
+) -> Result<PathBuf, String> {
+    Ok(root
+        .join(kind)
+        .join(safe_name(folder)?)
+        .join(safe_name(name)?))
 }
 
 /// Case-insensitive fallback lookup for a companion file by song id, used only
@@ -240,7 +257,11 @@ mod tests {
             fs::create_dir_all(root.join(d).join("001")).unwrap();
         }
         fs::write(root.join("SONG").join("001").join("X.MID"), [0u8]).unwrap();
-        fs::write(root.join("LYRICS").join("001").join("x.Lyr"), "Title\nArtist\n").unwrap();
+        fs::write(
+            root.join("LYRICS").join("001").join("x.Lyr"),
+            "Title\nArtist\n",
+        )
+        .unwrap();
         fs::write(root.join("CURSOR").join("001").join("X.CUR"), [0u8, 2]).unwrap();
 
         let songs = list_songs_inner(root.to_string_lossy().into_owned()).unwrap();
@@ -276,18 +297,102 @@ mod tests {
     #[test]
     #[ignore]
     fn real_songs_parse() {
+        const MAX_UNTIMED_TAIL_LINES: usize = 3;
+
+        fn shortfall_parts(message: &str) -> Option<(usize, usize)> {
+            let rest = message.strip_prefix("invalid NCN data: cursor file has ")?;
+            let (available, required) = rest.split_once(" values, but lyrics require ")?;
+            Some((available.parse().ok()?, required.parse().ok()?))
+        }
+
+        fn message_prefix(message: &str) -> String {
+            let Some((kind, detail)) = message.split_once(": ") else {
+                return message.to_owned();
+            };
+            let prefix = detail
+                .char_indices()
+                .find_map(|(index, character)| character.is_ascii_digit().then_some(index))
+                .map(|index| detail[..index].trim_end_matches([' ', ',', ':']))
+                .unwrap_or(detail);
+            format!(
+                "{kind}: {}",
+                prefix.split_whitespace().collect::<Vec<_>>().join(" ")
+            )
+        }
+
+        fn trailing_line_count_for_shortfall(lyr: &[u8], shortfall: usize) -> Option<usize> {
+            let lyr = lyr.strip_suffix(b"\n").unwrap_or(lyr);
+            let mut lines: Vec<&[u8]> = lyr
+                .split(|byte| *byte == b'\n')
+                .map(|line| line.strip_suffix(b"\r").unwrap_or(line))
+                .collect();
+            while lines.len() > 4 && lines.last().is_some_and(|line| line.is_empty()) {
+                lines.pop();
+            }
+            if lines.len() <= 4 {
+                return None;
+            }
+            while lines.last().is_some_and(|line| {
+                line.iter()
+                    .all(|byte| byte.is_ascii_whitespace() || *byte == 0x1a)
+            }) {
+                lines.pop();
+            }
+            let mut running = 0;
+            for (count, line) in lines[4..].iter().rev().enumerate() {
+                running += line.len() + 1;
+                if running >= shortfall {
+                    return (running == shortfall).then_some(count + 1);
+                }
+            }
+            None
+        }
+
+        #[derive(Default)]
+        struct Bucket {
+            count: usize,
+            samples: Vec<String>,
+        }
+
+        fn add_sample(bucket: &mut Bucket, sample: String) {
+            bucket.count += 1;
+            if bucket.samples.len() < 5 {
+                bucket.samples.push(sample);
+            }
+        }
+
         let root = std::env::var("KUMA_NCN_ROOT").unwrap();
         let started = std::time::Instant::now();
         let songs = list_songs_inner(root.clone()).unwrap();
-        println!("list_songs: {:?} for {} songs", started.elapsed(), songs.len());
+        println!(
+            "list_songs: {:?} for {} songs",
+            started.elapsed(),
+            songs.len()
+        );
         let root = PathBuf::from(root);
-        let mut failures: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        let mut failures: std::collections::HashMap<String, usize> =
+            std::collections::HashMap::new();
+        let mut cursor_buckets: std::collections::HashMap<i64, Bucket> =
+            std::collections::HashMap::new();
+        let mut other_buckets: std::collections::HashMap<String, Bucket> =
+            std::collections::HashMap::new();
+        let mut shortfall_over_cap_bucket = Bucket::default();
+        let mut shortfall_not_absorbable_bucket = Bucket::default();
+        let mut shortfall_over_cap = 0;
+        let mut shortfall_not_absorbable = 0;
+        let mut emk_skipped = 0;
         let mut ok = 0;
         for entry in &songs {
+            if [entry.id.as_str(), entry.lyr.as_str(), entry.cur.as_str()]
+                .iter()
+                .any(|name| name.to_ascii_lowercase().ends_with(".emk"))
+            {
+                emk_skipped += 1;
+                continue;
+            }
             let result = (|| -> Result<_, String> {
-                let mid =
-                    fs::read(song_path(&root, "SONG", &entry.folder, &entry.id, "mid"))
-                        .map_err(|e| e.to_string())?;
+                let mid = fs::read(song_path(&root, "SONG", &entry.folder, &entry.id, "mid"))
+                    .map_err(|e| e.to_string())?;
                 let lyr = fs::read(companion_path(&root, "LYRICS", &entry.folder, &entry.lyr)?)
                     .map_err(|e| e.to_string())?;
                 let cur = fs::read(companion_path(&root, "CURSOR", &entry.folder, &entry.cur)?)
@@ -296,9 +401,39 @@ mod tests {
             })();
             match result {
                 Ok(_) => ok += 1,
-                Err(message) => *failures.entry(message).or_insert(0) += 1,
+                Err(message) => {
+                    *failures.entry(message.clone()).or_insert(0) += 1;
+                    let sample = format!("{}/{}", entry.folder, entry.id);
+                    if let Some((available, required)) = shortfall_parts(&message) {
+                        let shortfall = required.saturating_sub(available);
+                        match trailing_line_count_for_shortfall(
+                            &fs::read(
+                                companion_path(&root, "LYRICS", &entry.folder, &entry.lyr).unwrap(),
+                            )
+                            .unwrap_or_default(),
+                            shortfall,
+                        ) {
+                            Some(line_count) if line_count > MAX_UNTIMED_TAIL_LINES => {
+                                shortfall_over_cap += 1;
+                                add_sample(&mut shortfall_over_cap_bucket, sample.clone());
+                            }
+                            Some(_) => {}
+                            None => {
+                                shortfall_not_absorbable += 1;
+                                add_sample(&mut shortfall_not_absorbable_bucket, sample.clone());
+                            }
+                        }
+                        add_sample(cursor_buckets.entry(shortfall as i64).or_default(), sample);
+                    } else {
+                        add_sample(
+                            other_buckets.entry(message_prefix(&message)).or_default(),
+                            sample,
+                        );
+                    }
+                }
             }
         }
+        println!("EMK files skipped without inspection: {emk_skipped}");
         println!("parsed {ok} / {} songs", songs.len());
         let mut failures: Vec<_> = failures.into_iter().collect();
         failures.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
@@ -315,7 +450,10 @@ mod tests {
         for (message, count) in &failures {
             if let Some(rest) = message.strip_prefix("invalid NCN data: cursor file has ") {
                 let mut parts = rest.split(" values, but lyrics require ");
-                match (parts.next().and_then(|a| a.parse::<i64>().ok()), parts.next().and_then(|b| b.parse::<i64>().ok())) {
+                match (
+                    parts.next().and_then(|a| a.parse::<i64>().ok()),
+                    parts.next().and_then(|b| b.parse::<i64>().ok()),
+                ) {
                     (Some(a), Some(b)) => *by_delta.entry(b - a).or_insert(0) += count,
                     _ => other += count,
                 }
@@ -329,6 +467,40 @@ mod tests {
         for (delta, count) in &by_delta {
             println!("delta {delta:>4}: {count:>6} songs");
         }
+        println!(
+            "cursor shortfalls needing more than {MAX_UNTIMED_TAIL_LINES} trailing lines: {shortfall_over_cap}"
+        );
+        println!(
+            "cursor shortfalls not absorbable by a trailing suffix: {shortfall_not_absorbable}"
+        );
         println!("other failure kinds: {other}");
+        println!(
+            "cursor shortfalls needing more than {MAX_UNTIMED_TAIL_LINES} trailing lines; samples: {}",
+            shortfall_over_cap_bucket.samples.join(", ")
+        );
+        println!(
+            "cursor shortfalls not absorbable by a trailing suffix; samples: {}",
+            shortfall_not_absorbable_bucket.samples.join(", ")
+        );
+        println!("--- cursor-shortfall buckets by delta, with samples ---");
+        let mut cursor_buckets: Vec<_> = cursor_buckets.into_iter().collect();
+        cursor_buckets.sort_by_key(|(delta, _)| *delta);
+        for (delta, bucket) in cursor_buckets {
+            println!(
+                "delta {delta:>4}: {:>6} songs; samples: {}",
+                bucket.count,
+                bucket.samples.join(", ")
+            );
+        }
+        println!("--- other failure buckets by message prefix, with samples ---");
+        let mut other_buckets: Vec<_> = other_buckets.into_iter().collect();
+        other_buckets.sort_by_key(|(_, bucket)| std::cmp::Reverse(bucket.count));
+        for (prefix, bucket) in other_buckets {
+            println!(
+                "{:>6} songs; {prefix}; samples: {}",
+                bucket.count,
+                bucket.samples.join(", ")
+            );
+        }
     }
 }
