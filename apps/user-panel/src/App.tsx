@@ -11,6 +11,7 @@ import {
   saveSingerName,
   type PendingAttempt,
 } from './requestStore'
+import { AdminApp, parseAdminHash, type AdminRoute } from './admin'
 import { currentJoinCode } from './route'
 import type { QueueItem, SessionRequest } from './types'
 import { useMyRequests } from './useRequests'
@@ -416,15 +417,23 @@ function MyRequests({ requests }: { requests: SessionRequest[] }) {
 
 function App() {
   const [code, setCode] = useState<string | null>(() => currentJoinCode())
+  const [admin, setAdmin] = useState<AdminRoute | null>(() => parseAdminHash(window.location.hash))
 
   useEffect(() => {
-    const onHashChange = () => setCode(currentJoinCode())
+    const onHashChange = () => {
+      setCode(currentJoinCode())
+      setAdmin(parseAdminHash(window.location.hash))
+    }
     window.addEventListener('hashchange', onHashChange)
     return () => window.removeEventListener('hashchange', onHashChange)
   }, [])
 
-  const { snapshot, offline, loading, error } = useSnapshot(code)
-  const { mine, refresh } = useMyRequests(code)
+  const { snapshot, offline, loading, error } = useSnapshot(admin ? null : code)
+  const { mine, refresh } = useMyRequests(admin ? null : code)
+
+  if (admin) {
+    return <AdminApp code={admin.code} token={admin.token} />
+  }
 
   return (
     <div className="app">

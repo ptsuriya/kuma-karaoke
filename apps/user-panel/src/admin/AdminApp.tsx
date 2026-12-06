@@ -1,0 +1,171 @@
+import { useState } from 'react'
+import type { QueueItem } from '../types'
+import { useSnapshot } from '../useSnapshot'
+import { sendHostCommand, type AdminCommand } from './api'
+
+type AdminIntent =
+  | { type: 'skip' }
+  | { type: 'remove'; requestId: string }
+  | { type: 'move'; requestId: string; toIndex: number }
+
+function withQueueVersion(intent: AdminIntent, expectedQueueVersion: number): AdminCommand {
+  switch (intent.type) {
+    case 'skip':
+      return { type: 'skip', expectedQueueVersion }
+    case 'remove':
+      return { type: 'remove', requestId: intent.requestId, expectedQueueVersion }
+    case 'move':
+      return { type: 'move', requestId: intent.requestId, toIndex: intent.toIndex, expectedQueueVersion }
+  }
+}
+
+function AdminRow({
+  item,
+  index,
+  queueLength,
+  busy,
+  onCommand,
+}: {
+  item: QueueItem
+  index: number
+  queueLength: number
+  busy: boolean
+  onCommand: (intent: AdminIntent) => void
+}) {
+  const requestId = item.request_id
+  return (
+    <li className="queue-row">
+      <div className="queue-index">{index + 1}</div>
+      <div className="queue-meta">
+        <div className="queue-title">{item.title}</div>
+        {item.artist ? <div className="queue-artist">{item.artist}</div> : null}
+        {item.singer_name ? <div className="queue-artist">ร้องโดย {item.singer_name}</div> : null}
+        <div className="admin-actions">
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={busy || !requestId}
+            onClick={() => onCommand({ type: 'skip' })}
+          >
+            ข้าม
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={busy || !requestId}
+            onClick={() => requestId && onCommand({ type: 'remove', requestId })}
+          >
+            ลบ
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={busy || !requestId || index === 0}
+            onClick={() => requestId && onCommand({ type: 'move', requestId, toIndex: index - 1 })}
+          >
+            เลื่อนขึ้น
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={busy || !requestId || index >= queueLength - 1}
+            onClick={() => requestId && onCommand({ type: 'move', requestId, toIndex: index + 1 })}
+          >
+            เลื่อนลง
+          </button>
+        </div>
+      </div>
+    </li>
+  )
+}
+
+export function AdminApp({ code, token }: { code: string; token: string | null }) {
+  const { snapshot, loading, error, offline } = useSnapshot(code)
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [failure, setFailure] = useState<string | null>(null)
+
+  const expectedQueueVersion = snapshot?.queue_version ?? 0
+  const canSend = !!token && !!snapshot && !busy
+
+  async function run(intent: AdminIntent) {
+    if (!token || !canSend) return
+    setBusy(true)
+    setFailure(null)
+    setNotice(null)
+    try {
+      await sendHostCommand({
+        code,
+        token,
+        command: withQueueVersion(intent, expectedQueueVersion),
+      })
+      setNotice('ส่งคำสั่งแล้ว')
+    } catch {
+      setFailure('ส่งคำสั่งไม่สำเร็จ')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="app">
+      <header className="app-header">
+        <p className="brand">KUMA Karaoke</p>
+        <h1>จัดการคิว</h1>
+        <p className="session-code">รหัสห้อง: {code}</p>
+      </header>
+
+      {offline ? <div className="offline-banner" role="status">ออฟไลน์ - กำลังเชื่อมต่อใหม่...</div> : null}
+
+      {!token ? (
+        <section className="panel">
+          <div className="empty-state">ไม่พบโทเคนผู้ดูแล กรุณาสแกน QR Code จากหน้าตั้งค่าโฮสต์อีกครั้ง</div>
+        </section>
+      ) : null}
+
+      {token && loading && !snapshot ? (
+        <section className="panel">
+          <div className="empty-state">กำลังโหลดคิวเพลง...</div>
+        </section>
+      ) : null}
+
+      {token && error && !snapshot && !loading ? (
+        <section className="panel">
+          <div className="empty-state">เชื่อมต่อไม่ได้ กรุณาลองใหม่อีกครั้ง</div>
+        </section>
+      ) : null}
+
+      {notice ? <div className="form-notice" role="status">{notice}</div> : null}
+      {failure ? <div className="form-error" role="alert">{failure}</div> : null}
+
+      {token && snapshot ? (
+        <section className="panel">
+          <div className="panel-head">
+            <p className="panel-label">คิวถัดไป</p>
+            <span className="queue-count">{snapshot.queue.length} เพลง</span>
+          </div>
+          {snapshot.queue.length === 0 ? (
+            <div className="empty-state">ยังไม่มีเพลงในคิว</div>
+          ) : (
+            <ol className="queue-list">
+              {snapshot.queue.map((item, index) => (
+                <AdminRow
+                  key={item.request_id ?? `${item.media_source}-${index}`}
+                  item={item}
+                  index={index}
+                  queueLength={snapshot.queue.length}
+                  busy={!canSend}
+                  onCommand={(intent) => void run(intent)}
+                />
+              ))}
+            </ol>
+          )}
+        </section>
+      ) : null}
+
+      <footer className="app-footer">
+        <span>อัปเดตอัตโนมัติทุก 3 วินาที</span>
+      </footer>
+    </div>
+  )
+}
