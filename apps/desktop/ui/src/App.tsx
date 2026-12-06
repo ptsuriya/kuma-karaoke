@@ -37,6 +37,7 @@ function useStored(name: string) {
 function App() {
   const [root, setRoot] = useStored("ncnRoot");
   const [soundfont, setSoundfont] = useStored("soundfont");
+  const [ytKey] = useStored("youtubeKey");
   const [songs, setSongs] = useState<SongEntry[]>([]);
   const [filter, setFilter] = useState("");
   const [playing, setPlaying] = useState<PlaybackInfo | null>(null);
@@ -542,9 +543,12 @@ function App() {
           songs={songs}
           filter={filter}
           setFilter={setFilter}
+          ytKey={ytKey}
           busy={busy}
+          isPlaying={!!playing || !!video}
           onPlay={(song) => play({ kind: "midi", pitch: 0, ...song })}
           onReserve={reserve}
+          onOpenSettings={() => setTab("settings")}
         />
 
         <section className="panel" hidden={tab !== "settings"}>
