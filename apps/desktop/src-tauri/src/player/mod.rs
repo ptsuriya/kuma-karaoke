@@ -7,8 +7,8 @@ mod transition;
 
 use std::{fs, path::PathBuf, sync::{Arc, atomic::{AtomicBool, AtomicU64, Ordering}, mpsc}};
 
-use kuma_midi::load_ncn;
-use serde::Serialize;
+use kuma_midi::{ChannelInfo, load_ncn};
+use serde::{Serialize, Serializer};
 use tauri::AppHandle;
 
 pub use audio::Player;
@@ -17,7 +17,42 @@ pub use catalog::SongEntry;
 use audio::{Command, Current};
 use catalog::{companion_path, list_songs_inner, resolve_companion, safe_name};
 use tempo::now_playing;
-use transition::{PlaybackNowPlaying, TransitionSettings, song_timing};
+use transition::{PlaybackNowPlaying as BasePlaybackNowPlaying, TransitionSettings, song_timing};
+
+#[derive(Serialize)]
+pub(crate) struct PlaybackNowPlaying {
+    #[serde(flatten)]
+    pub(crate) playback: BasePlaybackNowPlaying,
+    #[serde(serialize_with = "serialize_channel_infos")]
+    pub(crate) channels: Vec<ChannelInfo>,
+}
+
+#[derive(Serialize)]
+struct SerializedChannelInfo {
+    channel: u8,
+    note_count: u32,
+    program: Option<u8>,
+    is_likely_melody: bool,
+}
+
+fn serialize_channel_infos<S>(
+    channels: &Vec<ChannelInfo>,
+    serializer: S,
+) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+{
+    channels
+        .iter()
+        .map(|info| SerializedChannelInfo {
+            channel: info.channel,
+            note_count: info.note_count,
+            program: info.program,
+            is_likely_melody: info.is_likely_melody,
+        })
+        .collect::<Vec<_>>()
+        .serialize(serializer)
+}
 
 #[tauri::command(async)]
 pub fn list_songs(root: String) -> Result<Vec<SongEntry>, String> {
@@ -86,6 +121,7 @@ pub fn play_song(
             .map_err(|e| format!("cannot read .cur: {e}"))?,
     )
     .map_err(|e| e.to_string())?;
+    let channels = kuma_midi::channel_summary(&ncn.song);
     let pitch = pitch.clamp(-12, 12);
     if pitch != 0 {
         kuma_midi::transpose(&mut ncn.song, pitch);
@@ -105,10 +141,13 @@ pub fn play_song(
     let generation = player.next_generation.fetch_add(1, Ordering::Relaxed);
     let info = now_playing(&ncn, pitch, pitch_applied)?;
     let response = PlaybackNowPlaying {
-        now_playing: info,
-        generation,
-        start_offset,
-        transition_point,
+        playback: BasePlaybackNowPlaying {
+            now_playing: info,
+            generation,
+            start_offset,
+            transition_point,
+        },
+        channels,
     };
     let event_payload = Arc::new(serde_json::to_value(&response).map_err(|e| e.to_string())?);
 
@@ -170,6 +209,7 @@ pub fn prepare_next(
             .map_err(|e| format!("cannot read .cur: {e}"))?,
     )
     .map_err(|e| e.to_string())?;
+    let channels = kuma_midi::channel_summary(&ncn.song);
     let pitch = pitch.clamp(-12, 12);
     if pitch != 0 {
         kuma_midi::transpose(&mut ncn.song, pitch);
@@ -189,10 +229,13 @@ pub fn prepare_next(
     let generation = player.next_generation.fetch_add(1, Ordering::Relaxed);
     let info = now_playing(&ncn, pitch, pitch_applied)?;
     let response = PlaybackNowPlaying {
-        now_playing: info,
-        generation,
-        start_offset,
-        transition_point,
+        playback: BasePlaybackNowPlaying {
+            now_playing: info,
+            generation,
+            start_offset,
+            transition_point,
+        },
+        channels,
     };
     let event_payload = Arc::new(serde_json::to_value(&response).map_err(|e| e.to_string())?);
     let snapshot = Arc::new(audio::Snapshot {

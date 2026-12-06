@@ -10,9 +10,17 @@ import { rampYouTubeVolume, type YouTubeController } from "./youtube";
 import "./App.css";
 
 type PlaybackInfo = NowPlaying & {
+  channels: ChannelInfo[];
   generation: number;
   start_offset: number;
   transition_point: number;
+};
+
+type ChannelInfo = {
+  channel: number;
+  note_count: number;
+  program: number | null;
+  is_likely_melody: boolean;
 };
 
 type TransitionMode = "Off" | "Gapless" | "SmartNonstop";

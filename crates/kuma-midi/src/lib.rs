@@ -39,6 +39,14 @@ pub struct Song {
     pub original: Vec<u8>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ChannelInfo {
+    pub channel: u8,
+    pub note_count: u32,
+    pub program: Option<u8>,
+    pub is_likely_melody: bool,
+}
+
 /// Errors raised while loading a karaoke MIDI file.
 ///
 /// Lyric decoding is never a load error (see [`collect_lyrics`]): only a
@@ -312,6 +320,100 @@ pub fn mute_channels(song: &mut Song, channels: &[u8]) {
     }
 }
 
+/// Summarizes the MIDI channels before any playback mute filtering.
+///
+/// `is_likely_melody` flags the melodic channel with the lowest average number
+/// of active notes sampled at each note-on. This intentionally simple heuristic
+/// tends to prefer monophonic melody lines and does not inspect GM instruments;
+/// MIDI channel 9 is drums and is never selected.
+pub fn channel_summary(song: &Song) -> Vec<ChannelInfo> {
+    struct NoteEvent {
+        tick: u32,
+        channel: u8,
+        starts_note: bool,
+    }
+
+    let mut seen = [false; 16];
+    let mut note_counts = [0_u32; 16];
+    let mut programs = [None; 16];
+    let mut note_events = Vec::new();
+
+    for track in &song.smf.tracks {
+        let mut tick = 0_u32;
+        for event in track {
+            tick = tick.saturating_add(event.delta.as_int());
+            let TrackEventKind::Midi { channel, message } = event.kind else {
+                continue;
+            };
+            let channel = channel.as_int();
+            let index = usize::from(channel);
+            match message {
+                MidiMessage::ProgramChange { program } => {
+                    seen[index] = true;
+                    programs[index] = Some(program.as_int());
+                }
+                MidiMessage::NoteOn { vel, .. } if vel.as_int() > 0 => {
+                    seen[index] = true;
+                    note_counts[index] = note_counts[index].saturating_add(1);
+                    note_events.push(NoteEvent {
+                        tick,
+                        channel,
+                        starts_note: true,
+                    });
+                }
+                MidiMessage::NoteOn { vel, .. } if vel.as_int() == 0 => {
+                    note_events.push(NoteEvent {
+                        tick,
+                        channel,
+                        starts_note: false,
+                    });
+                }
+                MidiMessage::NoteOff { .. } => {
+                    note_events.push(NoteEvent {
+                        tick,
+                        channel,
+                        starts_note: false,
+                    });
+                }
+                _ => {}
+            }
+        }
+    }
+
+    note_events.sort_by_key(|event| event.tick);
+    let mut active_notes = [0_u32; 16];
+    let mut overlap_totals = [0_u64; 16];
+    let mut overlap_samples = [0_u32; 16];
+    for event in note_events {
+        let index = usize::from(event.channel);
+        if event.starts_note {
+            active_notes[index] = active_notes[index].saturating_add(1);
+            overlap_totals[index] = overlap_totals[index].saturating_add(u64::from(active_notes[index]));
+            overlap_samples[index] = overlap_samples[index].saturating_add(1);
+        } else {
+            active_notes[index] = active_notes[index].saturating_sub(1);
+        }
+    }
+
+    let likely_melody = (0..16)
+        .filter(|&channel| channel != 9 && seen[channel] && note_counts[channel] > 0)
+        .min_by(|&left, &right| {
+            let left_average = overlap_totals[left] * u64::from(overlap_samples[right]);
+            let right_average = overlap_totals[right] * u64::from(overlap_samples[left]);
+            left_average.cmp(&right_average).then(left.cmp(&right))
+        });
+
+    (0..16)
+        .filter(|&channel| seen[channel])
+        .map(|channel| ChannelInfo {
+            channel: channel as u8,
+            note_count: note_counts[channel],
+            program: programs[channel],
+            is_likely_melody: likely_melody == Some(channel),
+        })
+        .collect()
+}
+
 /// Returns the absolute tick of the first sounding MIDI note.
 pub fn first_note_tick(song: &Song) -> Option<u32> {
     note_bounds(song).map(|(first, _)| first)
@@ -550,6 +652,78 @@ mod tests {
         bytes
     }
 
+    fn channel_summary_fixture() -> Vec<u8> {
+        let smf = Smf {
+            header: Header::new(Format::Parallel, Timing::Metrical(u15::new(480))),
+            tracks: vec![
+                vec![
+                    TrackEvent {
+                        delta: u28::new(0),
+                        kind: TrackEventKind::Midi {
+                            channel: u4::new(2),
+                            message: MidiMessage::ProgramChange {
+                                program: u7::new(41),
+                            },
+                        },
+                    },
+                    TrackEvent {
+                        delta: u28::new(0),
+                        kind: TrackEventKind::Midi {
+                            channel: u4::new(2),
+                            message: MidiMessage::NoteOn {
+                                key: u7::new(64),
+                                vel: u7::new(100),
+                            },
+                        },
+                    },
+                    TrackEvent {
+                        delta: u28::new(120),
+                        kind: TrackEventKind::Midi {
+                            channel: u4::new(2),
+                            message: MidiMessage::NoteOff {
+                                key: u7::new(64),
+                                vel: u7::new(0),
+                            },
+                        },
+                    },
+                    TrackEvent {
+                        delta: u28::new(0),
+                        kind: TrackEventKind::Meta(MetaMessage::EndOfTrack),
+                    },
+                ],
+                vec![
+                    TrackEvent {
+                        delta: u28::new(0),
+                        kind: TrackEventKind::Midi {
+                            channel: u4::new(9),
+                            message: MidiMessage::NoteOn {
+                                key: u7::new(36),
+                                vel: u7::new(100),
+                            },
+                        },
+                    },
+                    TrackEvent {
+                        delta: u28::new(120),
+                        kind: TrackEventKind::Midi {
+                            channel: u4::new(9),
+                            message: MidiMessage::NoteOff {
+                                key: u7::new(36),
+                                vel: u7::new(0),
+                            },
+                        },
+                    },
+                    TrackEvent {
+                        delta: u28::new(0),
+                        kind: TrackEventKind::Meta(MetaMessage::EndOfTrack),
+                    },
+                ],
+            ],
+        };
+        let mut bytes = Vec::new();
+        smf.write_std(&mut bytes).expect("fixture writes");
+        bytes
+    }
+
     fn note_on_keys(song: &Song) -> Vec<(u8, u8)> {
         song.smf
             .tracks
@@ -595,6 +769,20 @@ mod tests {
             ]
         );
         assert_eq!(current_lyrics_at(&song, 120, 1)[0].text, "กาย");
+    }
+
+    #[test]
+    fn channel_summary_identifies_melodic_channel_and_excludes_drums() {
+        let song = load(&channel_summary_fixture()).expect("fixture loads");
+
+        let summary = channel_summary(&song);
+        let melodic = summary.iter().find(|info| info.channel == 2).expect("melodic channel");
+        let drums = summary.iter().find(|info| info.channel == 9).expect("drum channel");
+
+        assert_eq!(melodic.note_count, 1);
+        assert_eq!(melodic.program, Some(41));
+        assert!(melodic.is_likely_melody);
+        assert!(!drums.is_likely_melody);
     }
 
     #[test]
