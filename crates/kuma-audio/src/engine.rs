@@ -8,7 +8,7 @@ use std::sync::{
 
 use rtrb::{Consumer, PopError, Producer, PushError, RingBuffer};
 
-use crate::{Clock, Curve, Mixer, Source};
+use crate::{Clock, Curve, Eq, Mixer, Source};
 
 const COMMAND_CAPACITY: usize = 32;
 const RETIRE_CAPACITY: usize = 16;
@@ -96,6 +96,12 @@ pub enum Command {
         /// Number of frames in the ramp.
         frames: u32,
     },
+    /// Sets the post-mix 5-band EQ, in dB per band (clamped to `-8..=8`).
+    ///
+    /// Bands, low to high: 90 Hz low-shelf, 250 Hz peak (Q 1), 1000 Hz peak
+    /// (Q 0.9), 3000 Hz peak (Q 1), 8000 Hz high-shelf. Coefficients are
+    /// recomputed once when this command is applied, never per frame.
+    SetEq([f32; 5]),
 }
 
 impl fmt::Debug for Command {
@@ -138,6 +144,10 @@ impl fmt::Debug for Command {
                 .debug_struct("SetMaster")
                 .field("gain", gain)
                 .field("frames", frames)
+                .finish(),
+            Self::SetEq(bands) => formatter
+                .debug_struct("SetEq")
+                .field("bands", bands)
                 .finish(),
         }
     }
@@ -218,6 +228,7 @@ struct CrossfadeRuntime {
 /// Audio-callback side of [`Engine`].
 pub struct EngineCore {
     mixer: Mixer,
+    eq: Eq,
     commands: Consumer<Command>,
     retired: Producer<Box<dyn Source>>,
     retired_fallback: [Option<Box<dyn Source>>; RETIRED_FALLBACK_CAPACITY],
@@ -249,6 +260,7 @@ impl EngineCore {
             }
 
             self.mixer.process(frame);
+            self.eq.process(frame);
             self.clock.advance(1);
             self.update_frame_status();
             self.update_finished_and_transitions();
@@ -304,6 +316,7 @@ impl EngineCore {
             Command::Crossfade { to, frames, curve } => self.crossfade(to, frames, curve),
             Command::ArmOnFinish { deck } => self.arm_on_finish(deck),
             Command::SetMaster { gain, frames } => self.mixer.set_master_gain(gain, frames),
+            Command::SetEq(bands) => self.eq.set_gains(bands),
         }
     }
 
@@ -587,6 +600,7 @@ impl Engine {
         };
         let core = EngineCore {
             mixer: Mixer::new(rate, max_block),
+            eq: Eq::new(rate),
             commands: command_consumer,
             retired: retire_producer,
             retired_fallback: std::array::from_fn(|_| None),

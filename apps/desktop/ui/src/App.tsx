@@ -24,6 +24,10 @@ type PlayOptions = {
 };
 type DeckSwitched = { generation: number; now_playing: PlaybackInfo };
 
+// Wiring placeholders until the mixer UI ticket adds live controls.
+const DEFAULT_EQ_BANDS: [number, number, number, number, number] = [0, 0, 0, 0, 0];
+const DEFAULT_MUTED_CHANNELS: number[] = [];
+
 function useStored(name: string) {
   const [value, setValue] = useState(() => localStorage.getItem(name) ?? "");
   useEffect(() => localStorage.setItem(name, value), [name, value]);
@@ -129,6 +133,7 @@ function App() {
         cur: item.cur,
         soundfont,
         pitch,
+        mutedChannels: DEFAULT_MUTED_CHANNELS,
       });
       if (options.youtubeFade) await options.youtubeFade.catch(() => undefined);
       setNow(info.start_offset);
@@ -175,6 +180,7 @@ function App() {
         id: item.id,
         soundfont,
         pitch: midiPitch(item.pitch),
+        mutedChannels: DEFAULT_MUTED_CHANNELS,
       });
       if (
         !prepared ||
@@ -240,6 +246,12 @@ function App() {
       crossfadeS: crossfadeSeconds,
     }).catch((error) => setMessage(`ตั้งค่าการเปลี่ยนเพลงไม่ได้: ${error}`));
   }, [transitionMode, crossfadeSeconds]);
+
+  useEffect(() => {
+    void invoke("set_eq", { bands: DEFAULT_EQ_BANDS }).catch((error) =>
+      setMessage(`ตั้งค่า EQ ไม่ได้: ${error}`),
+    );
+  }, []);
 
   useEffect(() => {
     const prepared = preparedNextRef.current;

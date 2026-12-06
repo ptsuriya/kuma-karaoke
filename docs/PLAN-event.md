@@ -253,6 +253,32 @@ highest risk.**
   (guardrail 2, needs explicit approval each time); `vercel login` +
   deploy; put the `service_role` key into mhee-dev's `.env`.
 
+### Wave 5 (added 2026-12-06, user-requested: MIDI mixer/EQ + YouTube vocal
+cut/EQ + unified search, Opus-designed UI)
+
+- **T-DSP1** MIDI 5-band EQ (real-time, `kuma-audio`) + pre-play per-channel
+  mute (`kuma-midi`) [Rust]. No dependency on T-DSP2.
+- **T-DSP2** YouTube embed audio spike: classic L-R vocal-cut + 5-band EQ via
+  Tauri `initialization_script_for_all_frames`, ported from
+  `watch_together/extension/content.js` under the scoped exception in
+  `docs/adr/0006-youtube-audio-processing-exception.md` [Rust+TS]. No
+  dependency on T-DSP1. If this spike fails, YouTube stays volume/fade-only
+  and only the MIDI mixer (T-DSP1) ships.
+- **T-DSP3** unified search box (merge local-catalog + YouTube search into
+  one input; local filters every keystroke, YouTube search only on
+  Enter/long-debounce, reusing `ytCache`/the existing quota budget) + mixer
+  panel UI, Opus-designed layout handed to a worker to implement (no
+  implementation on Opus, matching the existing Opus-use rule below); depends
+  on T-DSP1 for the MIDI controls it wires up, degrades gracefully if T-DSP2
+  isn't ready (YouTube EQ/vocal controls hidden, MIDI ones shown).
+- **T-DSP4** (stretch, only if T-DSP2 passes its manual check by ~Dec 11) AI
+  vocal separation: port `watch_together`'s vocal-remover pipeline's
+  *algorithm*, not its asset — load `vocal-remover-v4.onnx` from a
+  user-chosen external file path at runtime (SoundFont pattern), never
+  committed (guardrail 8). First confirm WebGPU + onnxruntime-web actually
+  run inside this app's WKWebView; if not, classic L-R stays the only
+  YouTube vocal-cut engine and this is deferred past the event.
+
 ### Opus use
 
 Planning (this doc) + three reviews: T-E1/T-E2 real-time safety, T-L1

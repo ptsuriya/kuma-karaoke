@@ -8,6 +8,10 @@
 
 mod player;
 
+// Runs inside every frame, including the cross-origin YouTube embed iframe,
+// where it installs the vocal-cut / EQ Web Audio graph (docs/adr/0006).
+const INIT_SCRIPT: &str = include_str!("../youtube-embed.js");
+
 #[tauri::command]
 fn ping() -> &'static str {
     "pong"
@@ -47,6 +51,7 @@ pub fn run() {
             tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::External(url))
                 .title("KUMA Karaoke")
                 .inner_size(1280.0, 800.0)
+                .initialization_script_for_all_frames(INIT_SCRIPT)
                 .build()?;
             Ok(())
         })
@@ -59,6 +64,7 @@ pub fn run() {
             player::prepare_next,
             player::fade_out,
             player::set_transition,
+            player::set_eq,
             player::stop_song,
             player::position
         ])

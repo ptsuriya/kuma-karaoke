@@ -46,6 +46,7 @@ pub(crate) enum Command {
     Stop,
     FadeOut { seconds: f64 },
     SetTransition(TransitionSettings),
+    SetEq([f32; 5]),
 }
 
 pub(crate) struct Current {
@@ -223,6 +224,9 @@ impl Controller {
                 }
             }
             Command::SetTransition(settings) => self.settings = settings,
+            Command::SetEq(bands) => {
+                let _ = self.handle.send(EngineCommand::SetEq(bands));
+            }
         }
     }
 
@@ -395,7 +399,10 @@ fn run_without_device(receiver: mpsc::Receiver<Command>) {
             Command::Play { reply, .. } | Command::PrepareNext { reply, .. } => {
                 let _ = reply.send(Err("no audio output device".to_owned()));
             }
-            Command::Stop | Command::FadeOut { .. } | Command::SetTransition(_) => {}
+            Command::Stop
+            | Command::FadeOut { .. }
+            | Command::SetTransition(_)
+            | Command::SetEq(_) => {}
         }
     }
 }

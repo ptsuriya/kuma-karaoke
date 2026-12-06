@@ -169,3 +169,29 @@ fn engine_process_drains_commands_without_allocating() {
 
     assert_no_alloc(|| core.process(&mut output));
 }
+
+#[test]
+fn engine_set_eq_recomputes_coefficients_without_allocating() {
+    let (mut handle, mut core) = Engine::new(48_000, 8);
+    handle
+        .send(Command::Load {
+            deck: DeckId::A,
+            source: Box::new(Constant(0.25)),
+            generation: 1,
+        })
+        .unwrap();
+    handle
+        .send(Command::Start {
+            deck: DeckId::A,
+            fade_in_frames: 0,
+        })
+        .unwrap();
+    let mut output = [0.0; 16];
+
+    assert_no_alloc(|| {
+        handle
+            .send(Command::SetEq([4.0, -3.0, 0.0, 2.0, 8.0]))
+            .unwrap();
+        core.process(&mut output);
+    });
+}

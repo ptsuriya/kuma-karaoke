@@ -41,6 +41,12 @@ pub fn prepare_soundfont(
     player.sound_font(&soundfont).map(|_| ())
 }
 
+/// Loads and starts a song.
+///
+/// `muted_channels` is applied to the parsed MIDI *before* the synth is built,
+/// so those channels are silent for the whole playback. Mute is a pre-play
+/// setting only: changing it requires reloading/restarting the song, unlike
+/// the live EQ set via [`set_eq`].
 #[tauri::command(async)]
 pub fn play_song(
     player: tauri::State<'_, Player>,
@@ -52,6 +58,7 @@ pub fn play_song(
     cur: Option<String>,
     soundfont: String,
     pitch: i32,
+    muted_channels: Vec<u8>,
 ) -> Result<PlaybackNowPlaying, String> {
     player.register_app(&app);
     let root = PathBuf::from(root);
@@ -82,6 +89,9 @@ pub fn play_song(
     let pitch = pitch.clamp(-12, 12);
     if pitch != 0 {
         kuma_midi::transpose(&mut ncn.song, pitch);
+    }
+    if !muted_channels.is_empty() {
+        kuma_midi::mute_channels(&mut ncn.song, &muted_channels);
     }
     let soundfont = player.sound_font(&soundfont)?;
     let settings = *player.transition.lock().map_err(|e| e.to_string())?;
@@ -140,6 +150,7 @@ pub fn prepare_next(
     id: String,
     soundfont: String,
     pitch: i32,
+    muted_channels: Vec<u8>,
 ) -> Result<(), String> {
     player.register_app(&app);
     let root = PathBuf::from(root);
@@ -162,6 +173,9 @@ pub fn prepare_next(
     let pitch = pitch.clamp(-12, 12);
     if pitch != 0 {
         kuma_midi::transpose(&mut ncn.song, pitch);
+    }
+    if !muted_channels.is_empty() {
+        kuma_midi::mute_channels(&mut ncn.song, &muted_channels);
     }
     let soundfont = player.sound_font(&soundfont)?;
     let settings = *player.transition.lock().map_err(|e| e.to_string())?;
@@ -235,6 +249,28 @@ pub fn set_transition(
         .lock()
         .map_err(|e| e.to_string())?
         .send(Command::SetTransition(settings))
+        .map_err(|e| e.to_string())
+}
+
+/// Sets the live post-mix 5-band EQ, in dB per band (clamped to `-8..=8`).
+///
+/// Bands, low to high: 90 Hz low-shelf, 250 Hz peak (Q 1), 1000 Hz peak
+/// (Q 0.9), 3000 Hz peak (Q 1), 8000 Hz high-shelf. Changes apply immediately
+/// to the currently playing deck. Unlike per-channel mute, EQ is live.
+#[tauri::command]
+pub fn set_eq(player: tauri::State<'_, Player>, bands: [f32; 5]) -> Result<(), String> {
+    let bands = bands.map(|gain| {
+        if gain.is_finite() {
+            gain.clamp(-8.0, 8.0)
+        } else {
+            0.0
+        }
+    });
+    player
+        .commands
+        .lock()
+        .map_err(|e| e.to_string())?
+        .send(Command::SetEq(bands))
         .map_err(|e| e.to_string())
 }
 

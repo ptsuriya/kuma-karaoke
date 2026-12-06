@@ -5,7 +5,7 @@ use std::{error::Error, fmt};
 use encoding_rs::WINDOWS_874;
 use kuma_audio::Source;
 use midly::{
-    num::{u24, u7},
+    num::{u24, u28, u7},
     MetaMessage, MidiMessage, Smf, TrackEventKind,
 };
 
@@ -262,6 +262,53 @@ pub fn transpose(song: &mut Song, semitones: i32) {
             };
             *key = u7::new((i32::from(key.as_int()) + semitones).clamp(0, 127) as u8);
         }
+    }
+}
+
+/// Removes the playable events for the given MIDI `channels`.
+///
+/// Strips `NoteOn`, `NoteOff`, `PolyAftertouch` (`Aftertouch`), and
+/// `ControlChange` (`Controller`) events on each listed channel from every
+/// track, while keeping all Meta/Tempo events and every event on other
+/// channels. The removed event's delta is carried onto the next surviving
+/// event so absolute timing does not shift.
+///
+/// Channel 9 is the guide/melody track in this library's NCN files, but this
+/// function does not special-case it: it mutes exactly the channels the caller
+/// passes. This is a pre-play transform; mute cannot be toggled mid-song.
+pub fn mute_channels(song: &mut Song, channels: &[u8]) {
+    if channels.is_empty() {
+        return;
+    }
+
+    for track in &mut song.smf.tracks {
+        let mut carry = 0_u32;
+        track.retain_mut(|event| {
+            let muted = match &event.kind {
+                TrackEventKind::Midi { channel, message } => {
+                    channels.contains(&channel.as_int())
+                        && matches!(
+                            message,
+                            MidiMessage::NoteOn { .. }
+                                | MidiMessage::NoteOff { .. }
+                                | MidiMessage::Aftertouch { .. }
+                                | MidiMessage::Controller { .. }
+                        )
+                }
+                _ => false,
+            };
+            if muted {
+                carry = carry.saturating_add(event.delta.as_int());
+                false
+            } else {
+                if carry != 0 {
+                    let delta = event.delta.as_int().saturating_add(carry).min(0x0FFF_FFFF);
+                    event.delta = u28::new(delta);
+                    carry = 0;
+                }
+                true
+            }
+        });
     }
 }
 
@@ -608,6 +655,51 @@ mod tests {
         scale_tempo(&mut song, 2.0);
 
         assert_eq!(tempos(&song), vec![250_000]);
+    }
+
+    fn channel_event_count(song: &Song, channel: u8) -> usize {
+        song.smf
+            .tracks
+            .iter()
+            .flat_map(|track| track.iter())
+            .filter(|event| {
+                matches!(
+                    &event.kind,
+                    TrackEventKind::Midi { channel: ch, .. } if ch.as_int() == channel
+                )
+            })
+            .count()
+    }
+
+    fn meta_event_count(song: &Song) -> usize {
+        song.smf
+            .tracks
+            .iter()
+            .flat_map(|track| track.iter())
+            .filter(|event| matches!(event.kind, TrackEventKind::Meta(_)))
+            .count()
+    }
+
+    #[test]
+    fn mute_channels_removes_only_the_listed_channels_events() {
+        let mut song = load(&fixture()).expect("fixture loads");
+
+        let channel_0_before = channel_event_count(&song, 0);
+        let meta_before = meta_event_count(&song);
+        assert_eq!(channel_event_count(&song, 9), 2);
+
+        mute_channels(&mut song, &[9]);
+
+        assert_eq!(channel_event_count(&song, 9), 0);
+        assert_eq!(channel_event_count(&song, 0), channel_0_before);
+        assert_eq!(meta_event_count(&song), meta_before);
+        assert_eq!(
+            note_on_keys(&song)
+                .into_iter()
+                .filter(|(channel, _)| *channel == 0)
+                .collect::<Vec<_>>(),
+            vec![(0, 60), (0, 124), (0, 3)]
+        );
     }
 
     #[test]

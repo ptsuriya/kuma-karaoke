@@ -13,6 +13,48 @@ type YTApi = {
   Player: new (element: HTMLElement, options: object) => YouTubeController;
 };
 
+const EMBED_CMD_SOURCE = "kuma-yt-embed-cmd";
+const EMBED_STATUS_SOURCE = "kuma-yt-embed-status";
+
+type EqGains = { low: number; lowMid: number; mid: number; highMid: number; high: number };
+
+export type YouTubeEmbedStatus = {
+  type: "ready" | "status" | "error";
+  vocalCut?: number;
+  eq?: EqGains;
+  adPlaying?: boolean;
+  message?: string;
+};
+
+/** Posts a command into the cross-origin YouTube embed iframe. */
+export function sendEmbedCommand(
+  _player: YouTubeController | null,
+  type: "hello" | "vocals" | "eq",
+  payload: { amount?: number } & Partial<EqGains> = {},
+) {
+  const frame = document.querySelector("iframe");
+  frame?.contentWindow?.postMessage({ source: EMBED_CMD_SOURCE, type, ...payload }, "*");
+}
+
+/** Subscribes to status messages posted back from the embed. */
+export function onEmbedStatus(handler: (status: YouTubeEmbedStatus) => void): () => void {
+  const listener = (event: MessageEvent) => {
+    const data = event.data;
+    if (!data || typeof data !== "object" || data.source !== EMBED_STATUS_SOURCE) return;
+    const status: YouTubeEmbedStatus = {
+      type: data.type,
+      vocalCut: data.vocalCut,
+      eq: data.eq,
+      adPlaying: data.adPlaying,
+      message: data.message,
+    };
+    console.debug("[kuma-yt-embed]", status);
+    handler(status);
+  };
+  window.addEventListener("message", listener);
+  return () => window.removeEventListener("message", listener);
+}
+
 declare global {
   interface Window {
     YT?: YTApi;
