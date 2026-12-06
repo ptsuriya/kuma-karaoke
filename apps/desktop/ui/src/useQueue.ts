@@ -8,6 +8,7 @@ export type SongEntry = {
   artist: string;
   lyr: string;
   cur: string;
+  playable: boolean;
 };
 export type QueueItem =
   | ({ kind: "midi"; pitch: number } & SongEntry)

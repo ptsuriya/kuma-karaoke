@@ -20,6 +20,12 @@ pub struct SongEntry {
     pub lyr: String,
     /// Actual on-disk `.cur` file name for this song.
     pub cur: String,
+    /// Whether this song's .mid/.lyr/.cur actually parse together. A
+    /// multi-year, multi-source library has a real fraction of songs with
+    /// missing or mismatched companion files; the UI uses this to hide
+    /// them from search instead of letting the user discover it by hitting
+    /// play and getting an error.
+    pub playable: bool,
 }
 
 /// One `SONG/<folder>` directory's entries, plus the mtime they were read at
@@ -37,7 +43,7 @@ struct CachedFolder {
 type CatalogCache = std::collections::HashMap<String, CachedFolder>;
 
 fn catalog_cache_path(root: &Path) -> PathBuf {
-    root.join(".kuma_catalog.v2.json")
+    root.join(".kuma_catalog.v3.json")
 }
 
 fn read_catalog_cache(root: &Path) -> CatalogCache {
@@ -117,13 +123,20 @@ fn scan_folder(root: &Path, folder: &str, dir: &Path) -> Vec<SongEntry> {
                 .trim()
                 .to_owned()
         });
+        let cur_name = cursors.get(&key).cloned().unwrap_or_else(|| format!("{id}.cur"));
+        let playable = fs::read(&path)
+            .and_then(|mid| {
+                fs::read(cursor_dir.join(&cur_name)).map(|cur| (mid, cur))
+            })
+            .is_ok_and(|(mid, cur)| kuma_midi::load_ncn(&mid, &lyr, &cur).is_ok());
         songs.push(SongEntry {
             folder: folder.to_owned(),
             id: id.to_owned(),
             title: header.next().unwrap_or_default(),
             artist: header.next().unwrap_or_default(),
             lyr: lyr_name.clone(),
-            cur: cursors.get(&key).cloned().unwrap_or_else(|| format!("{id}.cur")),
+            cur: cur_name,
+            playable,
         });
     }
     songs
@@ -235,6 +248,9 @@ mod tests {
 
         assert_eq!(entry.lyr, "x.Lyr");
         assert_eq!(entry.cur, "X.CUR");
+        // This fixture's .mid is not real MIDI data, so it must be flagged
+        // unplayable rather than crash or get skipped from the catalog.
+        assert!(!entry.playable);
 
         assert!(
             companion_path(&root, "LYRICS", &entry.folder, &entry.lyr)

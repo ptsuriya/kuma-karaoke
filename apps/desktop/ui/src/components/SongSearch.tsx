@@ -72,23 +72,29 @@ function SongSearchImpl(props: SongSearchProps) {
   // "นิว_จิ๋ว" are the same song/artist) - strip them from both sides
   // before matching so these don't look like different results.
   const needle = normalize(deferred);
+  // A real-world, multi-year NCN library has a share of songs whose .mid/
+  // .lyr/.cur don't actually parse together (missing or mismatched
+  // companion files). Hide them from search instead of letting the user
+  // discover it by pressing play and getting an error.
+  const playableSongs = useMemo(() => songs.filter((song) => song.playable), [songs]);
   // Computed once per catalog load, not per keystroke, since the raw
   // 71,400-song catalog is too large to normalize on every render.
   const searchKeys = useMemo(
-    () => songs.map((song) => normalize(`${song.id} ${song.title} ${song.artist}`)),
-    [songs],
+    () => playableSongs.map((song) => normalize(`${song.id} ${song.title} ${song.artist}`)),
+    [playableSongs],
   );
   const shown = useMemo(() => {
-    if (!needle) return songs.slice(0, 200);
+    if (!needle) return playableSongs.slice(0, 200);
     const out: SongEntry[] = [];
-    for (let i = 0; i < songs.length; i++) {
+    for (let i = 0; i < playableSongs.length; i++) {
       if (searchKeys[i].includes(needle)) {
-        out.push(songs[i]);
+        out.push(playableSongs[i]);
         if (out.length >= 200) break;
       }
     }
     return out;
-  }, [songs, searchKeys, needle]);
+  }, [playableSongs, searchKeys, needle]);
+  const hiddenCount = songs.length - playableSongs.length;
 
   const [ytKey, setYtKey] = useState(() => localStorage.getItem("youtubeKey") ?? "");
   const [ytResults, setYtResults] = useState<YtResult[]>([]);
@@ -162,6 +168,9 @@ function SongSearchImpl(props: SongSearchProps) {
       </form>
 
       <h3>เพลงในเครื่อง</h3>
+      {hiddenCount > 0 && (
+        <p className="hint">ซ่อนเพลงที่เล่นไม่ได้ {hiddenCount} เพลง</p>
+      )}
       <ul className="songs">
         {shown.map((song) => (
           <li key={`${song.folder}/${song.id}`}>
