@@ -29,23 +29,33 @@ export function QueuePanel(props: {
             <span>{label(item)}</span>
             {item.kind === "midi" ? (
               <span className="pitch-control">
-                <button
-                  type="button"
-                  aria-label={`ลดคีย์ ${label(item)}`}
-                  disabled={item.pitch <= -6}
-                  onClick={() => setPitch(index, item.pitch - 1)}
-                >
-                  -
-                </button>
-                <b>{item.pitch > 0 ? `+${item.pitch}` : item.pitch}</b>
-                <button
-                  type="button"
-                  aria-label={`เพิ่มคีย์ ${label(item)}`}
-                  disabled={item.pitch >= 6}
-                  onClick={() => setPitch(index, item.pitch + 1)}
-                >
-                  +
-                </button>
+                {(() => {
+                  // A queue item saved before T-K2 landed has no `pitch`
+                  // field; midiPitch() turns that undefined into 0 instead
+                  // of propagating NaN through the +/- arithmetic below.
+                  const pitch = midiPitch(item.pitch);
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        aria-label={`ลดคีย์ ${label(item)}`}
+                        disabled={pitch <= -6}
+                        onClick={() => setPitch(index, pitch - 1)}
+                      >
+                        -
+                      </button>
+                      <b>{pitch > 0 ? `+${pitch}` : pitch}</b>
+                      <button
+                        type="button"
+                        aria-label={`เพิ่มคีย์ ${label(item)}`}
+                        disabled={pitch >= 6}
+                        onClick={() => setPitch(index, pitch + 1)}
+                      >
+                        +
+                      </button>
+                    </>
+                  );
+                })()}
               </span>
             ) : (
               <span className="pitch-note">YouTube ปรับคีย์ไม่ได้</span>
