@@ -1,0 +1,97 @@
+# Event runbook — 2026-12-25
+
+For the host running KUMA Karaoke Studio at the New Year event. Every
+step under "User-only steps" needs a human at the keyboard — no worker
+or automation does these (AGENTS.md guardrail 0, ADR-0001/0005).
+
+## 1. A week before: rehearsal
+
+1. Run the full test suite from the repo root:
+   ```
+   cargo test --workspace
+   npm --prefix apps/desktop/ui run build
+   npm --prefix apps/user-panel run build
+   cd apps/backend-laravel && composer install --no-interaction --quiet && php artisan test && cd ../..
+   ```
+   All must pass before rehearsal.
+2. [USER] Build and run the packaged desktop app on the actual event
+   machine (T-PKG-YT's checklist): confirm YouTube playback works in
+   the packaged `.app`/`.exe`, not just `tauri dev`.
+3. [USER] Deploy the Laravel backend to `mhee-dev.rbru.ac.th`: push the
+   code, run migrations, put real `.env` values there (`APP_KEY`,
+   `YOUTUBE_API_KEY`, DB config). This repo never holds that `.env` or
+   any secret.
+4. [USER] Open the Cloudflare Tunnel from inside the university LAN and
+   note the `https://*.trycloudflare.com` URL it prints.
+5. [USER] On a phone on the actual event Wi-Fi (not home Wi-Fi, not a
+   VPN): confirm `http://mhee-dev.rbru.ac.th` is reachable directly, and
+   that the tunnel URL from step 4 also loads the guest SPA
+   (`/guest/`). If direct LAN access to `mhee-dev` fails on the real
+   venue network, the Laravel-hub design needs a fallback (an embedded
+   LAN server in `kuma-lan`) — stop and raise this as a new planning
+   question, do not patch around it live.
+6. [USER] On the desktop app's settings tab, set `guestBaseUrl` to the
+   tunnel URL (or the LAN URL if guests are LAN-only for this event),
+   and the host token for the session.
+7. [USER] Full rehearsal on the real hardware: speakers/TV output,
+   QR code on the TV overlay scanned by a real phone, a real song
+   request end-to-end (request -> queue -> play -> status updates),
+   one MIDI->MIDI transition, one MIDI->YouTube handoff.
+8. [USER] Close the Cloudflare Tunnel after the rehearsal. It is opened
+   again only for the event itself (step by step in section 2), never
+   left running.
+
+**Fixes only after this point per the project schedule (Dec 18-20
+gate in docs/PLAN-event.md §4): no new features between rehearsal and
+the event, bug fixes only.**
+
+## 2. Day of the event
+
+1. [USER] Start the Laravel backend on `mhee-dev` (if not already
+   running as a persistent service) and confirm `php artisan
+   migrate:status` shows no pending migrations.
+2. [USER] Open the Cloudflare Tunnel; note the URL. If it differs from
+   rehearsal's URL, update `guestBaseUrl` in the desktop app's settings
+   and regenerate the TV overlay's QR code (it reads the setting live).
+3. [USER] On the event machine, launch the packaged desktop app, load
+   the NCN root and SoundFont paths in Settings, confirm "พร้อมแล้ว พบ
+   N เพลง" shows a sane song count.
+4. [USER] Create/confirm the session and host token for tonight; set
+   the transition mode (SmartNonstop is the default, 4s crossfade) if
+   different from rehearsal.
+5. [USER] Show the TV/QR overlay (the "Q" key) on the venue display so
+   guests can join and request songs.
+6. Keep this runbook open during the event for the recovery steps
+   below; nothing past this point needs a developer unless something
+   in section 3 happens.
+
+## 3. If something breaks during the event
+
+- **Guest requests stop arriving:** check the tunnel is still up
+  (reopen it if Cloudflare dropped it — [USER] action, same as step
+  2.2). The desktop sync client retries every poll; no app restart
+  needed once the tunnel is back.
+- **A song fails to play (audio device error):** the app shows "
+  อุปกรณ์เสียงมีปัญหา ตรวจลำโพงแล้วกดเล่นใหม่" and stops. Check the
+  physical audio output, then press play on the next item manually.
+- **A MIDI file won't load:** the catalog's known residual-failure
+  buckets are documented in `docs/research/ncn-residual-failures.md`
+  (uppercase `.MID` filenames, a `Lock`/`Good` legacy header, or a
+  cursor file too corrupted to repair). Skip to the next request; do
+  not attempt a live fix on these.
+- **YouTube playback fails or an ad won't skip:** this app never skips
+  or blocks ads (guardrail 4) — that is expected YouTube behavior, not
+  a bug. If the video itself won't load, skip to the next item.
+- **Admin Panel command (skip/remove/move) doesn't take effect:** it is
+  polled, not instant (a few seconds' delay is normal); if it never
+  applies, use the desktop app's own controls directly as a fallback.
+
+## 4. After the event
+
+1. [USER] Close the Cloudflare Tunnel.
+2. [USER] Stop/pause the Laravel backend on `mhee-dev` if it was
+   brought up only for this event (guardrail 0: authorized for this
+   one event only, not a standing deployment).
+3. Export or back up the session's data (queue history, requests) from
+   `mhee-dev` if the user wants a record; this is a user decision, not
+   an automated step.
