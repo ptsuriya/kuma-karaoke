@@ -45,7 +45,7 @@ export function useQueue(params: {
   playing: boolean;
   video: boolean;
   starting: React.RefObject<boolean>;
-  play: (item: QueueItem) => Promise<void>;
+  play: (item: QueueItem, options?: { youtubeHandoff?: boolean; keepYouTubeUntilReady?: boolean; youtubeFade?: Promise<void>; skipStop?: boolean }) => Promise<void>;
   stop: () => Promise<void>;
   setMessage: (message: string) => void;
 }) {
@@ -63,12 +63,12 @@ export function useQueue(params: {
   }
 
   // Starts the first queued song, or stops when the queue is empty.
-  async function next() {
+  async function next(options?: { youtubeHandoff?: boolean; keepYouTubeUntilReady?: boolean; youtubeFade?: Promise<void>; skipStop?: boolean }) {
     if (starting.current) return;
     const [item, ...rest] = queueRef.current;
     if (!item) return stop();
     updateQueue(() => rest);
-    await play(item);
+    await play(item, options);
   }
 
   // Appends requests resolved by the LAN sync loop. Drops any item whose

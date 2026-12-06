@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { YouTubeScreen } from "../youtube";
+import { YouTubeScreen, type YouTubeController } from "../youtube";
 import { label, type QueueItem } from "../useQueue";
 import { TvOverlay } from "./TvOverlay";
 
@@ -29,7 +29,7 @@ function LyricLine({ line, now }: { line?: Line; now: number }) {
 }
 
 export function NowPlayingView(props: {
-  video: { videoId: string; run: number } | null;
+  video: { videoId: string; run: number; rampOnReady: boolean } | null;
   playing: NowPlaying | null;
   now: number;
   upNext: QueueItem | undefined;
@@ -43,6 +43,8 @@ export function NowPlayingView(props: {
   skipFailed: (message: string) => void;
   playingPitch: number | null;
   onPlayingPitchChange: (pitch: number) => void;
+  transitionStatus: string | null;
+  onYouTubeReady: (player: YouTubeController) => void;
 }) {
   const {
     video,
@@ -59,6 +61,8 @@ export function NowPlayingView(props: {
     skipFailed,
     playingPitch,
     onPlayingPitchChange,
+    transitionStatus,
+    onYouTubeReady,
   } = props;
 
   async function toggleFull(value: boolean) {
@@ -112,6 +116,8 @@ export function NowPlayingView(props: {
             <YouTubeScreen
               key={video.run}
               videoId={video.videoId}
+              rampOnReady={video.rampOnReady}
+              onReady={onYouTubeReady}
               onEnded={next}
               onError={skipFailed}
             />
@@ -164,6 +170,9 @@ export function NowPlayingView(props: {
             </div>
             <p>เลือกเพลงจากด้านขวาได้เลย</p>
           </div>
+        )}
+        {(playing || video) && transitionStatus && (
+          <p className="transition-chip badge">{transitionStatus}</p>
         )}
         {upNext && <p className="upnext">เพลงต่อไป: {label(upNext)}</p>}
       </section>

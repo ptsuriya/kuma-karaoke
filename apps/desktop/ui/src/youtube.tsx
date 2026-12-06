@@ -2,9 +2,15 @@
 // playback restrictions are left entirely to YouTube.
 import { useEffect, useRef } from "react";
 
-type YTPlayer = { destroy(): void };
+export type YouTubeController = {
+  destroy(): void;
+  setVolume(volume: number): void;
+  getCurrentTime(): number;
+  getDuration(): number;
+  getPlayerState(): number;
+};
 type YTApi = {
-  Player: new (element: HTMLElement, options: object) => YTPlayer;
+  Player: new (element: HTMLElement, options: object) => YouTubeController;
 };
 
 declare global {
@@ -15,6 +21,22 @@ declare global {
 }
 
 let api: Promise<YTApi> | null = null;
+
+export async function rampYouTubeVolume(
+  player: YouTubeController,
+  from: number,
+  to: number,
+  durationMs = 300,
+) {
+  const steps = durationMs <= 0 ? 1 : 6;
+  const interval = durationMs / steps;
+  for (let step = 0; step <= steps; step += 1) {
+    player.setVolume(Math.round(from + ((to - from) * step) / steps));
+    if (step < steps) {
+      await new Promise<void>((resolve) => window.setTimeout(resolve, interval));
+    }
+  }
+}
 
 function loadApi() {
   api ??= new Promise<YTApi>((resolve, reject) => {
@@ -55,13 +77,15 @@ export function YouTubeScreen(props: {
   videoId: string;
   onEnded: () => void;
   onError: (message: string) => void;
+  rampOnReady?: boolean;
+  onReady?: (player: YouTubeController) => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const handlers = useRef(props);
   handlers.current = props;
 
   useEffect(() => {
-    let player: YTPlayer | undefined;
+    let player: YouTubeController | undefined;
     let disposed = false;
     loadApi().then(
       (yt) => {
@@ -77,6 +101,12 @@ export function YouTubeScreen(props: {
           // real http://localhost:<port> in both dev and packaged builds.
           playerVars: { autoplay: 1, rel: 0, origin: window.location.origin },
           events: {
+            onReady: (event: { target: YouTubeController }) => {
+              handlers.current.onReady?.(event.target);
+              if (handlers.current.rampOnReady) {
+                void rampYouTubeVolume(event.target, 0, 100).catch(() => undefined);
+              }
+            },
             onStateChange: (event: { data: number }) => {
               if (event.data === 0) handlers.current.onEnded();
             },

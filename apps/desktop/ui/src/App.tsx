@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { NowPlayingView, type NowPlaying } from "./components/NowPlayingView";
 import { QueuePanel } from "./components/QueuePanel";
 import { SongSearch } from "./components/SongSearch";
 import { midiPitch, useQueue, type QueueItem, type SongEntry } from "./useQueue";
 import { useHostSync, type PlaybackStatus } from "./sync/useHostSync";
+import { rampYouTubeVolume, type YouTubeController } from "./youtube";
 import "./App.css";
 
 type PlaybackInfo = NowPlaying & {
@@ -12,6 +14,15 @@ type PlaybackInfo = NowPlaying & {
   start_offset: number;
   transition_point: number;
 };
+
+type TransitionMode = "Off" | "Gapless" | "SmartNonstop";
+type PlayOptions = {
+  youtubeHandoff?: boolean;
+  keepYouTubeUntilReady?: boolean;
+  youtubeFade?: Promise<void>;
+  skipStop?: boolean;
+};
+type DeckSwitched = { generation: number; now_playing: PlaybackInfo };
 
 function useStored(name: string) {
   const [value, setValue] = useState(() => localStorage.getItem(name) ?? "");
@@ -30,7 +41,14 @@ function App() {
   >(null);
   const [now, setNow] = useState(0);
   const [message, setMessage] = useState("");
-  const [video, setVideo] = useState<{ videoId: string; run: number } | null>(null);
+  const [video, setVideo] = useState<{
+    videoId: string;
+    run: number;
+    rampOnReady: boolean;
+  } | null>(null);
+  const [transitionMode, setTransitionMode] = useState<TransitionMode>("SmartNonstop");
+  const [crossfadeSeconds, setCrossfadeSeconds] = useState(4);
+  const [preparedNext, setPreparedNext] = useState<QueueItem | null>(null);
   const [busy, setBusy] = useState(false);
   // Guards against two starts at once (double click, or end of song).
   const starting = useRef(false);
@@ -40,12 +58,22 @@ function App() {
   const playingItem = useRef<QueueItem | null>(null);
   // The guest request currently being played, so status PATCHes stay ordered.
   const activeRequest = useRef<string | null>(null);
+  const youtubePlayerRef = useRef<YouTubeController | null>(null);
+  const preparedNextRef = useRef<{
+    item: QueueItem;
+    sourceGeneration: number;
+  } | null>(null);
+  const transitioning = useRef(false);
   const notifyPlaybackRef = useRef<
     (status: PlaybackStatus, requestId?: string | null) => void
   >(() => undefined);
 
   async function stop() {
     run.current += 1;
+    transitioning.current = false;
+    preparedNextRef.current = null;
+    setPreparedNext(null);
+    youtubePlayerRef.current = null;
     await invoke("stop_song");
     playingItem.current = null;
     activeRequest.current = null;
@@ -54,10 +82,14 @@ function App() {
     setVideo(null);
   }
 
-  async function play(item: QueueItem) {
+  async function play(item: QueueItem, options: PlayOptions = {}) {
     if (starting.current) return;
     starting.current = true;
     run.current += 1;
+    const playRun = run.current;
+    transitioning.current = false;
+    preparedNextRef.current = null;
+    setPreparedNext(null);
     const requestId = item.requestId ?? null;
     const sameRequest = requestId !== null && requestId === activeRequest.current;
     activeRequest.current = requestId;
@@ -66,14 +98,21 @@ function App() {
     setMessage("");
     setPlaying(null);
     setCurrentMidi(null);
-    setVideo(null);
+    if (!options.keepYouTubeUntilReady) {
+      youtubePlayerRef.current = null;
+      setVideo(null);
+    }
     try {
-      await invoke("stop_song");
+      if (!options.skipStop) await invoke("stop_song");
       if (!sameRequest && requestId) {
         notifyPlaybackRef.current("Preparing", requestId);
       }
       if (item.kind === "youtube") {
-        setVideo({ videoId: item.videoId, run: Date.now() });
+        setVideo({
+          videoId: item.videoId,
+          run: Date.now(),
+          rampOnReady: !!options.youtubeHandoff,
+        });
         if (!sameRequest && requestId) {
           notifyPlaybackRef.current("Ready", requestId);
           notifyPlaybackRef.current("Playing", requestId);
@@ -91,21 +130,67 @@ function App() {
         soundfont,
         pitch,
       });
-      setNow(0);
+      if (options.youtubeFade) await options.youtubeFade.catch(() => undefined);
+      setNow(info.start_offset);
       setPlaying(info);
       setCurrentMidi({ ...item, pitch });
       playingItem.current = { ...item, pitch };
+      if (options.keepYouTubeUntilReady) {
+        youtubePlayerRef.current = null;
+        setVideo(null);
+      }
       setMessage("");
+      void prepareNext(item, info.generation, playRun);
       if (!sameRequest && requestId) {
         notifyPlaybackRef.current("Ready", requestId);
         notifyPlaybackRef.current("Playing", requestId);
       }
     } catch (error) {
       if (requestId) notifyPlaybackRef.current("Failed", requestId);
+      if (options.keepYouTubeUntilReady) {
+        youtubePlayerRef.current = null;
+        setVideo(null);
+      }
       skipFailed(`เล่น ${item.title} ไม่ได้: ${error}`);
     } finally {
       starting.current = false;
       setBusy(false);
+    }
+  }
+
+  async function prepareNext(
+    current: QueueItem,
+    sourceGeneration: number,
+    playRun: number,
+  ) {
+    const item = queueRef.current[0];
+    if (current.kind !== "midi" || item?.kind !== "midi") return;
+    const shouldAutoTransition = transitionMode !== "Off";
+    const prepared = shouldAutoTransition ? { item, sourceGeneration } : null;
+    if (prepared) preparedNextRef.current = prepared;
+    try {
+      await invoke("prepare_next", {
+        root,
+        folder: item.folder,
+        id: item.id,
+        soundfont,
+        pitch: midiPitch(item.pitch),
+      });
+      if (
+        !prepared ||
+        run.current !== playRun ||
+        queueRef.current[0] !== item ||
+        playingItem.current?.kind !== "midi"
+      ) {
+        return;
+      }
+      setPreparedNext(item);
+    } catch (error) {
+      if (prepared && preparedNextRef.current === prepared) {
+        preparedNextRef.current = null;
+        setPreparedNext(null);
+      }
+      if (run.current === playRun) setMessage(`เตรียมเพลงถัดไปไม่ได้: ${error}`);
     }
   }
 
@@ -142,6 +227,108 @@ function App() {
     stop,
     setMessage,
   });
+  const nextRef = useRef(next);
+  nextRef.current = next;
+
+  useEffect(() => {
+    if (transitionMode === "Off") {
+      preparedNextRef.current = null;
+      setPreparedNext(null);
+    }
+    void invoke("set_transition", {
+      mode: transitionMode,
+      crossfadeS: crossfadeSeconds,
+    }).catch((error) => setMessage(`ตั้งค่าการเปลี่ยนเพลงไม่ได้: ${error}`));
+  }, [transitionMode, crossfadeSeconds]);
+
+  useEffect(() => {
+    const prepared = preparedNextRef.current;
+    if (prepared && queueRef.current[0] !== prepared.item) {
+      preparedNextRef.current = null;
+      setPreparedNext(null);
+    }
+  }, [queue]);
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void listen<DeckSwitched>("deck-switched", (event) => {
+      const prepared = preparedNextRef.current;
+      const item = queueRef.current[0];
+      const info = event.payload.now_playing;
+      if (
+        disposed ||
+        !prepared ||
+        !item ||
+        item !== prepared.item ||
+        item.kind !== "midi" ||
+        event.payload.generation === prepared.sourceGeneration ||
+        !info
+      ) {
+        return;
+      }
+      preparedNextRef.current = null;
+      setPreparedNext(null);
+      updateQueue((items) => (items[0] === item ? items.slice(1) : items));
+      playingItem.current = item;
+      activeRequest.current = item.requestId ?? null;
+      setPlaying(info);
+      setCurrentMidi({ ...item, pitch: midiPitch(item.pitch) });
+      setNow(info.start_offset);
+      transitioning.current = false;
+      if (item.requestId) {
+        notifyPlaybackRef.current("Ready", item.requestId);
+        notifyPlaybackRef.current("Playing", item.requestId);
+      }
+    }).then((remove) => {
+      if (disposed) remove();
+      else unlisten = remove;
+    }).catch((error) => {
+      if (!disposed) setMessage(`รับการเปลี่ยนเด็คไม่ได้: ${error}`);
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!video) return;
+    let disposed = false;
+    let inFlight = false;
+    const timer = window.setInterval(async () => {
+      if (disposed || inFlight || transitioning.current) return;
+      const player = youtubePlayerRef.current;
+      const item = queueRef.current[0];
+      if (!player || item?.kind !== "midi" || player.getPlayerState() !== 1) return;
+      const current = player.getCurrentTime();
+      const duration = player.getDuration();
+      const remaining = duration - current;
+      if (
+        !Number.isFinite(remaining) ||
+        duration <= 0 ||
+        current < 0 ||
+        remaining > crossfadeSeconds
+      ) return;
+      inFlight = true;
+      transitioning.current = true;
+      const fade = rampYouTubeVolume(
+        player,
+        100,
+        0,
+        Math.min(300, crossfadeSeconds * 1000),
+      ).catch(() => undefined);
+      await nextRef.current({
+        keepYouTubeUntilReady: true,
+        youtubeFade: fade,
+        skipStop: true,
+      });
+    }, 500);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
+  }, [video, crossfadeSeconds]);
 
   const sync = useHostSync(songs, {
     getQueue: () => queueRef.current,
@@ -205,12 +392,34 @@ function App() {
           setMessage("อุปกรณ์เสียงมีปัญหา ตรวจลำโพงแล้วกดเล่นใหม่");
           return;
         }
-        setNow(seconds);
+        const lyricSeconds = seconds + playing.start_offset;
+        setNow(lyricSeconds);
+        const nextItem = queueRef.current[0];
+        if (
+          !transitioning.current &&
+          nextItem?.kind === "youtube" &&
+          lyricSeconds >= playing.transition_point
+        ) {
+          transitioning.current = true;
+          done = true;
+          try {
+            await invoke("fade_out", { seconds: crossfadeSeconds });
+            await nextRef.current({
+              youtubeHandoff: true,
+              skipStop: true,
+            });
+          } catch (error) {
+            transitioning.current = false;
+            skipFailed(`เปลี่ยนไป YouTube ไม่ได้: ${error}`);
+          }
+          return;
+        }
         if (position.finished || seconds > playing.duration + 2) {
           done = true;
+          if (preparedNextRef.current) return;
           const finishedId = playingItem.current?.requestId;
           if (finishedId) notifyPlaybackRef.current("Completed", finishedId);
-          await next();
+          await nextRef.current();
         }
       } finally {
         waiting = false;
@@ -220,7 +429,7 @@ function App() {
       done = true;
       clearInterval(timer);
     };
-  }, [playing]);
+  }, [playing, crossfadeSeconds]);
 
   async function load(folder = root, font = soundfont) {
     try {
@@ -257,6 +466,16 @@ function App() {
           skipFailed={skipFailed}
           playingPitch={currentMidi ? midiPitch(currentMidi.pitch) : null}
           onPlayingPitchChange={requestPlayingPitchChange}
+          transitionStatus={
+            (playing || video) && upNext
+              ? preparedNext?.kind === "midi"
+                ? "ต่อเนื่อง (Gapless)"
+                : "เฟดเปลี่ยนเพลง – YouTube ไม่รับประกันความต่อเนื่อง"
+              : null
+          }
+          onYouTubeReady={(player) => {
+            youtubePlayerRef.current = player;
+          }}
         />
       </div>
 
@@ -317,6 +536,28 @@ function App() {
         />
 
         <section className="panel" hidden={tab !== "settings"}>
+          <label>
+            โหมดเปลี่ยนเพลง
+            <select
+              value={transitionMode}
+              onChange={(event) => setTransitionMode(event.target.value as TransitionMode)}
+            >
+              <option value="Off">ปิด</option>
+              <option value="Gapless">ต่อเนื่อง (Gapless)</option>
+              <option value="SmartNonstop">SmartNonstop</option>
+            </select>
+          </label>
+          <label>
+            ระยะเฟด (วินาที): {crossfadeSeconds.toFixed(1)}
+            <input
+              type="range"
+              min="0"
+              max="10"
+              step="0.5"
+              value={crossfadeSeconds}
+              onChange={(event) => setCrossfadeSeconds(Number(event.target.value))}
+            />
+          </label>
           <label>
             โฟลเดอร์ NCN
             <input value={root} onChange={(e) => setRoot(e.target.value)} />
