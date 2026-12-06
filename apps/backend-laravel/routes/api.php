@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\HostCommandController;
 use App\Http\Controllers\Api\HostSyncController;
 use App\Http\Controllers\Api\SessionController;
 use App\Http\Controllers\Api\SongRequestController;
@@ -18,6 +19,9 @@ Route::post('/sessions/{joinCode}/requests', [SongRequestController::class, 'sto
     ->middleware('throttle:20,1');
 
 Route::middleware('host.token')->group(function () {
+    Route::post('/sessions/{joinCode}/commands', [HostCommandController::class, 'store']);
+    Route::get('/sessions/{joinCode}/commands', [HostCommandController::class, 'index']);
+    Route::post('/sessions/{joinCode}/commands/{commandId}/ack', [HostCommandController::class, 'ack']);
     Route::get('/sessions/{joinCode}/requests', [SongRequestController::class, 'index']);
     Route::patch('/sessions/{joinCode}/requests/{requestId}', [SongRequestController::class, 'updateStatus']);
     Route::put('/sessions/{joinCode}/snapshot', [HostSyncController::class, 'putSnapshot']);
