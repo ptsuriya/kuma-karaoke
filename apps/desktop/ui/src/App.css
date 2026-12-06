@@ -100,3 +100,44 @@ label { display: grid; gap: 4px; color: var(--muted); font-size: 14px; }
   .stage { min-height: 60vh; }
   .panel { max-height: 60vh; }
 }
+
+/* TV / QR overlay: opens with "Q", independent of the fullscreen toggle. */
+.tv-overlay {
+  position: fixed; inset: 0; z-index: 200;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center; gap: clamp(16px, 3vw, 48px);
+  padding: clamp(20px, 4vw, 64px); text-align: center;
+  background: radial-gradient(ellipse at 50% 0%, #4b1d7a 0, transparent 60%), #0b0818;
+}
+.tv-close { position: absolute; top: 16px; right: 16px; }
+.tv-card { display: flex; flex-direction: column; align-items: center; gap: 16px; }
+.tv-card h1 { font-size: clamp(22px, 3vw, 40px); }
+.tv-qr { background: #fff; padding: clamp(12px, 2vw, 24px); border-radius: 16px; line-height: 0; }
+.tv-qr svg { width: min(42vh, 100%); height: auto; max-width: 100%; }
+.tv-code {
+  font-size: clamp(48px, 8vw, 120px); font-weight: 900; letter-spacing: 0.12em;
+  color: var(--sung); line-height: 1; text-shadow: 0 0 32px var(--accent);
+}
+.tv-url { color: var(--muted); font-size: clamp(13px, 1.4vw, 18px); overflow-wrap: anywhere; }
+.tv-empty { color: var(--muted); font-size: clamp(16px, 2vw, 24px); }
+.tv-queue {
+  max-height: 70vh; overflow: auto; text-align: left;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 16px;
+  padding: clamp(16px, 2vw, 28px);
+}
+.tv-queue h2 { font-size: clamp(20px, 2.4vw, 32px); margin-bottom: 12px; }
+.tv-queue li {
+  display: flex; align-items: center; gap: 12px;
+  padding: 12px 0; border-bottom: 1px solid var(--line);
+}
+.tv-queue li:last-child { border-bottom: 0; }
+.tv-queue li b {
+  flex: none; width: 2em; height: 2em; display: grid; place-items: center;
+  background: var(--accent); border-radius: 999px; font-size: clamp(14px, 1.6vw, 20px);
+}
+.tv-song { flex: 1; min-width: 0; font-size: clamp(16px, 1.8vw, 24px); overflow-wrap: anywhere; }
+.tv-singer { flex: none; color: var(--sung); font-size: clamp(14px, 1.6vw, 20px); }
+
+@media (max-width: 760px) {
+  .tv-overlay { grid-template-columns: minmax(0, 1fr); overflow: auto; }
+}

@@ -1,7 +1,8 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { YouTubeScreen } from "../youtube";
 import { label, type QueueItem } from "../useQueue";
+import { TvOverlay } from "./TvOverlay";
 
 export type Line = { segments: { text: string; start: number }[]; end: number };
 export type NowPlaying = {
@@ -69,8 +70,21 @@ export function NowPlayingView(props: {
     }
   }
 
+  // TV/QR overlay is separate from the fullscreen toggle: "Q" only opens and
+  // closes the overlay, while Escape keeps its existing fullscreen behaviour.
+  const [tv, setTv] = useState(false);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const typing =
+        target?.tagName === "INPUT" ||
+        target?.tagName === "TEXTAREA" ||
+        target?.isContentEditable;
+      if (!typing && (event.key === "q" || event.key === "Q")) {
+        setTv((value) => !value);
+        return;
+      }
       if (event.key === "Escape") toggleFull(false);
     };
     window.addEventListener("keydown", onKey);
@@ -178,6 +192,8 @@ export function NowPlayingView(props: {
           {full ? "ออกจากเต็มจอ (Esc)" : "⛶ เต็มจอ"}
         </button>
       </footer>
+
+      {tv && <TvOverlay onClose={() => setTv(false)} />}
     </>
   );
 }
