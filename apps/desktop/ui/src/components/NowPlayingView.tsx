@@ -28,6 +28,19 @@ function LyricLine({ line, now }: { line?: Line; now: number }) {
   );
 }
 
+function MixerIndicator(props: { active: boolean; onOpen: () => void }) {
+  return (
+    <button
+      type="button"
+      className={`mixer-indicator ${props.active ? "active" : ""}`}
+      title={props.active ? "มีการปรับเสียงอยู่" : "เปิดแผงปรับเสียง"}
+      onClick={props.onOpen}
+    >
+      🎚 เสียง{props.active && <span aria-hidden="true">•</span>}
+    </button>
+  );
+}
+
 export function NowPlayingView(props: {
   video: { videoId: string; run: number; rampOnReady: boolean } | null;
   playing: NowPlaying | null;
@@ -45,6 +58,8 @@ export function NowPlayingView(props: {
   onPlayingPitchChange: (pitch: number) => void;
   transitionStatus: string | null;
   onYouTubeReady: (player: YouTubeController) => void;
+  mixerActive: boolean;
+  onOpenMixer: () => void;
 }) {
   const {
     video,
@@ -63,6 +78,8 @@ export function NowPlayingView(props: {
     onPlayingPitchChange,
     transitionStatus,
     onYouTubeReady,
+    mixerActive,
+    onOpenMixer,
   } = props;
 
   async function toggleFull(value: boolean) {
@@ -197,6 +214,7 @@ export function NowPlayingView(props: {
           {playing ? `${clock(now)} / ${clock(playing.duration)}` : ""}
         </span>
         <p role="status">{message}</p>
+        <MixerIndicator active={mixerActive} onOpen={onOpenMixer} />
         <button type="button" onClick={() => toggleFull(!full)}>
           {full ? "ออกจากเต็มจอ (Esc)" : "⛶ เต็มจอ"}
         </button>

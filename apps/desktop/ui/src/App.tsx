@@ -2,11 +2,22 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { NowPlayingView, type NowPlaying } from "./components/NowPlayingView";
+import {
+  MixerPanel,
+  type EqGains,
+  type MixerChannel,
+  type MixerSource,
+} from "./components/MixerPanel";
 import { QueuePanel } from "./components/QueuePanel";
 import { SongSearch } from "./components/SongSearch";
 import { midiPitch, useQueue, type QueueItem, type SongEntry } from "./useQueue";
 import { useHostSync, type PlaybackStatus } from "./sync/useHostSync";
-import { rampYouTubeVolume, type YouTubeController } from "./youtube";
+import {
+  onEmbedStatus,
+  rampYouTubeVolume,
+  sendEmbedCommand,
+  type YouTubeController,
+} from "./youtube";
 import "./App.css";
 
 type PlaybackInfo = NowPlaying & {
@@ -32,9 +43,35 @@ type PlayOptions = {
 };
 type DeckSwitched = { generation: number; now_playing: PlaybackInfo };
 
-// Wiring placeholders until the mixer UI ticket adds live controls.
-const DEFAULT_EQ_BANDS: [number, number, number, number, number] = [0, 0, 0, 0, 0];
-const DEFAULT_MUTED_CHANNELS: number[] = [];
+const YOUTUBE_AUDIO_AVAILABLE = true;
+const EMPTY_EQ: EqGains = { low: 0, lowMid: 0, mid: 0, highMid: 0, high: 0 };
+
+function readEq(name: string): EqGains {
+  try {
+    const value = JSON.parse(localStorage.getItem(name) ?? "null") as Partial<EqGains> | null;
+    const gain = (candidate: number | undefined) =>
+      typeof candidate === "number" && Number.isFinite(candidate)
+        ? Math.max(-8, Math.min(8, candidate))
+        : 0;
+    return {
+      low: gain(value?.low),
+      lowMid: gain(value?.lowMid),
+      mid: gain(value?.mid),
+      highMid: gain(value?.highMid),
+      high: gain(value?.high),
+    };
+  } catch {
+    return EMPTY_EQ;
+  }
+}
+
+function eqBands(gains: EqGains): [number, number, number, number, number] {
+  return [gains.low, gains.lowMid, gains.mid, gains.highMid, gains.high];
+}
+
+function sameChannels(a: number[], b: number[]) {
+  return a.length === b.length && a.every((channel, index) => channel === b[index]);
+}
 
 function useStored(name: string) {
   const [value, setValue] = useState(() => localStorage.getItem(name) ?? "");
@@ -46,6 +83,14 @@ function App() {
   const [root, setRoot] = useStored("ncnRoot");
   const [soundfont, setSoundfont] = useStored("soundfont");
   const [ytKey] = useStored("youtubeKey");
+  const [midiEq, setMidiEq] = useState<EqGains>(() => readEq("mixer.eq.midi"));
+  const [youtubeEq, setYoutubeEq] = useState<EqGains>(() => readEq("mixer.eq.youtube"));
+  const [vocalCut, setVocalCut] = useState(0);
+  const [muteGuide, setMuteGuide] = useState(
+    () => localStorage.getItem("mixer.muteGuide") === "true",
+  );
+  const [mutedChannels, setMutedChannels] = useState<number[]>([]);
+  const [startedMutedChannels, setStartedMutedChannels] = useState<number[]>([]);
   const [songs, setSongs] = useState<SongEntry[]>([]);
   const [filter, setFilter] = useState("");
   const [playing, setPlaying] = useState<PlaybackInfo | null>(null);
@@ -63,6 +108,12 @@ function App() {
   const [crossfadeSeconds, setCrossfadeSeconds] = useState(4);
   const [preparedNext, setPreparedNext] = useState<QueueItem | null>(null);
   const [busy, setBusy] = useState(false);
+  const eqFrame = useRef<number | null>(null);
+  const queuedEq = useRef<{ source: MixerSource; gains: EqGains } | null>(null);
+  const vocalFrame = useRef<number | null>(null);
+  const queuedVocalCut = useRef(0);
+  const confirmedEq = useRef({ midi: midiEq, youtube: youtubeEq });
+  const confirmedVocalCut = useRef(0);
   // Guards against two starts at once (double click, or end of song).
   const starting = useRef(false);
   // Bumped on every start and stop, so a delayed skip never hits a newer song.
@@ -81,6 +132,73 @@ function App() {
     (status: PlaybackStatus, requestId?: string | null) => void
   >(() => undefined);
 
+  function mutedFor(channels: ChannelInfo[] | null, manual = mutedChannels) {
+    const muted = new Set(manual);
+    if (muteGuide) {
+      channels?.forEach((channel) => {
+        if (channel.is_likely_melody) muted.add(channel.channel);
+      });
+    }
+    return [...muted].sort((a, b) => a - b);
+  }
+
+  async function sendEqNow(source: MixerSource, gains: EqGains) {
+    if (source === "midi") {
+      await invoke("set_eq", { bands: eqBands(gains) });
+    } else {
+      sendEmbedCommand(youtubePlayerRef.current, "eq", gains);
+    }
+    confirmedEq.current[source] = gains;
+  }
+
+  function onEqChange(source: MixerSource, gains: EqGains) {
+    if (source === "midi") {
+      setMidiEq(gains);
+      localStorage.setItem("mixer.eq.midi", JSON.stringify(gains));
+    } else {
+      setYoutubeEq(gains);
+      localStorage.setItem("mixer.eq.youtube", JSON.stringify(gains));
+    }
+    queuedEq.current = { source, gains };
+    if (eqFrame.current !== null) return;
+    eqFrame.current = window.requestAnimationFrame(() => {
+      eqFrame.current = null;
+      const pending = queuedEq.current;
+      queuedEq.current = null;
+      if (!pending) return;
+      void sendEqNow(pending.source, pending.gains).catch((error) => {
+        const confirmed = confirmedEq.current[pending.source];
+        if (pending.source === "midi") {
+          setMidiEq(confirmed);
+          localStorage.setItem("mixer.eq.midi", JSON.stringify(confirmed));
+        } else {
+          setYoutubeEq(confirmed);
+          localStorage.setItem("mixer.eq.youtube", JSON.stringify(confirmed));
+        }
+        setMessage(`ปรับเสียงไม่ได้: ${error}`);
+      });
+    });
+  }
+
+  function onVocalCutChange(value: number) {
+    setVocalCut(value);
+    queuedVocalCut.current = value;
+    if (vocalFrame.current !== null) return;
+    vocalFrame.current = window.requestAnimationFrame(() => {
+      vocalFrame.current = null;
+      const pending = queuedVocalCut.current;
+      void sendEmbedCommand(youtubePlayerRef.current, "vocals", { amount: pending / 100 });
+      confirmedVocalCut.current = pending;
+    });
+  }
+
+  function isSameMidi(item: QueueItem) {
+    return item.kind === "midi" &&
+      currentMidi?.kind === "midi" &&
+      item.folder === currentMidi.folder &&
+      item.id === currentMidi.id;
+  }
+
   async function stop() {
     run.current += 1;
     transitioning.current = false;
@@ -93,6 +211,8 @@ function App() {
     setPlaying(null);
     setCurrentMidi(null);
     setVideo(null);
+    setMutedChannels([]);
+    setStartedMutedChannels([]);
   }
 
   async function play(item: QueueItem, options: PlayOptions = {}) {
@@ -105,6 +225,11 @@ function App() {
     setPreparedNext(null);
     const requestId = item.requestId ?? null;
     const sameRequest = requestId !== null && requestId === activeRequest.current;
+    const sameMidi = isSameMidi(item);
+    const nextManualMutes = sameMidi ? mutedChannels : [];
+    const requestedMutes = item.kind === "midi"
+      ? mutedFor(sameMidi ? playing?.channels ?? null : null, nextManualMutes)
+      : [];
     activeRequest.current = requestId;
     playingItem.current = item;
     setBusy(true);
@@ -121,6 +246,8 @@ function App() {
         notifyPlaybackRef.current("Preparing", requestId);
       }
       if (item.kind === "youtube") {
+        setMutedChannels([]);
+        setStartedMutedChannels([]);
         setVideo({
           videoId: item.videoId,
           run: Date.now(),
@@ -142,12 +269,14 @@ function App() {
         cur: item.cur,
         soundfont,
         pitch,
-        mutedChannels: DEFAULT_MUTED_CHANNELS,
+        mutedChannels: requestedMutes,
       });
       if (options.youtubeFade) await options.youtubeFade.catch(() => undefined);
       setNow(info.start_offset);
       setPlaying(info);
       setCurrentMidi({ ...item, pitch });
+      setMutedChannels(nextManualMutes);
+      setStartedMutedChannels(requestedMutes);
       playingItem.current = { ...item, pitch };
       if (options.keepYouTubeUntilReady) {
         youtubePlayerRef.current = null;
@@ -189,7 +318,7 @@ function App() {
         id: item.id,
         soundfont,
         pitch: midiPitch(item.pitch),
-        mutedChannels: DEFAULT_MUTED_CHANNELS,
+        mutedChannels: mutedFor(null, []),
       });
       if (
         !prepared ||
@@ -212,6 +341,7 @@ function App() {
   // window.confirm doesn't show a dialog in Tauri's webview, so a request
   // to change key while playing waits here for an in-app yes/no instead.
   const [pendingPitch, setPendingPitch] = useState<number | null>(null);
+  const [pendingMuteRestart, setPendingMuteRestart] = useState(false);
 
   function requestPlayingPitchChange(pitch: number) {
     if (!currentMidi || busy || starting.current) return;
@@ -225,6 +355,12 @@ function App() {
     const nextPitch = pendingPitch;
     setPendingPitch(null);
     await play({ ...currentMidi, pitch: nextPitch });
+  }
+
+  async function confirmMuteRestart() {
+    if (!currentMidi) return;
+    setPendingMuteRestart(false);
+    await play({ ...currentMidi });
   }
 
   const {
@@ -257,9 +393,29 @@ function App() {
   }, [transitionMode, crossfadeSeconds]);
 
   useEffect(() => {
-    void invoke("set_eq", { bands: DEFAULT_EQ_BANDS }).catch((error) =>
+    void invoke("set_eq", { bands: eqBands(midiEq) }).catch((error) =>
       setMessage(`ตั้งค่า EQ ไม่ได้: ${error}`),
     );
+  }, []);
+
+  useEffect(() => {
+    localStorage.setItem("mixer.muteGuide", String(muteGuide));
+  }, [muteGuide]);
+
+  useEffect(() => {
+    const remove = onEmbedStatus((status) => {
+      if (status.type === "error") {
+        setMessage(`ปรับเสียงไม่ได้: ${status.message ?? "เกิดข้อผิดพลาด"}`);
+        setYoutubeEq(confirmedEq.current.youtube);
+        localStorage.setItem("mixer.eq.youtube", JSON.stringify(confirmedEq.current.youtube));
+        setVocalCut(confirmedVocalCut.current);
+      }
+      if (status.type === "status" || status.type === "ready") {
+        if (status.eq) confirmedEq.current.youtube = status.eq;
+        if (typeof status.vocalCut === "number") confirmedVocalCut.current = status.vocalCut * 100;
+      }
+    });
+    return remove;
   }, []);
 
   useEffect(() => {
@@ -295,6 +451,7 @@ function App() {
       activeRequest.current = item.requestId ?? null;
       setPlaying(info);
       setCurrentMidi({ ...item, pitch: midiPitch(item.pitch) });
+      setStartedMutedChannels([]);
       setNow(info.start_offset);
       transitioning.current = false;
       if (item.requestId) {
@@ -464,10 +621,16 @@ function App() {
     }
   }
 
-  const [tab, setTab] = useState<"songs" | "settings">("songs");
+  const [tab, setTab] = useState<"songs" | "mixer" | "settings">("songs");
   const [full, setFull] = useState(false);
 
   const upNext = queue[0];
+  const playingSource: MixerSource | null = video ? "youtube" : playing ? "midi" : null;
+  const currentChannels: MixerChannel[] | null = playingSource === "midi"
+    ? playing?.channels ?? null
+    : null;
+  const desiredMutedChannels = mutedFor(currentChannels);
+  const mutePending = !!playing && !sameChannels(desiredMutedChannels, startedMutedChannels);
 
   return (
     <main className={full ? "app full" : "app"}>
@@ -496,7 +659,17 @@ function App() {
           }
           onYouTubeReady={(player) => {
             youtubePlayerRef.current = player;
+            sendEmbedCommand(player, "eq", youtubeEq);
+            sendEmbedCommand(player, "vocals", { amount: vocalCut / 100 });
           }}
+          mixerActive={
+            Object.values(midiEq).some((value) => value !== 0) ||
+            Object.values(youtubeEq).some((value) => value !== 0) ||
+            vocalCut > 0 ||
+            muteGuide ||
+            mutedChannels.length > 0
+          }
+          onOpenMixer={() => setTab("mixer")}
         />
       </div>
 
@@ -516,13 +689,29 @@ function App() {
         </div>
       )}
 
+      {pendingMuteRestart && (
+        <div className="confirm-overlay">
+          <div className="confirm-box">
+            <p>เริ่มเพลงนี้ใหม่เพื่อใช้การปิดเสียง? เพลงจะเริ่มจากต้น</p>
+            <div className="confirm-actions">
+              <button type="button" onClick={() => setPendingMuteRestart(false)}>
+                ยกเลิก
+              </button>
+              <button type="button" className="primary" onClick={() => void confirmMuteRestart()}>
+                เริ่มใหม่
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <aside>
         <QueuePanel queue={queue} updateQueue={updateQueue} />
 
         {sync.hasSession && !sync.online && (
           <p
             className="badge"
-            style={{ color: "#ffb4a8", borderColor: "#7a2a20", padding: "6px 10px" }}
+            style={{ color: "var(--warn)", borderColor: "var(--warn-line)", padding: "6px 10px" }}
           >
             ออฟไลน์ – คิวในเครื่องเล่นต่อได้
           </p>
@@ -531,7 +720,8 @@ function App() {
         <nav>
           {(
             [
-              ["songs", `♪ เพลง (${songs.length})`],
+              ["songs", "♪ เพลง"],
+              ["mixer", "🎚 เสียง"],
               ["settings", "⚙ ตั้งค่า"],
             ] as const
           ).map(([id, text]) => (
@@ -547,7 +737,7 @@ function App() {
         </nav>
 
         <SongSearch
-          tab={tab}
+          tab={tab === "songs" ? "songs" : "settings"}
           songs={songs}
           filter={filter}
           setFilter={setFilter}
@@ -557,6 +747,25 @@ function App() {
           onPlay={(song) => play({ kind: "midi", pitch: 0, ...song })}
           onReserve={reserve}
           onOpenSettings={() => setTab("settings")}
+        />
+
+        <MixerPanel
+          hidden={tab !== "mixer"}
+          youtubeAudioAvailable={YOUTUBE_AUDIO_AVAILABLE}
+          playingSource={playingSource}
+          midiEq={midiEq}
+          youtubeEq={youtubeEq}
+          onEqChange={onEqChange}
+          vocalCut={vocalCut}
+          onVocalCutChange={onVocalCutChange}
+          channels={currentChannels}
+          mutedChannels={mutedChannels}
+          muteGuide={muteGuide}
+          onMuteChange={setMutedChannels}
+          onMuteGuideChange={setMuteGuide}
+          mutePending={mutePending}
+          muteAppliesLive={false}
+          onRestartForMute={() => setPendingMuteRestart(true)}
         />
 
         <section className="panel" hidden={tab !== "settings"}>
