@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { memo, useDeferredValue, useEffect, useMemo, useState } from "react";
 import type { QueueItem, SongEntry } from "../useQueue";
 import { youtubeId } from "../youtube";
 
@@ -41,7 +41,7 @@ async function searchYouTube(query: string, key: string): Promise<YtResult[]> {
   );
 }
 
-export function SongSearch(props: {
+type SongSearchProps = {
   tab: "songs" | "settings";
   songs: SongEntry[];
   filter: string;
@@ -49,7 +49,22 @@ export function SongSearch(props: {
   busy: boolean;
   onPlay: (song: SongEntry) => void;
   onReserve: (item: QueueItem) => void;
-}) {
+};
+
+// App re-renders every 40ms while a song plays (for the lyric clock), which
+// would otherwise re-render and re-reconcile this list on every tick even
+// though none of what it actually shows changed. onPlay/onReserve are
+// excluded from the comparison: App passes them as fresh inline closures on
+// every render, but they always close over current state, so skipping a
+// re-render here never leaves them stale.
+export const SongSearch = memo(SongSearchImpl, (prev, next) =>
+  prev.tab === next.tab &&
+  prev.songs === next.songs &&
+  prev.filter === next.filter &&
+  prev.busy === next.busy,
+);
+
+function SongSearchImpl(props: SongSearchProps) {
   const { tab, songs, filter, setFilter, busy, onPlay, onReserve } = props;
   const deferred = useDeferredValue(filter);
   // Karaoke filenames use ".", "_", "-" and extra spaces as arbitrary
