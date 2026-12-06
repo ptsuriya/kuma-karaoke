@@ -4,6 +4,7 @@ import { NowPlayingView, type NowPlaying } from "./components/NowPlayingView";
 import { QueuePanel } from "./components/QueuePanel";
 import { SongSearch } from "./components/SongSearch";
 import { midiPitch, useQueue, type QueueItem, type SongEntry } from "./useQueue";
+import { useHostSync, type PlaybackStatus } from "./sync/useHostSync";
 import "./App.css";
 
 function useStored(name: string) {
@@ -29,10 +30,19 @@ function App() {
   const starting = useRef(false);
   // Bumped on every start and stop, so a delayed skip never hits a newer song.
   const run = useRef(0);
+  // The item currently loaded into the player, for the hub snapshot.
+  const playingItem = useRef<QueueItem | null>(null);
+  // The guest request currently being played, so status PATCHes stay ordered.
+  const activeRequest = useRef<string | null>(null);
+  const notifyPlaybackRef = useRef<
+    (status: PlaybackStatus, requestId?: string | null) => void
+  >(() => undefined);
 
   async function stop() {
     run.current += 1;
     await invoke("stop_song");
+    playingItem.current = null;
+    activeRequest.current = null;
     setPlaying(null);
     setCurrentMidi(null);
     setVideo(null);
@@ -42,6 +52,10 @@ function App() {
     if (starting.current) return;
     starting.current = true;
     run.current += 1;
+    const requestId = item.requestId ?? null;
+    const sameRequest = requestId !== null && requestId === activeRequest.current;
+    activeRequest.current = requestId;
+    playingItem.current = item;
     setBusy(true);
     setMessage("");
     setPlaying(null);
@@ -49,8 +63,15 @@ function App() {
     setVideo(null);
     try {
       await invoke("stop_song");
+      if (!sameRequest && requestId) {
+        notifyPlaybackRef.current("Preparing", requestId);
+      }
       if (item.kind === "youtube") {
         setVideo({ videoId: item.videoId, run: Date.now() });
+        if (!sameRequest && requestId) {
+          notifyPlaybackRef.current("Ready", requestId);
+          notifyPlaybackRef.current("Playing", requestId);
+        }
         return;
       }
       setMessage("กำลังโหลดเพลง...");
@@ -67,8 +88,14 @@ function App() {
       setNow(0);
       setPlaying(info);
       setCurrentMidi({ ...item, pitch });
+      playingItem.current = { ...item, pitch };
       setMessage("");
+      if (!sameRequest && requestId) {
+        notifyPlaybackRef.current("Ready", requestId);
+        notifyPlaybackRef.current("Playing", requestId);
+      }
     } catch (error) {
+      if (requestId) notifyPlaybackRef.current("Failed", requestId);
       skipFailed(`เล่น ${item.title} ไม่ได้: ${error}`);
     } finally {
       starting.current = false;
@@ -100,6 +127,7 @@ function App() {
     updateQueue,
     next,
     reserve,
+    appendRequested,
   } = useQueue({
     playing: !!playing,
     video: !!video,
@@ -108,6 +136,23 @@ function App() {
     stop,
     setMessage,
   });
+
+  const sync = useHostSync(songs, {
+    getQueue: () => queueRef.current,
+    getNowPlaying: () => playingItem.current,
+    enqueue: appendRequested,
+  });
+  notifyPlaybackRef.current = sync.notifyPlayback;
+
+  // Natural completion or a manual skip both count as "Completed" for the
+  // guest request the song carried.
+  function advance() {
+    const finished = playingItem.current;
+    if (finished?.requestId) {
+      notifyPlaybackRef.current("Completed", finished.requestId);
+    }
+    void next();
+  }
 
   function skipFailed(message: string) {
     setMessage(message);
@@ -141,6 +186,8 @@ function App() {
         if (seconds === null) return;
         if (seconds < 0) {
           done = true;
+          const failedId = playingItem.current?.requestId;
+          if (failedId) notifyPlaybackRef.current("Failed", failedId);
           await stop();
           setMessage("อุปกรณ์เสียงมีปัญหา ตรวจลำโพงแล้วกดเล่นใหม่");
           return;
@@ -148,6 +195,8 @@ function App() {
         setNow(seconds);
         if (seconds > playing.duration + 2) {
           done = true;
+          const finishedId = playingItem.current?.requestId;
+          if (finishedId) notifyPlaybackRef.current("Completed", finishedId);
           await next();
         }
       } finally {
@@ -190,7 +239,7 @@ function App() {
           message={message}
           full={full}
           setFull={setFull}
-          next={next}
+          next={advance}
           stop={stop}
           skipFailed={skipFailed}
           playingPitch={currentMidi ? midiPitch(currentMidi.pitch) : null}
@@ -216,6 +265,15 @@ function App() {
 
       <aside>
         <QueuePanel queue={queue} updateQueue={updateQueue} />
+
+        {sync.hasSession && !sync.online && (
+          <p
+            className="badge"
+            style={{ color: "#ffb4a8", borderColor: "#7a2a20", padding: "6px 10px" }}
+          >
+            ออฟไลน์ – คิวในเครื่องเล่นต่อได้
+          </p>
+        )}
 
         <nav>
           {(
@@ -260,6 +318,37 @@ function App() {
           <button type="button" onClick={() => load()}>
             โหลดรายชื่อเพลง
           </button>
+
+          <label>
+            ที่อยู่เซิร์ฟเวอร์ (backendUrl)
+            <input
+              value={sync.config.backendUrl}
+              onChange={(e) => sync.updateConfig({ backendUrl: e.target.value })}
+            />
+          </label>
+          <label>
+            ที่อยู่ฝั่งแขก (guestBaseUrl)
+            <input
+              value={sync.config.guestBaseUrl}
+              onChange={(e) => sync.updateConfig({ guestBaseUrl: e.target.value })}
+            />
+          </label>
+          <button type="button" onClick={() => void sync.createSession()}>
+            สร้างรอบ
+          </button>
+          {sync.config.joinCode && (
+            <p className="hint">
+              รหัสเข้าร่วม: <b>{sync.config.joinCode}</b>
+            </p>
+          )}
+          <button
+            type="button"
+            disabled={!sync.hasSession}
+            onClick={() => void sync.uploadLibrary()}
+          >
+            อัปโหลดรายชื่อเพลง
+          </button>
+          {sync.status && <p className="hint">{sync.status}</p>}
         </section>
       </aside>
     </main>

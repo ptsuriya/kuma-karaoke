@@ -1,0 +1,191 @@
+// Pure logic for the LAN hub sync client. Nothing here touches the network,
+// React, or localStorage, so it can be unit-tested independently once the
+// desktop UI package gets a test runner.
+import { midiPitch, type QueueItem, type SongEntry } from "../useQueue";
+
+export type RequestMeta = {
+  requestId?: string;
+  singerName?: string;
+};
+
+export type GuestRequest = {
+  id: string;
+  singer_name: string;
+  song_id: string;
+  media_source: string;
+  pitch_adj: number;
+  extra?: { title?: string } | null;
+};
+
+export type MediaItem = {
+  request_id: string | null;
+  title: string;
+  artist: string | null;
+  media_source: "midi" | "youtube";
+  video_id: string | null;
+  song_key: string | null;
+  singer_name: string | null;
+  pitch_adj: number;
+};
+
+export type Snapshot = {
+  queue_version: number;
+  now_playing: MediaItem | null;
+  queue: MediaItem[];
+};
+
+export type Resolution =
+  | { kind: "enqueue"; item: QueueItem }
+  | { kind: "cancel"; reason: string };
+
+const YOUTUBE_ID = /^[\w-]{11}$/;
+
+/** The opaque `folder/id` string the backend uses as a MIDI song id. */
+export function songId(song: Pick<SongEntry, "folder" | "id">): string {
+  return `${song.folder}/${song.id}`;
+}
+
+/** Builds the lookup map used to resolve a pending MIDI request. */
+export function buildCatalog(songs: SongEntry[]): Map<string, SongEntry> {
+  const catalog = new Map<string, SongEntry>();
+  for (const song of songs) {
+    if (song.playable) catalog.set(songId(song), song);
+  }
+  return catalog;
+}
+
+/**
+ * Resolves one pending guest request against the local catalog.
+ *
+ * A MIDI request is cancellable when its `folder/id` is not in the catalog;
+ * a YouTube request needs no lookup because the guest already sent a video id.
+ */
+export function resolveRequest(
+  request: GuestRequest,
+  catalog: Map<string, SongEntry>,
+): Resolution {
+  if (request.media_source === "youtube") {
+    if (!YOUTUBE_ID.test(request.song_id)) {
+      return { kind: "cancel", reason: "invalid_youtube_id" };
+    }
+    return {
+      kind: "enqueue",
+      item: {
+        kind: "youtube",
+        videoId: request.song_id,
+        title: request.extra?.title?.trim() || request.song_id,
+        requestId: request.id,
+        singerName: request.singer_name,
+      },
+    };
+  }
+
+  if (request.media_source !== "midi") {
+    return { kind: "cancel", reason: "unsupported_media_source" };
+  }
+
+  const song = catalog.get(request.song_id);
+  if (!song) {
+    return { kind: "cancel", reason: "song_not_found" };
+  }
+
+  return {
+    kind: "enqueue",
+    item: {
+      kind: "midi",
+      ...song,
+      pitch: midiPitch(request.pitch_adj),
+      requestId: request.id,
+      singerName: request.singer_name,
+    },
+  };
+}
+
+export type LibraryChunk = {
+  upload_id: string;
+  chunk: number;
+  total: number;
+  items: { song_id: string; title: string; artist: string }[];
+};
+
+/** Splits the local catalog into the backend's <=5000-item library chunks. */
+export function buildLibraryChunks(
+  uploadId: string,
+  songs: SongEntry[],
+  size = 5000,
+): LibraryChunk[] {
+  const items = songs
+    .filter((song) => song.playable)
+    .map((song) => ({
+      song_id: songId(song),
+      title: song.title,
+      artist: song.artist,
+    }));
+  if (items.length === 0) return [];
+  const chunks: LibraryChunk[] = [];
+  for (let start = 0; start < items.length; start += size) {
+    const chunkItems = items.slice(start, start + size);
+    chunks.push({
+      upload_id: uploadId,
+      chunk: chunks.length,
+      total: Math.ceil(items.length / size),
+      items: chunkItems,
+    });
+  }
+  return chunks;
+}
+
+/** Maps a locally queued item to the snapshot `Item` shape the hub expects. */
+export function toMediaItem(item: QueueItem): MediaItem {
+  const requestId = item.requestId ?? null;
+  const singer = item.singerName ?? null;
+  if (item.kind === "youtube") {
+    return {
+      request_id: requestId,
+      title: item.title,
+      artist: null,
+      media_source: "youtube",
+      video_id: item.videoId,
+      song_key: null,
+      singer_name: singer,
+      pitch_adj: 0,
+    };
+  }
+  return {
+    request_id: requestId,
+    title: item.title,
+    artist: item.artist || null,
+    media_source: "midi",
+    video_id: null,
+    song_key: null,
+    singer_name: singer,
+    pitch_adj: midiPitch(item.pitch),
+  };
+}
+
+export function buildSnapshot(
+  queue: QueueItem[],
+  nowPlaying: QueueItem | null,
+  queueVersion: number,
+): Snapshot {
+  return {
+    queue_version: Math.max(0, Math.floor(queueVersion)),
+    now_playing: nowPlaying ? toMediaItem(nowPlaying) : null,
+    queue: queue.slice(0, 200).map(toMediaItem),
+  };
+}
+
+export const MAX_CONFLICT_RETRIES = 1;
+
+/**
+ * Version-conflict policy: retry once on a 409, then give up on that request.
+ * `attempt` is the number of retries already spent.
+ */
+export function shouldRetryConflict(status: number, attempt: number): boolean {
+  return status === 409 && attempt < MAX_CONFLICT_RETRIES;
+}
+
+/** A stable string used to detect queue/now-playing changes for snapshots. */
+export function snapshotSignature(snapshot: Snapshot): string {
+  return JSON.stringify(snapshot);
+}

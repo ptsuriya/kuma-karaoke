@@ -10,9 +10,16 @@ export type SongEntry = {
   cur: string;
   playable: boolean;
 };
+// Optional guest-request metadata carried by items that came from the LAN
+// hub's sync loop. Local items leave these undefined, so the queue model
+// itself is unchanged.
+export type RequestMeta = {
+  requestId?: string;
+  singerName?: string;
+};
 export type QueueItem =
-  | ({ kind: "midi"; pitch: number } & SongEntry)
-  | { kind: "youtube"; videoId: string; title: string };
+  | ({ kind: "midi"; pitch: number } & SongEntry & RequestMeta)
+  | ({ kind: "youtube"; videoId: string; title: string } & RequestMeta);
 
 export function label(item: QueueItem) {
   return item.kind === "midi"
@@ -64,6 +71,22 @@ export function useQueue(params: {
     await play(item);
   }
 
+  // Appends requests resolved by the LAN sync loop. Drops any item whose
+  // request id is already queued, so a re-poll while a PATCH was retrying
+  // can never duplicate a guest request.
+  function appendRequested(items: QueueItem[]) {
+    if (items.length === 0) return;
+    updateQueue((current) => {
+      const seen = new Set(
+        current.map((item) => item.requestId).filter((id): id is string => !!id),
+      );
+      const fresh = items.filter(
+        (item) => !item.requestId || !seen.has(item.requestId),
+      );
+      return fresh.length > 0 ? [...current, ...fresh] : current;
+    });
+  }
+
   function reserve(item: QueueItem) {
     const idle = !playing && !video && !starting.current;
     if (idle && queueRef.current.length === 0) {
@@ -91,6 +114,7 @@ export function useQueue(params: {
     updateQueue,
     next,
     reserve,
+    appendRequested,
     reserveLink,
     link,
     setLink,

@@ -1,0 +1,200 @@
+// React integration for the LAN hub sync client. All failure paths are
+// swallowed into a visible offline flag; local playback is never touched.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { QueueItem, SongEntry } from "../useQueue";
+import {
+  buildCatalog,
+  buildSnapshot,
+  snapshotSignature,
+  type Snapshot,
+} from "./pure";
+import {
+  createHostSession,
+  pushPlaybackStatus,
+  pushSnapshot,
+  runPendingSync,
+  uploadCatalog,
+} from "./loop";
+import {
+  hasSession,
+  loadSyncConfig,
+  saveSyncConfig,
+  type SyncConfig,
+} from "./config";
+
+export type PlaybackStatus =
+  | "Preparing"
+  | "Ready"
+  | "Playing"
+  | "Completed"
+  | "Failed";
+
+type Accessors = {
+  getQueue: () => QueueItem[];
+  getNowPlaying: () => QueueItem | null;
+  enqueue: (items: QueueItem[]) => void;
+};
+
+export function useHostSync(songs: SongEntry[], accessors: Accessors) {
+  const [config, setConfigState] = useState<SyncConfig>(() => loadSyncConfig());
+  const [online, setOnline] = useState(true);
+  const [status, setStatus] = useState("");
+  const configRef = useRef(config);
+  const onlineRef = useRef(true);
+  const songsRef = useRef(songs);
+  const accessorsRef = useRef(accessors);
+  const catalog = useMemo(() => buildCatalog(songs), [songs]);
+  const catalogRef = useRef(catalog);
+
+  configRef.current = config;
+  songsRef.current = songs;
+  accessorsRef.current = accessors;
+  catalogRef.current = catalog;
+
+  const setOnlineState = useCallback((value: boolean) => {
+    if (onlineRef.current === value) return;
+    onlineRef.current = value;
+    setOnline(value);
+  }, []);
+
+  // Poll Pending requests every 2 seconds while a session is configured.
+  useEffect(() => {
+    let cancelled = false;
+    let busy = false;
+
+    async function tick() {
+      const cfg = configRef.current;
+      if (cancelled || busy || !hasSession(cfg)) return;
+      busy = true;
+      try {
+        const queue = accessorsRef.current.getQueue();
+        const existing = new Set(
+          queue
+            .map((item) => item.requestId)
+            .filter((id): id is string => !!id),
+        );
+        const result = await runPendingSync(cfg, catalogRef.current, existing);
+        if (cancelled) return;
+        if (result.enqueue.length > 0) {
+          accessorsRef.current.enqueue(result.enqueue);
+        }
+        setOnlineState(result.online);
+      } finally {
+        busy = false;
+      }
+    }
+
+    const timer = window.setInterval(() => void tick(), 2000);
+    void tick();
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [setOnlineState]);
+
+  // Push the snapshot 500ms after a change, plus a 15s heartbeat.
+  useEffect(() => {
+    let busy = false;
+    let lastSig = "";
+    let lastPushed = "";
+    let changedAt = Date.now();
+    let lastPushAt = Date.now();
+    let localVersion = 0;
+
+    async function tick() {
+      const cfg = configRef.current;
+      if (busy || !hasSession(cfg)) return;
+      const queue = accessorsRef.current.getQueue();
+      const nowPlaying = accessorsRef.current.getNowPlaying();
+      const snapshot = buildSnapshot(queue, nowPlaying, localVersion);
+      const sig = snapshotSignature(snapshot);
+      const ts = Date.now();
+      if (sig !== lastSig) {
+        lastSig = sig;
+        changedAt = ts;
+      }
+      const changedDue = sig !== lastPushed && ts - changedAt >= 500;
+      const heartbeatDue = ts - lastPushAt >= 15000;
+      if (!changedDue && !heartbeatDue) return;
+
+      busy = true;
+      const toSend: Snapshot = { ...snapshot };
+      localVersion = snapshot.queue_version + 1;
+      const ok = await pushSnapshot(cfg, toSend);
+      busy = false;
+      lastPushed = sig;
+      lastPushAt = Date.now();
+      setOnlineState(ok);
+    }
+
+    const timer = window.setInterval(() => void tick(), 500);
+    return () => window.clearInterval(timer);
+  }, [setOnlineState]);
+
+  // Playback status must reach the server in order, so chain the PATCHes.
+  const playbackChain = useRef<Promise<void>>(Promise.resolve());
+  const notifyPlayback = useCallback(
+    (statusValue: PlaybackStatus, requestId?: string | null) => {
+      if (!requestId) return;
+      const cfg = configRef.current;
+      if (!hasSession(cfg)) return;
+      playbackChain.current = playbackChain.current
+        .then(async () => {
+          const ok = await pushPlaybackStatus(cfg, requestId, statusValue);
+          setOnlineState(ok);
+        })
+        .catch(() => undefined);
+    },
+    [setOnlineState],
+  );
+
+  const updateConfig = useCallback((patch: Partial<SyncConfig>) => {
+    const next = saveSyncConfig(patch);
+    configRef.current = next;
+    setConfigState(next);
+  }, []);
+
+  const createSession = useCallback(async () => {
+    const cfg = configRef.current;
+    setStatus("กำลังสร้างรอบ...");
+    const result = await createHostSession(cfg.backendUrl, "");
+    if (result.ok && result.joinCode && result.hostToken) {
+      updateConfig({ joinCode: result.joinCode, hostToken: result.hostToken });
+      setOnlineState(true);
+      setStatus(`สร้างรอบแล้ว รหัสเข้าร่วม: ${result.joinCode}`);
+      return true;
+    }
+    setStatus(result.error ?? "สร้างรอบไม่สำเร็จ");
+    setOnlineState(false);
+    return false;
+  }, [updateConfig, setOnlineState]);
+
+  const uploadLibrary = useCallback(async () => {
+    const cfg = configRef.current;
+    if (!hasSession(cfg)) {
+      setStatus("สร้างรอบก่อนอัปโหลดรายชื่อเพลง");
+      return false;
+    }
+    setStatus("กำลังอัปโหลดรายชื่อเพลง...");
+    const result = await uploadCatalog(cfg, songsRef.current);
+    if (result.ok) {
+      setOnlineState(true);
+      setStatus("อัปโหลดรายชื่อเพลงแล้ว");
+    } else {
+      setOnlineState(false);
+      setStatus(result.error ?? "อัปโหลดไม่สำเร็จ");
+    }
+    return result.ok;
+  }, [setOnlineState]);
+
+  return {
+    config,
+    online,
+    status,
+    hasSession: hasSession(config),
+    updateConfig,
+    createSession,
+    uploadLibrary,
+    notifyPlayback,
+  };
+}
