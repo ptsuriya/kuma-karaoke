@@ -17,6 +17,8 @@ class Session extends Model
         'queue_version',
         'status',
         'host_token_hash',
+        'snapshot',
+        'snapshot_at',
     ];
 
     /** Never serialize the stored hash into a JSON response. */
@@ -26,6 +28,8 @@ class Session extends Model
     {
         return [
             'queue_version' => 'integer',
+            'snapshot' => 'array',
+            'snapshot_at' => 'datetime',
         ];
     }
 

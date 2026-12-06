@@ -18,6 +18,7 @@ class LibraryItem extends Model
         'artist',
         'media_source',
         'metadata',
+        'last_upload_id',
     ];
 
     protected function casts(): array

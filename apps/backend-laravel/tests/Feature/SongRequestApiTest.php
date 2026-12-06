@@ -101,7 +101,10 @@ class SongRequestApiTest extends TestCase
             'requested_at' => now()->addMinute(),
         ]);
 
-        $response = $this->getJson("/api/sessions/{$session->join_code}/requests");
+        $response = $this->getJson(
+            "/api/sessions/{$session->join_code}/requests",
+            $this->hostAuth(),
+        );
         $response->assertOk();
         $this->assertSame('key-a', $response->json('0.idempotency_key'));
         $this->assertSame($second->id, $response->json('1.id'));

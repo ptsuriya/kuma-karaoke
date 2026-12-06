@@ -22,12 +22,13 @@ class SongRequestController extends Controller
             return $this->sessionNotFound();
         }
 
-        $requests = $session->songRequests()
-            ->orderBy('requested_at')
-            ->orderBy('id')
-            ->get();
+        $status = request()->query('status');
+        $query = $session->songRequests()->orderBy('requested_at')->orderBy('id');
+        if (is_string($status) && $status !== '') {
+            $query->where('status', $status);
+        }
 
-        return response()->json($requests);
+        return response()->json($query->get());
     }
 
     public function store(SubmitSongRequestRequest $request, string $joinCode): JsonResponse
