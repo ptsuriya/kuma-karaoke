@@ -95,6 +95,22 @@ function SongSearchImpl(props: SongSearchProps) {
     return out;
   }, [playableSongs, searchKeys, needle]);
   const hiddenCount = songs.length - playableSongs.length;
+  // Matched but unplayable: offer a one-click YouTube search for exactly
+  // this song, instead of pre-fetching one for every broken song (that
+  // would need ~100 YouTube Data API quota units each - 33k broken songs
+  // would blow a day's free quota in well under 1% of them).
+  const brokenMatches = useMemo(() => {
+    if (!needle) return [];
+    const out: SongEntry[] = [];
+    for (const song of songs) {
+      if (song.playable) continue;
+      if (normalize(`${song.id} ${song.title} ${song.artist}`).includes(needle)) {
+        out.push(song);
+        if (out.length >= 5) break;
+      }
+    }
+    return out;
+  }, [songs, needle]);
 
   const [ytKey, setYtKey] = useState(() => localStorage.getItem("youtubeKey") ?? "");
   const [ytResults, setYtResults] = useState<YtResult[]>([]);
@@ -105,8 +121,8 @@ function SongSearchImpl(props: SongSearchProps) {
   const [linkTitle, setLinkTitle] = useState("");
   useEffect(() => localStorage.setItem("youtubeKey", ytKey), [ytKey]);
 
-  async function runYouTubeSearch() {
-    const query = filter.trim();
+  async function runYouTubeSearch(queryOverride?: string) {
+    const query = (queryOverride ?? filter).trim();
     if (ytBusy || query.length < 2) return;
     if (!ytKey.trim()) {
       setYtStatus("ใส่ YouTube Data API key ก่อน");
@@ -199,6 +215,36 @@ function SongSearchImpl(props: SongSearchProps) {
           </li>
         ))}
       </ul>
+
+      {brokenMatches.length > 0 && (
+        <>
+          <h3>เพลงนี้เล่นในเครื่องไม่ได้</h3>
+          <ul className="songs">
+            {brokenMatches.map((song) => (
+              <li key={`broken/${song.folder}/${song.id}`}>
+                <span className="badge midi">MIDI</span>
+                <span>
+                  <strong>{song.title}</strong>
+                  <small>
+                    {song.artist} · {song.id}
+                  </small>
+                </span>
+                <button
+                  type="button"
+                  disabled={ytBusy}
+                  onClick={() => {
+                    const query = `${song.title} ${song.artist}`.trim();
+                    setFilter(query);
+                    void runYouTubeSearch(query);
+                  }}
+                >
+                  ค้นหาใน YouTube แทน
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
 
       <h3>YouTube{ytQuery ? `: ${ytQuery}` : ""}</h3>
       <details>
