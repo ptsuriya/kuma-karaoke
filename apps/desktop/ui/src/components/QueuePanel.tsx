@@ -9,7 +9,7 @@ export function QueuePanel(props: {
   function setPitch(index: number, pitch: number) {
     updateQueue((items) =>
       items.map((item, i) =>
-        i === index && item.kind === "midi"
+        i === index
           ? { ...item, pitch: midiPitch(pitch) }
           : item,
       ),
@@ -27,7 +27,6 @@ export function QueuePanel(props: {
           <li key={index}>
             <b>{index + 1}</b>
             <span>{label(item)}</span>
-            {item.kind === "midi" ? (
               <span className="pitch-control">
                 {(() => {
                   // A queue item saved before T-K2 landed has no `pitch`
@@ -57,9 +56,6 @@ export function QueuePanel(props: {
                   );
                 })()}
               </span>
-            ) : (
-              <span className="pitch-note">YouTube ปรับคีย์ไม่ได้</span>
-            )}
             <button
               type="button"
               aria-label={`ลบ ${label(item)}`}

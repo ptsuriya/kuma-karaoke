@@ -14,6 +14,7 @@
     { key: "high", type: "highshelf", hz: 8000 },
   ];
   let ctx = null, source = null, sourceEl = null, killer = null, eq = null, limiter = null;
+  let semitones = 0, stretch = null, stretchRequest = null;
   let vocalCut = 0, eqGains = { low: 0, lowMid: 0, mid: 0, highMid: 0, high: 0 }, adPlaying = false;
 
   function post(type, extra = {}) {
@@ -38,6 +39,20 @@
       sourceEl = video;
     }
     watchAds();
+  }
+
+  function ensureStretch() {
+    stretchRequest ??= (async () => {
+      const node = await SignalsmithStretch(ctx);
+      await node.configure({ blockMs: 70 });
+      await node.start();
+      return node;
+    })();
+    // A blocked worklet may never answer, so give up rather than wait forever.
+    return Promise.race([
+      stretchRequest,
+      new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 5000)),
+    ]);
   }
 
   function buildKiller() {
@@ -104,7 +119,7 @@
 
   function route() {
     if (!source) return;
-    source.disconnect(); killer.out.disconnect(); eq.out.disconnect(); limiter.disconnect();
+    source.disconnect(); killer.out.disconnect(); stretch?.disconnect(); eq.out.disconnect(); limiter.disconnect();
     const cutting = vocalCut > 0 && !adPlaying;
     const toned = !adPlaying && toning();
     let node = source;
@@ -115,18 +130,33 @@
       source.connect(killer.splitter); source.connect(killer.keep); source.connect(killer.dry);
       node = killer.out;
     }
+    if (stretch && semitones !== 0 && !adPlaying) {
+      stretch.schedule({ active: true, semitones });
+      node.connect(stretch);
+      node = stretch;
+    }
     if (toned) { applyEq(); node.connect(eq.input); node = eq.out; }
     if (node !== source) { node.connect(limiter); node = limiter; }
     node.connect(ctx.destination);
   }
 
   async function apply() {
-    const quiet = vocalCut === 0 && !toning();
-    if (quiet && !source) return post("status", { vocalCut, eq: eqGains, adPlaying });
+    const quiet = semitones === 0 && vocalCut === 0 && !toning();
+    if (quiet && !source) return post("status", { semitones, vocalCut, eq: eqGains, adPlaying });
     try {
       await ensureGraph();
+      let pitchError;
+      if (semitones !== 0 && !stretch) {
+        try {
+          stretch = await ensureStretch();
+        } catch (error) {
+          // Keep vocal cut and EQ working; only the key stays original.
+          pitchError = String((error && error.message) || error);
+          semitones = 0;
+        }
+      }
       route();
-      post("status", { vocalCut, eq: eqGains, adPlaying });
+      post("status", { semitones, vocalCut, eq: eqGains, adPlaying, pitchError });
     } catch (error) {
       post("error", { message: String(error && error.message || error) });
     }
@@ -139,6 +169,10 @@
     if (data.type === "hello") return post("ready");
     if (data.type === "vocals" && Number.isFinite(data.amount)) {
       vocalCut = Math.max(0, Math.min(1, data.amount));
+      return apply();
+    }
+    if (data.type === "key" && Number.isFinite(data.semitones)) {
+      semitones = Math.max(-6, Math.min(6, Math.round(data.semitones)));
       return apply();
     }
     if (data.type === "eq") {

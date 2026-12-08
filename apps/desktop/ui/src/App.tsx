@@ -104,6 +104,7 @@ function App() {
     run: number;
     rampOnReady: boolean;
   } | null>(null);
+  const [videoPitch, setVideoPitch] = useState(0);
   const [transitionMode, setTransitionMode] = useState<TransitionMode>("SmartNonstop");
   const [crossfadeSeconds, setCrossfadeSeconds] = useState(4);
   const [preparedNext, setPreparedNext] = useState<QueueItem | null>(null);
@@ -248,6 +249,7 @@ function App() {
       if (item.kind === "youtube") {
         setMutedChannels([]);
         setStartedMutedChannels([]);
+        setVideoPitch(midiPitch(item.pitch));
         setVideo({
           videoId: item.videoId,
           run: Date.now(),
@@ -344,6 +346,12 @@ function App() {
   const [pendingMuteRestart, setPendingMuteRestart] = useState(false);
 
   function requestPlayingPitchChange(pitch: number) {
+    // YouTube shifts live in the embed, so there is nothing to restart.
+    if (video) {
+      setVideoPitch(midiPitch(pitch));
+      sendEmbedCommand(youtubePlayerRef.current, "key", { semitones: midiPitch(pitch) });
+      return;
+    }
     if (!currentMidi || busy || starting.current) return;
     const nextPitch = midiPitch(pitch);
     if (nextPitch === midiPitch(currentMidi.pitch)) return;
@@ -409,6 +417,10 @@ function App() {
         setYoutubeEq(confirmedEq.current.youtube);
         localStorage.setItem("mixer.eq.youtube", JSON.stringify(confirmedEq.current.youtube));
         setVocalCut(confirmedVocalCut.current);
+      }
+      if (status.pitchError) {
+        setVideoPitch(0);
+        setMessage(`ปรับคีย์ YouTube ไม่ได้ เล่นคีย์เดิม: ${status.pitchError}`);
       }
       if (status.type === "status" || status.type === "ready") {
         if (status.eq) confirmedEq.current.youtube = status.eq;
@@ -648,7 +660,7 @@ function App() {
           next={advance}
           stop={stop}
           skipFailed={skipFailed}
-          playingPitch={currentMidi ? midiPitch(currentMidi.pitch) : null}
+          playingPitch={video ? videoPitch : currentMidi ? midiPitch(currentMidi.pitch) : null}
           onPlayingPitchChange={requestPlayingPitchChange}
           transitionStatus={
             (playing || video) && upNext
@@ -659,6 +671,7 @@ function App() {
           }
           onYouTubeReady={(player) => {
             youtubePlayerRef.current = player;
+            sendEmbedCommand(player, "key", { semitones: videoPitch });
             sendEmbedCommand(player, "eq", youtubeEq);
             sendEmbedCommand(player, "vocals", { amount: vocalCut / 100 });
           }}

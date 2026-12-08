@@ -19,7 +19,7 @@ export type RequestMeta = {
 };
 export type QueueItem =
   | ({ kind: "midi"; pitch: number } & SongEntry & RequestMeta)
-  | ({ kind: "youtube"; videoId: string; title: string } & RequestMeta);
+  | ({ kind: "youtube"; videoId: string; title: string; pitch?: number } & RequestMeta);
 
 export function label(item: QueueItem) {
   return item.kind === "midi"

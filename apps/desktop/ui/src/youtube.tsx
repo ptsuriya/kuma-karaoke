@@ -20,6 +20,8 @@ type EqGains = { low: number; lowMid: number; mid: number; highMid: number; high
 
 export type YouTubeEmbedStatus = {
   type: "ready" | "status" | "error";
+  semitones?: number;
+  pitchError?: string;
   vocalCut?: number;
   eq?: EqGains;
   adPlaying?: boolean;
@@ -29,8 +31,8 @@ export type YouTubeEmbedStatus = {
 /** Posts a command into the cross-origin YouTube embed iframe. */
 export function sendEmbedCommand(
   _player: YouTubeController | null,
-  type: "hello" | "vocals" | "eq",
-  payload: { amount?: number } & Partial<EqGains> = {},
+  type: "hello" | "vocals" | "eq" | "key",
+  payload: { amount?: number; semitones?: number } & Partial<EqGains> = {},
 ) {
   const frame = document.querySelector("iframe");
   frame?.contentWindow?.postMessage({ source: EMBED_CMD_SOURCE, type, ...payload }, "*");
@@ -43,6 +45,8 @@ export function onEmbedStatus(handler: (status: YouTubeEmbedStatus) => void): ()
     if (!data || typeof data !== "object" || data.source !== EMBED_STATUS_SOURCE) return;
     const status: YouTubeEmbedStatus = {
       type: data.type,
+      semitones: data.semitones,
+      pitchError: data.pitchError,
       vocalCut: data.vocalCut,
       eq: data.eq,
       adPlaying: data.adPlaying,

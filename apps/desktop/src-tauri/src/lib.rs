@@ -10,7 +10,14 @@ mod player;
 
 // Runs inside every frame, including the cross-origin YouTube embed iframe,
 // where it installs the vocal-cut / EQ Web Audio graph (docs/adr/0006).
-const INIT_SCRIPT: &str = include_str!("../youtube-embed.js");
+// The guard keeps the pitch library out of every other frame.
+const INIT_SCRIPT: &str = concat!(
+    "(() => {\nif (window === window.top || !/(^|\\.)youtube(-nocookie)?\\.com$/.test(location.hostname)) return;\n",
+    include_str!("../vendor/signalsmith-stretch.js"),
+    "\n",
+    include_str!("../youtube-embed.js"),
+    "\n})();",
+);
 
 #[tauri::command]
 fn ping() -> &'static str {

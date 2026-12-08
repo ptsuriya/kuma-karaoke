@@ -59,3 +59,9 @@ needed.
 - AI vocal separation's feasibility inside WKWebView (WebGPU support, model
   load time) is unconfirmed — tracked as a separate, later-approved spike,
   not blocking the classic vocal-cut/EQ feature.
+
+## Update 2026-12-08
+
+The exception also covers key (pitch) shifting of the embed's audio, using the
+vendored `signalsmith-stretch` 1.3.2. Same limits as above, including stepping
+aside during ads.
