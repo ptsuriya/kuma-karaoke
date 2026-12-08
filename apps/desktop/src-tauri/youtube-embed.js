@@ -20,10 +20,15 @@
     window.parent.postMessage({ source: SOURCE_OUT, type, ...extra }, "*");
   }
 
-  function ensureGraph() {
+  async function ensureGraph() {
     const video = document.querySelector("video");
     if (!video) throw new Error("no-video");
     ctx ??= new AudioContext({ latencyHint: "interactive" });
+    if (ctx.state !== "running") {
+      await Promise.race([ctx.resume(), new Promise((resolve) => setTimeout(resolve, 1500))]);
+    }
+    // Routing a video into a context that cannot start would silence it.
+    if (ctx.state !== "running") throw new Error("audio-blocked");
     if (!killer) killer = buildKiller();
     if (!eq) eq = buildEq();
     if (!limiter) limiter = buildLimiter();
@@ -115,11 +120,11 @@
     node.connect(ctx.destination);
   }
 
-  function apply() {
+  async function apply() {
     const quiet = vocalCut === 0 && !toning();
     if (quiet && !source) return post("status", { vocalCut, eq: eqGains, adPlaying });
     try {
-      ensureGraph();
+      await ensureGraph();
       route();
       post("status", { vocalCut, eq: eqGains, adPlaying });
     } catch (error) {
