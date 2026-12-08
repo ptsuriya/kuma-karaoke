@@ -261,9 +261,6 @@ export type MixerPanelProps = {
   muteGuide: boolean;
   onMuteChange: (channels: number[]) => void;
   onMuteGuideChange: (value: boolean) => void;
-  mutePending: boolean;
-  muteAppliesLive: boolean;
-  onRestartForMute: () => void;
 };
 
 function MixerPanelImpl(props: MixerPanelProps) {
@@ -383,12 +380,6 @@ function MixerPanelImpl(props: MixerPanelProps) {
               props.onMuteChange([...next].sort((a, b) => a - b));
             }}
           />
-          {!props.muteAppliesLive && props.mutePending && (
-            <div className="mixer-pending" role="status">
-              <span>มีผลเมื่อเริ่มเพลงใหม่</span>
-              <button type="button" onClick={props.onRestartForMute}>เริ่มเพลงนี้ใหม่</button>
-            </div>
-          )}
         </div>
       )}
 
@@ -406,7 +397,5 @@ export const MixerPanel = memo(MixerPanelImpl, (prev, next) =>
   prev.vocalCut === next.vocalCut &&
   prev.channels === next.channels &&
   prev.mutedChannels === next.mutedChannels &&
-  prev.muteGuide === next.muteGuide &&
-  prev.mutePending === next.mutePending &&
-  prev.muteAppliesLive === next.muteAppliesLive,
+  prev.muteGuide === next.muteGuide,
 );

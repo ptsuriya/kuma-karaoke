@@ -16,6 +16,8 @@ fn main() {
             "fade_out",
             "set_transition",
             "set_eq",
+            "set_live",
+            "cancel_next",
         ])),
     )
     .expect("failed to run tauri-build");

@@ -78,10 +78,8 @@ pub fn prepare_soundfont(
 
 /// Loads and starts a song.
 ///
-/// `muted_channels` is applied to the parsed MIDI *before* the synth is built,
-/// so those channels are silent for the whole playback. Mute is a pre-play
-/// setting only: changing it requires reloading/restarting the song, unlike
-/// the live EQ set via [`set_eq`].
+/// `pitch`, `muted_channels` and `mute_guide` set the starting state, so the
+/// first note is already right. [`set_live`] changes them during playback.
 #[tauri::command(async)]
 pub fn play_song(
     player: tauri::State<'_, Player>,
@@ -94,6 +92,7 @@ pub fn play_song(
     soundfont: String,
     pitch: i32,
     muted_channels: Vec<u8>,
+    mute_guide: bool,
 ) -> Result<PlaybackNowPlaying, String> {
     player.register_app(&app);
     let root = PathBuf::from(root);
@@ -112,7 +111,7 @@ pub fn play_song(
     };
     let mid = resolve_companion(&root, "SONG", "mid", folder, id)
         .unwrap_or_else(|| format!("{id}.mid"));
-    let mut ncn = load_ncn(
+    let ncn = load_ncn(
         &fs::read(companion_path(&root, "SONG", folder, &mid)?)
             .map_err(|e| format!("cannot read .mid: {e}"))?,
         &fs::read(companion_path(&root, "LYRICS", folder, &lyr)?)
@@ -123,16 +122,14 @@ pub fn play_song(
     .map_err(|e| e.to_string())?;
     let channels = kuma_midi::channel_summary(&ncn.song);
     let pitch = pitch.clamp(-12, 12);
-    if pitch != 0 {
-        kuma_midi::transpose(&mut ncn.song, pitch);
-    }
-    if !muted_channels.is_empty() {
-        kuma_midi::mute_channels(&mut ncn.song, &muted_channels);
-    }
+    let muted_channels = starting_mutes(muted_channels, mute_guide, &channels);
     let soundfont = player.sound_font(&soundfont)?;
     let settings = *player.transition.lock().map_err(|e| e.to_string())?;
     let (start_offset, transition_point) = song_timing(&ncn, settings)?;
-    let (mut synth, pitch_applied) = player.prepare_source(&soundfont, &ncn.song)?;
+    let mut synth = player.prepare_source(&soundfont, &ncn.song)?;
+    let pitch_applied = synth.is_live();
+    let controls = synth.controls();
+    controls.set(pitch, &muted_channels);
     let start_offset = if settings.mode == transition::TransitionMode::SmartNonstop {
         audio::trim_source(&mut synth, start_offset, player.sample_rate)
     } else {
@@ -140,6 +137,7 @@ pub fn play_song(
     };
     let generation = player.next_generation.fetch_add(1, Ordering::Relaxed);
     let info = now_playing(&ncn, pitch, pitch_applied)?;
+    player.remember_controls(generation, controls, ncn.key.clone());
     let response = PlaybackNowPlaying {
         playback: BasePlaybackNowPlaying {
             now_playing: info,
@@ -159,7 +157,8 @@ pub fn play_song(
         frames: frames.clone(),
         finished: finished.clone(),
         failed: failed.clone(),
-        transition_point,
+        // The deck counts frames from the trimmed start, not from the file's.
+        transition_point: transition_point - start_offset,
         now_playing: event_payload,
     });
     let (reply, result) = mpsc::channel();
@@ -190,6 +189,7 @@ pub fn prepare_next(
     soundfont: String,
     pitch: i32,
     muted_channels: Vec<u8>,
+    mute_guide: bool,
 ) -> Result<(), String> {
     player.register_app(&app);
     let root = PathBuf::from(root);
@@ -200,7 +200,7 @@ pub fn prepare_next(
         .unwrap_or_else(|| format!("{id}.cur"));
     let mid = resolve_companion(&root, "SONG", "mid", folder, id)
         .unwrap_or_else(|| format!("{id}.mid"));
-    let mut ncn = load_ncn(
+    let ncn = load_ncn(
         &fs::read(companion_path(&root, "SONG", folder, &mid)?)
             .map_err(|e| format!("cannot read .mid: {e}"))?,
         &fs::read(companion_path(&root, "LYRICS", folder, &lyr)?)
@@ -211,16 +211,14 @@ pub fn prepare_next(
     .map_err(|e| e.to_string())?;
     let channels = kuma_midi::channel_summary(&ncn.song);
     let pitch = pitch.clamp(-12, 12);
-    if pitch != 0 {
-        kuma_midi::transpose(&mut ncn.song, pitch);
-    }
-    if !muted_channels.is_empty() {
-        kuma_midi::mute_channels(&mut ncn.song, &muted_channels);
-    }
+    let muted_channels = starting_mutes(muted_channels, mute_guide, &channels);
     let soundfont = player.sound_font(&soundfont)?;
     let settings = *player.transition.lock().map_err(|e| e.to_string())?;
     let (start_offset, transition_point) = song_timing(&ncn, settings)?;
-    let (mut synth, pitch_applied) = player.prepare_source(&soundfont, &ncn.song)?;
+    let mut synth = player.prepare_source(&soundfont, &ncn.song)?;
+    let pitch_applied = synth.is_live();
+    let controls = synth.controls();
+    controls.set(pitch, &muted_channels);
     let start_offset = if settings.mode == transition::TransitionMode::SmartNonstop {
         audio::trim_source(&mut synth, start_offset, player.sample_rate)
     } else {
@@ -228,6 +226,7 @@ pub fn prepare_next(
     };
     let generation = player.next_generation.fetch_add(1, Ordering::Relaxed);
     let info = now_playing(&ncn, pitch, pitch_applied)?;
+    player.remember_controls(generation, controls, ncn.key.clone());
     let response = PlaybackNowPlaying {
         playback: BasePlaybackNowPlaying {
             now_playing: info,
@@ -243,7 +242,7 @@ pub fn prepare_next(
         frames: Arc::new(AtomicU64::new(0)),
         finished: Arc::new(AtomicBool::new(false)),
         failed: player.device_failed.clone(),
-        transition_point,
+        transition_point: transition_point - start_offset,
         now_playing: event_payload,
     });
     let (reply, result) = mpsc::channel();
@@ -255,6 +254,48 @@ pub fn prepare_next(
         .map_err(|e| e.to_string())?;
     result.recv().map_err(|e| e.to_string())??;
     Ok(())
+}
+
+fn starting_mutes(mut muted: Vec<u8>, mute_guide: bool, channels: &[ChannelInfo]) -> Vec<u8> {
+    if mute_guide {
+        muted.extend(
+            channels
+                .iter()
+                .filter(|info| info.is_likely_melody)
+                .map(|info| info.channel),
+        );
+    }
+    muted
+}
+
+/// Changes key and muted channels of a loaded song without restarting it.
+/// Returns the key name to show.
+#[tauri::command]
+pub fn set_live(
+    player: tauri::State<'_, Player>,
+    generation: u64,
+    pitch: i32,
+    muted_channels: Vec<u8>,
+) -> Result<String, String> {
+    let live = player.live.lock().map_err(|e| e.to_string())?;
+    let (_, controls, key) = live
+        .iter()
+        .find(|(loaded, _, _)| *loaded == generation)
+        .ok_or("song is no longer loaded")?;
+    let pitch = pitch.clamp(-12, 12);
+    controls.set(pitch, &muted_channels);
+    Ok(kuma_midi::transposed_key_name(key, pitch))
+}
+
+/// Drops the prepared next song, so it cannot start by itself.
+#[tauri::command]
+pub fn cancel_next(player: tauri::State<'_, Player>) -> Result<(), String> {
+    player
+        .commands
+        .lock()
+        .map_err(|e| e.to_string())?
+        .send(Command::CancelNext)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -299,7 +340,7 @@ pub fn set_transition(
 ///
 /// Bands, low to high: 90 Hz low-shelf, 250 Hz peak (Q 1), 1000 Hz peak
 /// (Q 0.9), 3000 Hz peak (Q 1), 8000 Hz high-shelf. Changes apply immediately
-/// to the currently playing deck. Unlike per-channel mute, EQ is live.
+/// to the currently playing deck.
 #[tauri::command]
 pub fn set_eq(player: tauri::State<'_, Player>, bands: [f32; 5]) -> Result<(), String> {
     let bands = bands.map(|gain| {

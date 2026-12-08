@@ -72,6 +72,8 @@ pub fn run() {
             player::fade_out,
             player::set_transition,
             player::set_eq,
+            player::set_live,
+            player::cancel_next,
             player::stop_song,
             player::position
         ])

@@ -321,6 +321,7 @@ impl EngineCore {
     }
 
     fn load(&mut self, deck: DeckId, source: Box<dyn Source>, generation: u64) {
+        self.disarm(deck);
         self.retire_deck(deck);
         self.deck_mut(deck).install_source(source);
         self.deck_mut(deck).set_gain(0.0, 0);
@@ -350,6 +351,7 @@ impl EngineCore {
     }
 
     fn stop(&mut self, deck: DeckId, fade_out_frames: u32) {
+        self.disarm(deck);
         if !self.deck_has_source(deck) {
             return;
         }
@@ -398,6 +400,14 @@ impl EngineCore {
             if self.deck_source_finished(from) {
                 self.gapless_pending = Some((from, deck));
             }
+        }
+    }
+
+    /// A replaced or stopped deck must not start by itself later.
+    fn disarm(&mut self, deck: DeckId) {
+        if self.armed == Some(deck) {
+            self.armed = None;
+            self.gapless_pending = None;
         }
     }
 

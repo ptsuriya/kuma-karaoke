@@ -1,6 +1,7 @@
 //! Persistent cpal output and the engine control thread.
 
 use std::{
+    collections::VecDeque,
     fs,
     sync::{
         Arc, Mutex,
@@ -14,7 +15,7 @@ use std::{
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use kuma_audio::{Command as EngineCommand, CrossfadeCurve, DeckId, Engine, EngineHandle, EngineCore, Source};
 use kuma_midi::Song;
-use kuma_synth::{SoundFont, SoundFontSynth, load_sound_font};
+use kuma_synth::{LiveControls, SoundFont, SoundFontSynth, load_sound_font};
 use serde_json::Value;
 use tauri::{AppHandle, Emitter};
 
@@ -44,6 +45,7 @@ pub(crate) enum Command {
         reply: mpsc::Sender<Result<(), String>>,
     },
     Stop,
+    CancelNext,
     FadeOut { seconds: f64 },
     SetTransition(TransitionSettings),
     SetEq([f32; 5]),
@@ -61,7 +63,9 @@ pub(crate) struct Current {
 /// engine core and preallocated stereo scratch; all policy runs elsewhere.
 pub struct Player {
     pub(crate) commands: Mutex<mpsc::Sender<Command>>,
-    pub(crate) current: Mutex<Option<Current>>,
+    pub(crate) current: Arc<Mutex<Option<Current>>>,
+    /// Live controls by generation, with each song's original key name.
+    pub(crate) live: Mutex<VecDeque<(u64, Arc<LiveControls>, String)>>,
     pub(crate) soundfont: Mutex<Option<(String, SystemTime, Arc<SoundFont>)>>,
     pub(crate) sample_rate: u32,
     pub(crate) next_generation: AtomicU64,
@@ -93,14 +97,28 @@ impl Player {
         &self,
         soundfont: &Arc<SoundFont>,
         song: &Song,
-    ) -> Result<(SoundFontSynth, bool), String> {
+    ) -> Result<SoundFontSynth, String> {
         if self.sample_rate == 0 {
             return Err("no audio output device".to_owned());
         }
-        let synth = SoundFontSynth::with_sound_font(soundfont, song, self.sample_rate, BLOCK_FRAMES)
-            .map_err(|e| e.to_string())?;
-        let pitch_applied = !synth.used_original_bytes();
-        Ok((synth, pitch_applied))
+        SoundFontSynth::with_sound_font(soundfont, song, self.sample_rate, BLOCK_FRAMES)
+            .map_err(|e| e.to_string())
+    }
+
+    pub(crate) fn remember_controls(
+        &self,
+        generation: u64,
+        controls: Arc<LiveControls>,
+        key: String,
+    ) {
+        if let Ok(mut live) = self.live.lock() {
+            live.push_back((generation, controls, key));
+            // Far more than the two decks, so re-preparing the next song many
+            // times cannot push out the one that is playing.
+            while live.len() > 256 {
+                live.pop_front();
+            }
+        }
     }
 
     pub(crate) fn register_app(&self, app: &AppHandle) {
@@ -122,6 +140,8 @@ impl Default for Player {
         let app = Arc::new(Mutex::new(None));
         let thread_failed = device_failed.clone();
         let thread_app = app.clone();
+        let current = Arc::new(Mutex::new(None));
+        let thread_current = current.clone();
 
         thread::spawn(move || match device {
             Some((device, supported)) => run_device(
@@ -130,6 +150,7 @@ impl Default for Player {
                 receiver,
                 thread_failed,
                 thread_app,
+                thread_current,
                 transition,
             ),
             None => run_without_device(receiver),
@@ -137,7 +158,8 @@ impl Default for Player {
 
         Self {
             commands: Mutex::new(sender),
-            current: Mutex::new(None),
+            current,
+            live: Mutex::new(VecDeque::new()),
             soundfont: Mutex::new(None),
             sample_rate,
             next_generation: AtomicU64::new(1),
@@ -158,8 +180,14 @@ struct Scheduled {
 struct Controller {
     handle: EngineHandle,
     decks: [Option<Arc<Snapshot>>; 2],
+    /// The deck holding the current song, set before the engine confirms it.
     active: Option<DeckId>,
+    /// The deck holding the prepared next song.
+    prepared: Option<DeckId>,
+    /// A next song waiting for the other deck to finish fading out.
+    waiting: Option<(Box<dyn Source>, Arc<Snapshot>)>,
     scheduled: Option<Scheduled>,
+    current: Arc<Mutex<Option<Current>>>,
     settings: TransitionSettings,
     sample_rate: u32,
     failed: Arc<AtomicBool>,
@@ -173,12 +201,16 @@ impl Controller {
         sample_rate: u32,
         failed: Arc<AtomicBool>,
         app: Arc<Mutex<Option<AppHandle>>>,
+        current: Arc<Mutex<Option<Current>>>,
     ) -> Self {
         Self {
             handle,
             decks: std::array::from_fn(|_| None),
             active: None,
+            prepared: None,
+            waiting: None,
             scheduled: None,
+            current,
             settings,
             sample_rate,
             failed,
@@ -206,16 +238,20 @@ impl Controller {
                 let result = self.prepare_next(source, snapshot);
                 let _ = reply.send(result);
             }
+            Command::CancelNext => {
+                self.cancel_next();
+            }
             Command::Stop => {
+                self.cancel_next();
                 if let Some(deck) = self.active {
                     let _ = self.handle.send(EngineCommand::Stop {
                         deck,
                         fade_out_frames: frames_for_seconds(0.05, self.sample_rate),
                     });
                 }
-                self.scheduled = None;
             }
             Command::FadeOut { seconds } => {
+                self.cancel_next();
                 if let Some(deck) = self.active {
                     let _ = self.handle.send(EngineCommand::Stop {
                         deck,
@@ -232,50 +268,46 @@ impl Controller {
 
     fn play(&mut self, source: Box<dyn Source>, snapshot: Arc<Snapshot>) -> Result<(), String> {
         let deck = self.idle_deck();
-        let had_active = self.active_deck();
-        self.handle
-            .send(EngineCommand::Load {
-                deck,
-                source,
-                generation: snapshot.generation,
-            })
-            .map_err(|_| "audio command ring is full".to_owned())?;
-        if had_active.is_some() {
-            self.handle
-                .send(EngineCommand::Crossfade {
-                    to: deck,
-                    frames: frames_for_seconds(CLICK_FADE_MS, self.sample_rate),
-                    curve: CrossfadeCurve::EqualPower,
-                })
-                .map_err(|_| "audio command ring is full".to_owned())?;
+        let had_active = self.active.is_some_and(|deck| self.is_active(deck));
+        self.load(deck, source, &snapshot)?;
+        let frames = frames_for_seconds(CLICK_FADE_MS, self.sample_rate);
+        self.send(if had_active {
+            EngineCommand::Crossfade {
+                to: deck,
+                frames,
+                curve: CrossfadeCurve::EqualPower,
+            }
         } else {
-            self.handle
-                .send(EngineCommand::Start {
-                    deck,
-                    fade_in_frames: frames_for_seconds(CLICK_FADE_MS, self.sample_rate),
-                })
-                .map_err(|_| "audio command ring is full".to_owned())?;
-        }
+            EngineCommand::Start {
+                deck,
+                fade_in_frames: frames,
+            }
+        })?;
         self.decks[deck_index(deck)] = Some(snapshot);
+        self.active = Some(deck);
+        self.prepared = None;
+        self.waiting = None;
         self.scheduled = None;
         Ok(())
     }
 
     fn prepare_next(&mut self, source: Box<dyn Source>, snapshot: Arc<Snapshot>) -> Result<(), String> {
+        self.cancel_next();
+        // The other deck may still be fading out the previous song.
+        if self.is_active(self.idle_deck()) {
+            self.waiting = Some((source, snapshot));
+            return Ok(());
+        }
+        self.arm(source, snapshot)
+    }
+
+    fn arm(&mut self, source: Box<dyn Source>, snapshot: Arc<Snapshot>) -> Result<(), String> {
         let deck = self.idle_deck();
-        self.handle
-            .send(EngineCommand::Load {
-                deck,
-                source,
-                generation: snapshot.generation,
-            })
-            .map_err(|_| "audio command ring is full".to_owned())?;
-        if let Some(from) = self.active_deck() {
+        self.load(deck, source, &snapshot)?;
+        if let Some(from) = self.active {
             match self.settings.mode {
                 TransitionMode::Gapless => {
-                    self.handle
-                        .send(EngineCommand::ArmOnFinish { deck })
-                        .map_err(|_| "audio command ring is full".to_owned())?;
+                    self.send(EngineCommand::ArmOnFinish { deck })?;
                 }
                 TransitionMode::SmartNonstop => {
                     self.scheduled = Some(Scheduled {
@@ -291,7 +323,42 @@ impl Controller {
             }
         }
         self.decks[deck_index(deck)] = Some(snapshot);
+        self.prepared = Some(deck);
         Ok(())
+    }
+
+    /// Forgets the prepared song, unless the engine has already started it.
+    fn cancel_next(&mut self) {
+        self.waiting = None;
+        self.scheduled = None;
+        if let Some(deck) = self.prepared
+            && !self.is_active(deck)
+        {
+            self.prepared = None;
+            let _ = self.send(EngineCommand::Stop {
+                deck,
+                fade_out_frames: 0,
+            });
+        }
+    }
+
+    fn load(
+        &mut self,
+        deck: DeckId,
+        source: Box<dyn Source>,
+        snapshot: &Snapshot,
+    ) -> Result<(), String> {
+        self.send(EngineCommand::Load {
+            deck,
+            source,
+            generation: snapshot.generation,
+        })
+    }
+
+    fn send(&mut self, command: EngineCommand) -> Result<(), String> {
+        self.handle
+            .send(command)
+            .map_err(|_| "audio command ring is full".to_owned())
     }
 
     fn tick(&mut self) {
@@ -299,6 +366,10 @@ impl Controller {
         for deck in [DeckId::A, DeckId::B] {
             if let Some(snapshot) = &self.decks[deck_index(deck)] {
                 let status = self.handle.status(deck);
+                // Until the engine loads the new song, the status is the old one's.
+                if status.generation.load(Ordering::Relaxed) != snapshot.generation {
+                    continue;
+                }
                 snapshot.frames.store(status.frames.load(Ordering::Relaxed), Ordering::Relaxed);
                 snapshot.finished.store(status.finished.load(Ordering::Relaxed), Ordering::Relaxed);
                 snapshot.failed.store(self.failed.load(Ordering::Relaxed), Ordering::Relaxed);
@@ -306,7 +377,7 @@ impl Controller {
         }
 
         if let Some(scheduled) = self.scheduled.as_ref()
-            && self.active_deck() == Some(scheduled.from)
+            && self.active == Some(scheduled.from)
         {
             let elapsed = self.decks[deck_index(scheduled.from)]
                 .as_ref()
@@ -323,34 +394,40 @@ impl Controller {
             }
         }
 
-        let next_active = self.active_deck();
-        if next_active != self.active {
-            self.active = next_active;
-            if let Some(deck) = next_active {
-                if let Some(snapshot) = &self.decks[deck_index(deck)] {
-                    self.emit_switched(snapshot);
+        // The switch counts once the old song has faded out completely.
+        if let Some(deck) = self.prepared
+            && self.is_active(deck)
+            && !self.is_active(other_deck(deck))
+        {
+            self.prepared = None;
+            self.active = Some(deck);
+            if let Some(snapshot) = self.decks[deck_index(deck)].clone() {
+                if let Ok(mut current) = self.current.lock() {
+                    *current = Some(Current {
+                        generation: snapshot.generation,
+                        frames: snapshot.frames.clone(),
+                        finished: snapshot.finished.clone(),
+                        failed: snapshot.failed.clone(),
+                        sample_rate: self.sample_rate,
+                    });
                 }
+                self.emit_switched(&snapshot);
             }
         }
-    }
 
-    fn active_deck(&self) -> Option<DeckId> {
-        [DeckId::A, DeckId::B]
-            .into_iter()
-            .find(|deck| self.handle.status(*deck).active.load(Ordering::Relaxed))
-    }
-
-    fn idle_deck(&self) -> DeckId {
-        if let Some(active) = self.active_deck() {
-            return match active {
-                DeckId::A => DeckId::B,
-                DeckId::B => DeckId::A,
-            };
+        if self.waiting.is_some() && !self.is_active(self.idle_deck()) {
+            let (source, snapshot) = self.waiting.take().expect("next song is waiting");
+            let _ = self.arm(source, snapshot);
         }
-        [DeckId::A, DeckId::B]
-            .into_iter()
-            .find(|deck| !self.handle.status(*deck).active.load(Ordering::Relaxed))
-            .unwrap_or(DeckId::A)
+    }
+
+    fn is_active(&self, deck: DeckId) -> bool {
+        self.handle.status(deck).active.load(Ordering::Relaxed)
+    }
+
+    /// The deck that does not hold the current song.
+    fn idle_deck(&self) -> DeckId {
+        self.active.map_or(DeckId::A, other_deck)
     }
 
     fn emit_switched(&self, snapshot: &Snapshot) {
@@ -370,6 +447,7 @@ fn run_device(
     receiver: mpsc::Receiver<Command>,
     failed: Arc<AtomicBool>,
     app: Arc<Mutex<Option<AppHandle>>>,
+    current: Arc<Mutex<Option<Current>>>,
     settings: TransitionSettings,
 ) {
     let format = supported.sample_format();
@@ -390,7 +468,7 @@ fn run_device(
         return;
     }
     let _stream = stream;
-    Controller::new(handle, settings, sample_rate, failed, app).run(receiver);
+    Controller::new(handle, settings, sample_rate, failed, app, current).run(receiver);
 }
 
 fn run_without_device(receiver: mpsc::Receiver<Command>) {
@@ -400,6 +478,7 @@ fn run_without_device(receiver: mpsc::Receiver<Command>) {
                 let _ = reply.send(Err("no audio output device".to_owned()));
             }
             Command::Stop
+            | Command::CancelNext
             | Command::FadeOut { .. }
             | Command::SetTransition(_)
             | Command::SetEq(_) => {}
@@ -412,6 +491,13 @@ fn frames_for_seconds(seconds: f64, sample_rate: u32) -> u32 {
         return 0;
     }
     (seconds * f64::from(sample_rate)).round().min(f64::from(u32::MAX)) as u32
+}
+
+fn other_deck(deck: DeckId) -> DeckId {
+    match deck {
+        DeckId::A => DeckId::B,
+        DeckId::B => DeckId::A,
+    }
 }
 
 fn deck_index(deck: DeckId) -> usize {
@@ -480,7 +566,7 @@ pub(crate) fn start(
     song: &Song,
     frames: Arc<AtomicU64>,
     failed: Arc<AtomicBool>,
-) -> Result<(Playback, u32, bool), String> {
+) -> Result<(Playback, u32), String> {
     let device = cpal::default_host()
         .default_output_device()
         .ok_or("no audio output device")?;
@@ -490,7 +576,6 @@ pub(crate) fn start(
     let rate = config.sample_rate.0;
     let synth = SoundFontSynth::with_sound_font(soundfont, song, rate, BLOCK_FRAMES)
         .map_err(|e| e.to_string())?;
-    let pitch_applied = !synth.used_original_bytes();
     let (mut handle, core) = Engine::new(rate, BLOCK_FRAMES);
     handle
         .send(EngineCommand::Load {
@@ -511,7 +596,7 @@ pub(crate) fn start(
         _ => return Err("unsupported output format".to_owned()),
     }?;
     stream.play().map_err(|e| e.to_string())?;
-    Ok((Playback { _stream: stream }, rate, pitch_applied))
+    Ok((Playback { _stream: stream }, rate))
 }
 
 #[allow(dead_code)]
@@ -575,9 +660,125 @@ mod tests {
 
         let (_entry, ncn) = first_playable.expect("at least one sampled song should parse");
         let frames = Arc::new(AtomicU64::new(0));
-        let (_playback, rate, _pitch_applied) =
+        let (_playback, rate) =
             start(&font, &ncn.song, frames.clone(), Arc::default()).unwrap();
         thread::sleep(Duration::from_secs(2));
         assert!(frames.load(Ordering::Relaxed) as f64 / f64::from(rate) > 1.0);
+    }
+}
+
+#[cfg(test)]
+mod controller_tests {
+    use super::*;
+
+    const RATE: u32 = 1_000;
+
+    struct Tone(usize);
+
+    impl Source for Tone {
+        fn render(&mut self, out: &mut [f32], frames: usize) {
+            out[..frames * 2].fill(0.1);
+            self.0 = self.0.saturating_sub(frames);
+        }
+
+        fn is_finished(&self) -> bool {
+            self.0 == 0
+        }
+    }
+
+    fn snapshot(generation: u64) -> Arc<Snapshot> {
+        Arc::new(Snapshot {
+            generation,
+            frames: Arc::default(),
+            finished: Arc::default(),
+            failed: Arc::default(),
+            transition_point: 0.2,
+            now_playing: Arc::new(Value::Null),
+        })
+    }
+
+    struct Rig {
+        controller: Controller,
+        core: EngineCore,
+    }
+
+    impl Rig {
+        fn new(mode: &str) -> Self {
+            let (handle, core) = Engine::new(RATE, BLOCK_FRAMES);
+            let settings = TransitionSettings::new(mode, 0.1).unwrap();
+            let controller = Controller::new(
+                handle,
+                settings,
+                RATE,
+                Arc::default(),
+                Arc::default(),
+                Arc::default(),
+            );
+            Self { controller, core }
+        }
+
+        fn run(&mut self, milliseconds: usize) {
+            for _ in 0..milliseconds / 10 {
+                self.core.process(&mut [0.0; 20]);
+                self.controller.tick();
+            }
+        }
+
+        fn current(&self) -> Option<u64> {
+            self.controller.current.lock().unwrap().as_ref().map(|c| c.generation)
+        }
+
+        fn play(&mut self, generation: u64, length: usize) {
+            self.controller
+                .play(Box::new(Tone(length)), snapshot(generation))
+                .unwrap();
+        }
+
+        fn prepare(&mut self, generation: u64, length: usize) {
+            self.controller
+                .prepare_next(Box::new(Tone(length)), snapshot(generation))
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn position_follows_every_automatic_transition() {
+        for mode in ["Gapless", "SmartNonstop"] {
+            let mut rig = Rig::new(mode);
+            rig.play(1, 500);
+            // Prepared straight away, before the engine has run at all.
+            rig.prepare(2, 500);
+            rig.run(800);
+            assert_eq!(rig.current(), Some(2), "{mode}");
+            rig.prepare(3, 500);
+            rig.run(600);
+            assert_eq!(rig.current(), Some(3), "{mode}");
+        }
+    }
+
+    #[test]
+    fn a_cancelled_next_song_never_starts() {
+        for mode in ["Gapless", "SmartNonstop"] {
+            let mut rig = Rig::new(mode);
+            rig.play(1, 500);
+            rig.run(50);
+            rig.prepare(2, 500);
+            rig.run(50);
+            rig.controller.command(Command::CancelNext);
+            rig.run(800);
+            assert_eq!(rig.current(), None, "{mode}");
+            assert!(!rig.controller.is_active(DeckId::B), "{mode}");
+        }
+    }
+
+    #[test]
+    fn preparing_during_a_manual_change_does_not_replace_the_new_song() {
+        let mut rig = Rig::new("Gapless");
+        rig.play(1, 5_000);
+        rig.run(50);
+        rig.play(2, 300);
+        rig.prepare(3, 500);
+        rig.run(600);
+        assert_eq!(rig.current(), Some(3));
     }
 }

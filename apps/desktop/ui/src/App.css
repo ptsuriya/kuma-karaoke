@@ -319,9 +319,6 @@ button.yt-status-action:hover { border-color: var(--accent); }
 .mixer-channels li em { color: var(--sung); font-style: normal; }
 .mixer-channels li button { min-width: 64px; min-height: var(--tap); }
 .mixer-channels li button[aria-pressed="true"] { color: var(--sung); background: var(--surface-active); border-color: var(--accent); }
-.mixer-pending { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2); color: var(--warn); background: var(--warn-soft); border: 1px solid var(--warn-line); border-radius: var(--radius-sm); }
-.mixer-pending span { flex: 1; }
-.mixer-pending button { min-height: var(--tap); color: var(--warn); border-color: var(--warn-line); }
 .mixer-indicator.active { color: var(--sung); }
 .mixer-indicator span { margin-left: 4px; color: var(--accent); font-size: 20px; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }

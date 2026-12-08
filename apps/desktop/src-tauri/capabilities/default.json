@@ -21,6 +21,8 @@
     "allow-fade-out",
     "allow-set-transition",
     "allow-set-eq",
+    "allow-set-live",
+    "allow-cancel-next",
     {
       "identifier": "http:default",
       "allow": [

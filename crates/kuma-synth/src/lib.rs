@@ -1,18 +1,26 @@
 //! SoundFont-backed MIDI rendering for KUMA.
 
-use std::{error::Error, fmt, sync::Arc};
+use std::{
+    error::Error,
+    fmt,
+    sync::{
+        atomic::{AtomicI8, AtomicU16, Ordering},
+        Arc,
+    },
+};
 
 use kuma_audio::Source;
+use midly::{MetaMessage, MidiMessage, Timing, TrackEventKind};
 use rustysynth::{MidiFile, MidiFileSequencer, Synthesizer, SynthesizerSettings};
+
+const DRUM_CHANNEL: u8 = 9;
 
 /// Errors raised while preparing a SoundFont-backed MIDI source.
 #[derive(Debug)]
 pub enum SynthError {
-    /// The transformed `midly` SMF could not be written back to MIDI bytes.
-    SmfSerialization(String),
     /// RustySynth rejected the supplied SoundFont bytes.
     SoundFont(String),
-    /// RustySynth rejected the re-serialized MIDI bytes.
+    /// The song uses a MIDI timing this renderer cannot schedule.
     MidiFile(String),
     /// The renderer could not be created with the requested settings.
     Construction(String),
@@ -21,10 +29,6 @@ pub enum SynthError {
 impl fmt::Display for SynthError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::SmfSerialization(message) => write!(
-                formatter,
-                "could not serialize Standard MIDI File: {message}"
-            ),
             Self::SoundFont(message) => write!(formatter, "could not load SoundFont: {message}"),
             Self::MidiFile(message) => {
                 write!(formatter, "could not load Standard MIDI File: {message}")
@@ -49,25 +53,167 @@ pub fn load_sound_font(bytes: &[u8]) -> Result<Arc<SoundFont>, SynthError> {
 
 pub use rustysynth::SoundFont;
 
-/// A prepared, stereo SoundFont renderer for a transformed karaoke MIDI song.
+/// Channel mute and key, changeable from any thread while a song plays.
 ///
-/// RustySynth's [`MidiFileSequencer`] owns its [`Synthesizer`], so keeping the
-/// sequencer here keeps both parts together without a self-reference. The
-/// buffers are allocated in [`SoundFontSynth::new`], never in [`Source::render`].
+/// The audio callback only loads these atomics.
+#[derive(Debug, Default)]
+pub struct LiveControls {
+    muted: AtomicU16,
+    semitones: AtomicI8,
+}
+
+impl LiveControls {
+    /// Sets the key offset (clamped to `-12..=12`) and the muted channels.
+    pub fn set(&self, semitones: i32, muted_channels: &[u8]) {
+        let mask = muted_channels
+            .iter()
+            .filter(|channel| **channel < 16)
+            .fold(0_u16, |mask, channel| mask | (1 << channel));
+        self.muted.store(mask, Ordering::Relaxed);
+        self.semitones
+            .store(semitones.clamp(-12, 12) as i8, Ordering::Relaxed);
+    }
+}
+
+/// One channel message and its time from the start of the song. `command` 0
+/// marks the end of the longest track and plays nothing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Event {
+    seconds: f64,
+    channel: u8,
+    command: u8,
+    data1: u8,
+    data2: u8,
+}
+
+/// What to send to the synthesizer for `event`, or `None` to drop it.
+///
+/// Only new notes are muted: controllers and program changes still apply, so a
+/// channel comes back with the right instrument and volume.
+fn filtered(event: Event, muted: u16, semitones: i8) -> Option<Event> {
+    let starts_note = event.command == 0x90 && event.data2 > 0;
+    if event.command == 0 || (starts_note && muted & (1 << event.channel) != 0) {
+        return None;
+    }
+    let mut event = event;
+    if event.channel != DRUM_CHANNEL && matches!(event.command, 0x80 | 0x90 | 0xA0) {
+        event.data1 = (i16::from(event.data1) + i16::from(semitones)).clamp(0, 127) as u8;
+    }
+    Some(event)
+}
+
+/// Merges every track into one time-ordered list, applying tempo changes.
+fn schedule(song: &kuma_midi::Song) -> Result<Vec<Event>, SynthError> {
+    let Timing::Metrical(ticks_per_quarter) = song.smf.header.timing else {
+        return Err(SynthError::MidiFile("SMPTE timing is not supported".into()));
+    };
+    let ticks_per_quarter = f64::from(ticks_per_quarter.as_int().max(1));
+
+    let mut timeline = Vec::new();
+    let mut end_tick = 0_u64;
+    for track in &song.smf.tracks {
+        let mut tick = 0_u64;
+        for event in track {
+            tick += u64::from(event.delta.as_int());
+            timeline.push((tick, event.kind));
+        }
+        end_tick = end_tick.max(tick);
+    }
+    // Stable, so simultaneous events keep their track order.
+    timeline.sort_by_key(|(tick, _)| *tick);
+
+    let mut events = Vec::new();
+    let (mut last_tick, mut seconds, mut micros_per_quarter) = (0_u64, 0.0_f64, 500_000.0_f64);
+    let mut advance = |tick: u64, tempo: f64| {
+        seconds += (tick - last_tick) as f64 * tempo / ticks_per_quarter / 1_000_000.0;
+        last_tick = tick;
+        seconds
+    };
+    for (tick, kind) in timeline {
+        let at = advance(tick, micros_per_quarter);
+        match kind {
+            TrackEventKind::Meta(MetaMessage::Tempo(tempo)) => {
+                micros_per_quarter = f64::from(tempo.as_int());
+            }
+            TrackEventKind::Midi { channel, message } => {
+                let (command, data1, data2) = match message {
+                    MidiMessage::NoteOff { key, vel } => (0x80, key.as_int(), vel.as_int()),
+                    MidiMessage::NoteOn { key, vel } => (0x90, key.as_int(), vel.as_int()),
+                    MidiMessage::Aftertouch { key, vel } => (0xA0, key.as_int(), vel.as_int()),
+                    MidiMessage::Controller { controller, value } => {
+                        (0xB0, controller.as_int(), value.as_int())
+                    }
+                    MidiMessage::ProgramChange { program } => (0xC0, program.as_int(), 0),
+                    MidiMessage::ChannelAftertouch { vel } => (0xD0, vel.as_int(), 0),
+                    MidiMessage::PitchBend { bend } => {
+                        let value = bend.0.as_int();
+                        (0xE0, (value & 0x7F) as u8, (value >> 7) as u8)
+                    }
+                };
+                events.push(Event {
+                    seconds: at,
+                    channel: channel.as_int(),
+                    command,
+                    data1,
+                    data2,
+                });
+            }
+            _ => {}
+        }
+    }
+    events.push(Event {
+        seconds: advance(end_tick, micros_per_quarter),
+        channel: 0,
+        command: 0,
+        data1: 0,
+        data2: 0,
+    });
+    Ok(events)
+}
+
+/// The original bytes of a file that `midly` cannot rewrite faithfully.
+///
+/// About 0.8% of the real library is damaged in a way `midly` and RustySynth
+/// read differently; `midly` loses part of the song on some of them. When
+/// RustySynth rejects `midly`'s rewrite, its own reader plays the untouched
+/// file, without mute or key changes.
+fn damaged_original(song: &kuma_midi::Song) -> Option<MidiFile> {
+    let mut rewritten = Vec::new();
+    let readable = song.smf.write_std(&mut rewritten).is_ok()
+        && MidiFile::new(&mut rewritten.as_slice()).is_ok();
+    if readable {
+        return None;
+    }
+    MidiFile::new(&mut song.original.as_slice()).ok()
+}
+
+enum Voice {
+    /// Our scheduler drives the synthesizer, so mute and key are live.
+    Live(Synthesizer),
+    /// See [`damaged_original`].
+    Original(MidiFileSequencer),
+}
+
+/// A prepared, stereo SoundFont renderer for a karaoke MIDI song.
+///
+/// All buffers are allocated in [`SoundFontSynth::new`], never in
+/// [`Source::render`].
 pub struct SoundFontSynth {
-    sequencer: MidiFileSequencer,
+    voice: Voice,
+    events: Vec<Event>,
+    next: usize,
+    frame: u64,
+    block_wrote: usize,
+    controls: Arc<LiveControls>,
+    muted: u16,
+    semitones: i8,
     left: Vec<f32>,
     right: Vec<f32>,
     max_block_frames: usize,
-    used_original_bytes: bool,
 }
 
 impl SoundFontSynth {
     /// Prepares a SoundFont synthesizer for `song`.
-    ///
-    /// `song.smf` is the source of note playback: pitch and tempo adjustments
-    /// made by `kuma-midi` are baked into these MIDI bytes before RustySynth
-    /// parses them. Lyrics remain owned by `kuma-midi`.
     pub fn new(
         soundfont_bytes: &[u8],
         song: &kuma_midi::Song,
@@ -79,18 +225,6 @@ impl SoundFontSynth {
     }
 
     /// Same as [`Self::new`], reusing an already parsed SoundFont.
-    ///
-    /// Surveying the real NCN library found a small fraction (about 0.8%) of
-    /// real-world files where `midly` can re-parse its own `write_std`
-    /// output just fine, but RustySynth's own, stricter MIDI reader rejects
-    /// it with an EOF error - the two libraries disagree about something in
-    /// `write_std`'s re-encoding that neither considers a bug in isolation.
-    /// Rather than fail playback entirely for those songs, fall back to the
-    /// original, untransformed bytes RustySynth was always going to accept
-    /// (confirmed during that same survey: RustySynth accepts every original
-    /// file that failed only after the transform-and-reserialize step). This
-    /// means `pitchAdj`/`tempoAdj` are silently not applied for that small
-    /// minority of songs rather than the song failing to play at all.
     pub fn with_sound_font(
         sound_font: &Arc<SoundFont>,
         song: &kuma_midi::Song,
@@ -105,53 +239,126 @@ impl SoundFontSynth {
             ));
         }
 
-        let (midi_file, used_original_bytes) = parse_transformed_or_original(song)?;
-        let midi_file = Arc::new(midi_file);
-
+        let original = damaged_original(song);
+        let events = match original {
+            Some(_) => Vec::new(),
+            None => schedule(song)?,
+        };
         let settings = SynthesizerSettings::new(sample_rate);
         let synthesizer = Synthesizer::new(sound_font, &settings)
             .map_err(|error| SynthError::Construction(format!("{error:?}")))?;
-        let mut sequencer = MidiFileSequencer::new(synthesizer);
-        sequencer.play(&midi_file, false);
+        let block_wrote = synthesizer.get_block_size();
+        let voice = match original {
+            Some(file) => {
+                let mut sequencer = MidiFileSequencer::new(synthesizer);
+                sequencer.play(&Arc::new(file), false);
+                Voice::Original(sequencer)
+            }
+            None => Voice::Live(synthesizer),
+        };
 
         let max_block_frames = max_block_frames.max(1);
         Ok(Self {
-            sequencer,
+            voice,
+            events,
+            next: 0,
+            frame: 0,
+            block_wrote,
+            controls: Arc::default(),
+            muted: 0,
+            semitones: 0,
             left: vec![0.0; max_block_frames],
             right: vec![0.0; max_block_frames],
             max_block_frames,
-            used_original_bytes,
         })
     }
 
-    /// Whether playback fell back to the original, untransformed MIDI bytes.
-    pub fn used_original_bytes(&self) -> bool {
-        self.used_original_bytes
+    /// The handle used to change mute and key during playback.
+    pub fn controls(&self) -> Arc<LiveControls> {
+        self.controls.clone()
+    }
+
+    /// Whether [`Self::controls`] affect this song.
+    pub fn is_live(&self) -> bool {
+        matches!(self.voice, Voice::Live(_))
     }
 
     /// Immediately stops this song and resets the synthesizer's controller
-    /// state. A04 deck handoff calls this before replacing a source so held
-    /// notes, sustain, program changes, and other channel state cannot leak.
-    ///
-    /// RustySynth keeps the synthesizer inside `MidiFileSequencer` and exposes
-    /// it only immutably; its public `stop` method resets that owned synth.
+    /// state.
     pub fn all_notes_off(&mut self) {
-        self.sequencer.stop();
+        self.next = self.events.len();
+        match &mut self.voice {
+            Voice::Live(synthesizer) => synthesizer.reset(),
+            Voice::Original(sequencer) => sequencer.stop(),
+        }
     }
 
     fn render_chunk(&mut self, out: &mut [f32], frames: usize) {
-        if self.sequencer.end_of_sequence() {
+        if self.is_finished() {
             out.fill(0.0);
             return;
         }
 
-        self.sequencer
-            .render(&mut self.left[..frames], &mut self.right[..frames]);
-        for frame in 0..frames {
-            let index = frame * 2;
-            out[index] = self.left[frame];
-            out[index + 1] = self.right[frame];
+        let synthesizer = match &mut self.voice {
+            Voice::Live(synthesizer) => synthesizer,
+            Voice::Original(sequencer) => {
+                sequencer.render(&mut self.left[..frames], &mut self.right[..frames]);
+                interleave(&self.left, &self.right, out);
+                return;
+            }
+        };
+        let block = synthesizer.get_block_size();
+        let mut wrote = 0;
+        while wrote < frames {
+            if self.block_wrote == block {
+                // Pick up new controls and release the voices they invalidate.
+                let muted = self.controls.muted.load(Ordering::Relaxed);
+                let semitones = self.controls.semitones.load(Ordering::Relaxed);
+                for channel in 0..16_u8 {
+                    let newly_muted = muted & !self.muted & (1 << channel) != 0;
+                    // Held notes would otherwise miss their shifted note-off.
+                    let rekeyed = semitones != self.semitones && channel != DRUM_CHANNEL;
+                    if newly_muted || rekeyed {
+                        synthesizer.note_off_all_channel(i32::from(channel), false);
+                    }
+                }
+                self.muted = muted;
+                self.semitones = semitones;
+
+                let now = self.frame as f64 / f64::from(synthesizer.get_sample_rate());
+                while let Some(event) = self.events.get(self.next).copied() {
+                    if event.seconds > now {
+                        break;
+                    }
+                    if let Some(event) = filtered(event, self.muted, self.semitones) {
+                        synthesizer.process_midi_message(
+                            i32::from(event.channel),
+                            i32::from(event.command),
+                            i32::from(event.data1),
+                            i32::from(event.data2),
+                        );
+                    }
+                    self.next += 1;
+                }
+                self.block_wrote = 0;
+                self.frame += block as u64;
+            }
+            let count = (block - self.block_wrote).min(frames - wrote);
+            synthesizer.render(
+                &mut self.left[wrote..wrote + count],
+                &mut self.right[wrote..wrote + count],
+            );
+            self.block_wrote += count;
+            wrote += count;
         }
+        interleave(&self.left, &self.right, out);
+    }
+}
+
+fn interleave(left: &[f32], right: &[f32], out: &mut [f32]) {
+    for (index, frame) in out.chunks_exact_mut(2).enumerate() {
+        frame[0] = left[index];
+        frame[1] = right[index];
     }
 }
 
@@ -168,37 +375,11 @@ impl Source for SoundFontSynth {
     }
 
     fn is_finished(&self) -> bool {
-        self.sequencer.end_of_sequence()
-    }
-}
-
-fn serialize_song(song: &kuma_midi::Song) -> Result<Vec<u8>, SynthError> {
-    let mut serialized = Vec::new();
-    song.smf
-        .write_std(&mut serialized)
-        .map_err(|error| SynthError::SmfSerialization(format!("{error:?}")))?;
-    Ok(serialized)
-}
-
-/// Tries RustySynth's own MIDI parser on `song`'s transformed-and-reserialized
-/// bytes first (so a transpose/tempo-scale actually takes effect); if
-/// RustySynth rejects those bytes, falls back to parsing `song.original`
-/// directly instead of failing the whole song. `song.original` is expected to
-/// already have been accepted once (by `kuma_midi::load`'s `midly::Smf::parse`
-/// call), but RustySynth's own, independent parser is tried on it too rather
-/// than assumed to succeed.
-fn parse_transformed_or_original(song: &kuma_midi::Song) -> Result<(MidiFile, bool), SynthError> {
-    if let Ok(serialized) = serialize_song(song) {
-        let mut reader = serialized.as_slice();
-        if let Ok(midi_file) = MidiFile::new(&mut reader) {
-            return Ok((midi_file, false));
+        match &self.voice {
+            Voice::Live(_) => self.next == self.events.len(),
+            Voice::Original(sequencer) => sequencer.end_of_sequence(),
         }
     }
-
-    let mut reader = song.original.as_slice();
-    MidiFile::new(&mut reader)
-        .map(|midi_file| (midi_file, true))
-        .map_err(|error| SynthError::MidiFile(format!("{error:?}")))
 }
 
 #[cfg(test)]
@@ -247,24 +428,41 @@ mod tests {
         bytes
     }
 
+    fn event(channel: u8, command: u8, data1: u8, data2: u8) -> Event {
+        Event {
+            seconds: 0.0,
+            channel,
+            command,
+            data1,
+            data2,
+        }
+    }
+
     #[test]
-    fn song_smf_reserializes_with_its_note_events() {
-        let song = load(&fixture()).expect("fixture loads");
-        let serialized = serialize_song(&song).expect("song SMF serializes");
+    fn muting_drops_new_notes_but_keeps_releases_and_controllers() {
+        let muted = 1 << 8;
+        assert_eq!(filtered(event(8, 0x90, 60, 100), muted, 0), None);
+        assert!(filtered(event(8, 0x80, 60, 0), muted, 0).is_some());
+        assert!(filtered(event(8, 0xB0, 7, 90), muted, 0).is_some());
+        assert!(filtered(event(7, 0x90, 60, 100), muted, 0).is_some());
+    }
 
-        let round_tripped = Smf::parse(&serialized).expect("serialized SMF parses");
-        let notes: Vec<_> = round_tripped.tracks[0]
-            .iter()
-            .filter_map(|event| match &event.kind {
-                TrackEventKind::Midi {
-                    channel,
-                    message: MidiMessage::NoteOn { key, vel },
-                } => Some((channel.as_int(), key.as_int(), vel.as_int())),
-                _ => None,
-            })
-            .collect();
+    #[test]
+    fn key_changes_shift_notes_but_not_drums_or_controllers() {
+        let key = |e| filtered(e, 0, 3).expect("kept").data1;
+        assert_eq!(key(event(0, 0x90, 60, 100)), 63);
+        assert_eq!(key(event(0, 0x80, 60, 0)), 63);
+        assert_eq!(key(event(0, 0x90, 126, 100)), 127);
+        assert_eq!(key(event(9, 0x90, 36, 100)), 36);
+        assert_eq!(key(event(0, 0xB0, 7, 90)), 7);
+    }
 
-        assert_eq!(notes, vec![(0, 60, 100)]);
+    #[test]
+    fn schedule_times_events_with_the_tempo_map() {
+        let events = schedule(&load(&fixture()).expect("fixture loads")).expect("schedules");
+        // 120 ticks of 480 per quarter at the default 120 bpm is 0.125 s.
+        let times: Vec<_> = events.iter().map(|e| (e.command, e.seconds)).collect();
+        assert_eq!(times, vec![(0x90, 0.0), (0x80, 0.125), (0, 0.125)]);
     }
 
     #[test]
@@ -288,83 +486,11 @@ mod tests {
         assert!(out.iter().any(|sample| *sample != 0.0));
     }
 
-    /// Diagnostic for a real MIDI file that `rustysynth::MidiFile::new`
-    /// rejects after `kuma-midi`'s re-serialization round trip, even though
-    /// `midly` itself parses the original file fine. Set `KUMA_TEST_MID_PATH`
-    /// to a real `.mid` file and run with `--ignored --nocapture`.
+    /// Every file the library can load must schedule to the same length that
+    /// RustySynth's own reader reports. Set `KUMA_TEST_MID_DIR`.
     #[test]
     #[ignore]
-    fn diagnose_a_real_midi_file_reserialization() {
-        let path = env::var("KUMA_TEST_MID_PATH").expect("set KUMA_TEST_MID_PATH");
-        let original = fs::read(&path).expect("test MIDI file is readable");
-
-        let song = load(&original).expect("kuma-midi parses the original file");
-        println!(
-            "original: {} bytes, {} tracks, format {:?}",
-            original.len(),
-            song.smf.tracks.len(),
-            song.smf.header.format
-        );
-
-        let serialized = serialize_song(&song).expect("song SMF serializes");
-        println!("re-serialized: {} bytes", serialized.len());
-
-        match midly::Smf::parse(&serialized) {
-            Ok(parsed) => println!(
-                "midly re-parses the re-serialized bytes fine: {} tracks",
-                parsed.tracks.len()
-            ),
-            Err(error) => println!("midly FAILS to re-parse the re-serialized bytes: {error}"),
-        }
-
-        let mut reader = serialized.as_slice();
-        match rustysynth::MidiFile::new(&mut reader) {
-            Ok(_) => println!("rustysynth accepts the re-serialized bytes"),
-            Err(error) => println!("rustysynth REJECTS the re-serialized bytes: {error:?}"),
-        }
-
-        let mut original_reader = original.as_slice();
-        match rustysynth::MidiFile::new(&mut original_reader) {
-            Ok(_) => println!("rustysynth accepts the ORIGINAL bytes directly"),
-            Err(error) => println!("rustysynth REJECTS the ORIGINAL bytes directly: {error:?}"),
-        }
-    }
-
-    /// Regression test for a real file known to trigger the
-    /// midly-writes-it-fine/RustySynth-rejects-it disagreement (see
-    /// `diagnose_a_real_midi_file_reserialization` above and
-    /// `parse_transformed_or_original`'s doc comment): set
-    /// `KUMA_TEST_PROBLEM_MID_PATH` to such a file and confirm
-    /// `parse_transformed_or_original` still succeeds, via its fallback to
-    /// `song.original`, instead of failing the song outright.
-    #[test]
-    #[ignore]
-    fn falls_back_to_original_bytes_for_a_known_problem_file() {
-        let path = env::var("KUMA_TEST_PROBLEM_MID_PATH")
-            .expect("set KUMA_TEST_PROBLEM_MID_PATH to a file rustysynth rejects post-reserialize");
-        let original = fs::read(&path).expect("test MIDI file is readable");
-        let song = load(&original).expect("kuma-midi parses the original file");
-
-        let serialized = serialize_song(&song).expect("song SMF serializes");
-        let mut reader = serialized.as_slice();
-        assert!(
-            rustysynth::MidiFile::new(&mut reader).is_err(),
-            "this file no longer reproduces the disagreement - point \
-             KUMA_TEST_PROBLEM_MID_PATH at a different file from \
-             find_a_real_midi_file_rustysynth_rejects's output"
-        );
-
-        parse_transformed_or_original(&song)
-            .expect("parse_transformed_or_original falls back to the original bytes");
-    }
-
-    /// Scans every `.mid` under `KUMA_TEST_MID_DIR` (recursively) for files
-    /// where rustysynth rejects kuma-midi's re-serialized bytes, printing the
-    /// first several failing paths plus their error so a real failing file
-    /// can be fed to `diagnose_a_real_midi_file_reserialization` above.
-    #[test]
-    #[ignore]
-    fn find_a_real_midi_file_rustysynth_rejects() {
+    fn schedule_length_matches_rustysynth_on_a_real_library() {
         fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
             let Ok(entries) = fs::read_dir(dir) else {
                 return;
@@ -385,25 +511,65 @@ mod tests {
         let root = env::var("KUMA_TEST_MID_DIR").expect("set KUMA_TEST_MID_DIR");
         let mut paths = Vec::new();
         walk(std::path::Path::new(&root), &mut paths);
-        println!("scanning {} MIDI files", paths.len());
 
-        let mut checked = 0;
-        let mut failures = 0;
+        let (mut checked, mut fallback, mut differing) = (0, 0, 0);
         for path in &paths {
             let Ok(bytes) = fs::read(path) else { continue };
             let Ok(song) = load(&bytes) else { continue };
-            let Ok(serialized) = serialize_song(&song) else {
+            if damaged_original(&song).is_some() {
+                fallback += 1;
+                continue;
+            }
+            let mut rewritten = Vec::new();
+            if song.smf.write_std(&mut rewritten).is_err() {
+                continue;
+            }
+            let Ok(reference) = MidiFile::new(&mut rewritten.as_slice()) else {
                 continue;
             };
+            let Ok(events) = schedule(&song) else { continue };
+            // `get_length` panics on a file without a single message.
+            if events.len() == 1 {
+                continue;
+            }
             checked += 1;
-            let mut reader = serialized.as_slice();
-            if let Err(error) = rustysynth::MidiFile::new(&mut reader) {
-                failures += 1;
-                if failures <= 10 {
-                    println!("REJECTED {}: {error:?}", path.display());
+            let ours = events.last().map_or(0.0, |e| e.seconds);
+            if (ours - reference.get_length()).abs() > 0.05 {
+                differing += 1;
+                if differing <= 10 {
+                    println!(
+                        "{}: {ours:.1} vs {:.1}",
+                        path.display(),
+                        reference.get_length()
+                    );
                 }
             }
         }
-        println!("checked {checked}, rejected {failures}");
+        println!("checked {checked}, fallback {fallback}, differing {differing}");
+        assert!(checked > 0);
+        assert_eq!(differing, 0);
+    }
+
+    /// Mute and key must change the sound of a song that is already playing.
+    #[test]
+    fn live_controls_change_a_playing_song_when_test_soundfont_is_provided() {
+        let Ok(path) = env::var("KUMA_TEST_SF2_PATH") else {
+            eprintln!("skipping live control test: KUMA_TEST_SF2_PATH is not set");
+            return;
+        };
+        let font = load_sound_font(&fs::read(path).expect("readable")).expect("parses");
+        let song = load(&fixture()).expect("fixture loads");
+        let render = |semitones: i32, muted: &[u8]| {
+            let mut synth = SoundFontSynth::with_sound_font(&font, &song, 48_000, 512)
+                .expect("synth builds");
+            synth.controls().set(semitones, muted);
+            let mut out = vec![0.0; 512 * 2];
+            synth.render(&mut out, 512);
+            out
+        };
+        let plain = render(0, &[]);
+        assert!(plain.iter().any(|sample| *sample != 0.0));
+        assert_ne!(render(5, &[]), plain);
+        assert!(render(0, &[0]).iter().all(|sample| sample.abs() < 1e-4));
     }
 }

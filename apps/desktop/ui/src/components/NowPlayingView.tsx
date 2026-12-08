@@ -190,7 +190,7 @@ export function NowPlayingView(props: {
               <PitchControl pitch={playingPitch} disabled={busy} onChange={onPlayingPitchChange}>
                 {playing.pitch_applied === false && (
                   <small className="pitch-note">
-                    เพลงนี้ปรับคีย์ไม่ได้ เล่นคีย์เดิม
+                    ไฟล์เพลงนี้เสียบางส่วน ปรับคีย์และปิดช่องเสียงไม่ได้
                   </small>
                 )}
               </PitchControl>

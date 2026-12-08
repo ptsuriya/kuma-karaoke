@@ -69,9 +69,6 @@ function eqBands(gains: EqGains): [number, number, number, number, number] {
   return [gains.low, gains.lowMid, gains.mid, gains.highMid, gains.high];
 }
 
-function sameChannels(a: number[], b: number[]) {
-  return a.length === b.length && a.every((channel, index) => channel === b[index]);
-}
 
 function useStored(name: string) {
   const [value, setValue] = useState(() => localStorage.getItem(name) ?? "");
@@ -90,7 +87,7 @@ function App() {
     () => localStorage.getItem("mixer.muteGuide") === "true",
   );
   const [mutedChannels, setMutedChannels] = useState<number[]>([]);
-  const [startedMutedChannels, setStartedMutedChannels] = useState<number[]>([]);
+  const [liveKey, setLiveKey] = useState<{ generation: number; key: string } | null>(null);
   const [songs, setSongs] = useState<SongEntry[]>([]);
   const [filter, setFilter] = useState("");
   const [playing, setPlaying] = useState<PlaybackInfo | null>(null);
@@ -213,14 +210,12 @@ function App() {
     setCurrentMidi(null);
     setVideo(null);
     setMutedChannels([]);
-    setStartedMutedChannels([]);
   }
 
   async function play(item: QueueItem, options: PlayOptions = {}) {
     if (starting.current) return;
     starting.current = true;
     run.current += 1;
-    const playRun = run.current;
     transitioning.current = false;
     preparedNextRef.current = null;
     setPreparedNext(null);
@@ -228,9 +223,6 @@ function App() {
     const sameRequest = requestId !== null && requestId === activeRequest.current;
     const sameMidi = isSameMidi(item);
     const nextManualMutes = sameMidi ? mutedChannels : [];
-    const requestedMutes = item.kind === "midi"
-      ? mutedFor(sameMidi ? playing?.channels ?? null : null, nextManualMutes)
-      : [];
     activeRequest.current = requestId;
     playingItem.current = item;
     setBusy(true);
@@ -248,7 +240,6 @@ function App() {
       }
       if (item.kind === "youtube") {
         setMutedChannels([]);
-        setStartedMutedChannels([]);
         setVideoPitch(midiPitch(item.pitch));
         setVideo({
           videoId: item.videoId,
@@ -271,21 +262,20 @@ function App() {
         cur: item.cur,
         soundfont,
         pitch,
-        mutedChannels: requestedMutes,
+        mutedChannels: nextManualMutes,
+        muteGuide,
       });
       if (options.youtubeFade) await options.youtubeFade.catch(() => undefined);
       setNow(info.start_offset);
       setPlaying(info);
       setCurrentMidi({ ...item, pitch });
       setMutedChannels(nextManualMutes);
-      setStartedMutedChannels(requestedMutes);
       playingItem.current = { ...item, pitch };
       if (options.keepYouTubeUntilReady) {
         youtubePlayerRef.current = null;
         setVideo(null);
       }
       setMessage("");
-      void prepareNext(item, info.generation, playRun);
       if (!sameRequest && requestId) {
         notifyPlaybackRef.current("Ready", requestId);
         notifyPlaybackRef.current("Playing", requestId);
@@ -303,48 +293,6 @@ function App() {
     }
   }
 
-  async function prepareNext(
-    current: QueueItem,
-    sourceGeneration: number,
-    playRun: number,
-  ) {
-    const item = queueRef.current[0];
-    if (current.kind !== "midi" || item?.kind !== "midi") return;
-    const shouldAutoTransition = transitionMode !== "Off";
-    const prepared = shouldAutoTransition ? { item, sourceGeneration } : null;
-    if (prepared) preparedNextRef.current = prepared;
-    try {
-      await invoke("prepare_next", {
-        root,
-        folder: item.folder,
-        id: item.id,
-        soundfont,
-        pitch: midiPitch(item.pitch),
-        mutedChannels: mutedFor(null, []),
-      });
-      if (
-        !prepared ||
-        run.current !== playRun ||
-        queueRef.current[0] !== item ||
-        playingItem.current?.kind !== "midi"
-      ) {
-        return;
-      }
-      setPreparedNext(item);
-    } catch (error) {
-      if (prepared && preparedNextRef.current === prepared) {
-        preparedNextRef.current = null;
-        setPreparedNext(null);
-      }
-      if (run.current === playRun) setMessage(`เตรียมเพลงถัดไปไม่ได้: ${error}`);
-    }
-  }
-
-  // window.confirm doesn't show a dialog in Tauri's webview, so a request
-  // to change key while playing waits here for an in-app yes/no instead.
-  const [pendingPitch, setPendingPitch] = useState<number | null>(null);
-  const [pendingMuteRestart, setPendingMuteRestart] = useState(false);
-
   function requestPlayingPitchChange(pitch: number) {
     // YouTube shifts live in the embed, so there is nothing to restart.
     if (video) {
@@ -353,22 +301,9 @@ function App() {
       return;
     }
     if (!currentMidi || busy || starting.current) return;
-    const nextPitch = midiPitch(pitch);
-    if (nextPitch === midiPitch(currentMidi.pitch)) return;
-    setPendingPitch(nextPitch);
-  }
-
-  async function confirmPlayingPitchChange() {
-    if (pendingPitch === null || !currentMidi) return;
-    const nextPitch = pendingPitch;
-    setPendingPitch(null);
-    await play({ ...currentMidi, pitch: nextPitch });
-  }
-
-  async function confirmMuteRestart() {
-    if (!currentMidi) return;
-    setPendingMuteRestart(false);
-    await play({ ...currentMidi });
+    const item = { ...currentMidi, pitch: midiPitch(pitch) };
+    setCurrentMidi(item);
+    playingItem.current = item;
   }
 
   const {
@@ -430,13 +365,57 @@ function App() {
     return remove;
   }, []);
 
+  // Apply key and mute changes to the song that is already playing.
+  const liveMutes = mutedFor(playing?.channels ?? null).join(",");
+  const livePitch = currentMidi ? midiPitch(currentMidi.pitch) : null;
   useEffect(() => {
-    const prepared = preparedNextRef.current;
-    if (prepared && queueRef.current[0] !== prepared.item) {
-      preparedNextRef.current = null;
-      setPreparedNext(null);
-    }
-  }, [queue]);
+    if (!playing || livePitch === null) return;
+    const { generation } = playing;
+    void invoke<string>("set_live", {
+      generation,
+      pitch: livePitch,
+      mutedChannels: liveMutes ? liveMutes.split(",").map(Number) : [],
+    })
+      .then((key) => setLiveKey({ generation, key }))
+      .catch((error) => setMessage(`ปรับคีย์หรือช่องเสียงไม่ได้: ${error}`));
+  }, [playing, livePitch, liveMutes]);
+
+  // Keep the backend's prepared song equal to the head of the queue. Calls are
+  // chained so a slow prepare cannot overtake a later change.
+  const nextHead = queue[0];
+  const preparing = useRef<Promise<unknown>>(Promise.resolve());
+  useEffect(() => {
+    const item = nextHead;
+    const prepared =
+      playing && transitionMode !== "Off" && item?.kind === "midi"
+        ? { item, sourceGeneration: playing.generation }
+        : null;
+    preparedNextRef.current = prepared;
+    setPreparedNext(null);
+    preparing.current = preparing.current.then(async () => {
+      if (preparedNextRef.current !== prepared) return;
+      try {
+        if (!prepared || prepared.item.kind !== "midi") {
+          await invoke("cancel_next");
+          return;
+        }
+        await invoke("prepare_next", {
+          root,
+          folder: prepared.item.folder,
+          id: prepared.item.id,
+          soundfont,
+          pitch: midiPitch(prepared.item.pitch),
+          mutedChannels: [],
+          muteGuide,
+        });
+        if (preparedNextRef.current === prepared) setPreparedNext(prepared.item);
+      } catch (error) {
+        if (preparedNextRef.current !== prepared) return;
+        preparedNextRef.current = null;
+        setMessage(`เตรียมเพลงถัดไปไม่ได้: ${error}`);
+      }
+    });
+  }, [playing?.generation, nextHead, transitionMode, muteGuide]);
 
   useEffect(() => {
     let disposed = false;
@@ -463,7 +442,7 @@ function App() {
       activeRequest.current = item.requestId ?? null;
       setPlaying(info);
       setCurrentMidi({ ...item, pitch: midiPitch(item.pitch) });
-      setStartedMutedChannels([]);
+      setMutedChannels([]);
       setNow(info.start_offset);
       transitioning.current = false;
       if (item.requestId) {
@@ -641,15 +620,17 @@ function App() {
   const currentChannels: MixerChannel[] | null = playingSource === "midi"
     ? playing?.channels ?? null
     : null;
-  const desiredMutedChannels = mutedFor(currentChannels);
-  const mutePending = !!playing && !sameChannels(desiredMutedChannels, startedMutedChannels);
 
   return (
     <main className={full ? "app full" : "app"}>
       <div className="left">
         <NowPlayingView
           video={video}
-          playing={playing}
+          playing={
+            playing && liveKey?.generation === playing.generation
+              ? { ...playing, key: liveKey.key }
+              : playing
+          }
           now={now}
           upNext={upNext}
           busy={busy}
@@ -685,38 +666,6 @@ function App() {
           onOpenMixer={() => setTab("mixer")}
         />
       </div>
-
-      {pendingPitch !== null && (
-        <div className="confirm-overlay">
-          <div className="confirm-box">
-            <p>เริ่มเพลงใหม่ในคีย์ใหม่?</p>
-            <div className="confirm-actions">
-              <button type="button" onClick={() => setPendingPitch(null)}>
-                ยกเลิก
-              </button>
-              <button type="button" className="primary" onClick={() => void confirmPlayingPitchChange()}>
-                ตกลง
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {pendingMuteRestart && (
-        <div className="confirm-overlay">
-          <div className="confirm-box">
-            <p>เริ่มเพลงนี้ใหม่เพื่อใช้การปิดเสียง? เพลงจะเริ่มจากต้น</p>
-            <div className="confirm-actions">
-              <button type="button" onClick={() => setPendingMuteRestart(false)}>
-                ยกเลิก
-              </button>
-              <button type="button" className="primary" onClick={() => void confirmMuteRestart()}>
-                เริ่มใหม่
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       <aside>
         <QueuePanel queue={queue} updateQueue={updateQueue} />
@@ -776,9 +725,6 @@ function App() {
           muteGuide={muteGuide}
           onMuteChange={setMutedChannels}
           onMuteGuideChange={setMuteGuide}
-          mutePending={mutePending}
-          muteAppliesLive={false}
-          onRestartForMute={() => setPendingMuteRestart(true)}
         />
 
         <section className="panel" hidden={tab !== "settings"}>
