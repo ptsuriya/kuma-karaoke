@@ -122,18 +122,24 @@ fn schedule(song: &kuma_midi::Song) -> Result<Vec<Event>, SynthError> {
     // Stable, so simultaneous events keep their track order.
     timeline.sort_by_key(|(tick, _)| *tick);
 
+    // The same arithmetic, over the same events, as RustySynth's reader, so an
+    // event on a render block boundary lands in the same block.
     let mut events = Vec::new();
-    let (mut last_tick, mut seconds, mut micros_per_quarter) = (0_u64, 0.0_f64, 500_000.0_f64);
-    let mut advance = |tick: u64, tempo: f64| {
-        seconds += (tick - last_tick) as f64 * tempo / ticks_per_quarter / 1_000_000.0;
-        last_tick = tick;
-        seconds
-    };
+    let (mut last_tick, mut seconds, mut bpm) = (0_u64, 0.0_f64, 120.0_f64);
     for (tick, kind) in timeline {
-        let at = advance(tick, micros_per_quarter);
+        if !matches!(
+            kind,
+            TrackEventKind::Midi { .. }
+                | TrackEventKind::Meta(MetaMessage::Tempo(_) | MetaMessage::EndOfTrack)
+        ) {
+            continue;
+        }
+        seconds += 60.0 / (ticks_per_quarter * bpm) * (tick - last_tick) as f64;
+        last_tick = tick;
+        let at = seconds;
         match kind {
             TrackEventKind::Meta(MetaMessage::Tempo(tempo)) => {
-                micros_per_quarter = f64::from(tempo.as_int());
+                bpm = 60_000_000.0 / f64::from(tempo.as_int());
             }
             TrackEventKind::Midi { channel, message } => {
                 let (command, data1, data2) = match message {
@@ -162,7 +168,7 @@ fn schedule(song: &kuma_midi::Song) -> Result<Vec<Event>, SynthError> {
         }
     }
     events.push(Event {
-        seconds: advance(end_tick, micros_per_quarter),
+        seconds: seconds + 60.0 / (ticks_per_quarter * bpm) * (end_tick - last_tick) as f64,
         channel: 0,
         command: 0,
         data1: 0,
@@ -202,7 +208,8 @@ pub struct SoundFontSynth {
     voice: Voice,
     events: Vec<Event>,
     next: usize,
-    frame: u64,
+    /// Song time of the next render block.
+    time: f64,
     block_wrote: usize,
     controls: Arc<LiveControls>,
     muted: u16,
@@ -262,7 +269,7 @@ impl SoundFontSynth {
             voice,
             events,
             next: 0,
-            frame: 0,
+            time: 0.0,
             block_wrote,
             controls: Arc::default(),
             muted: 0,
@@ -325,9 +332,8 @@ impl SoundFontSynth {
                 self.muted = muted;
                 self.semitones = semitones;
 
-                let now = self.frame as f64 / f64::from(synthesizer.get_sample_rate());
                 while let Some(event) = self.events.get(self.next).copied() {
-                    if event.seconds > now {
+                    if event.seconds > self.time {
                         break;
                     }
                     if let Some(event) = filtered(event, self.muted, self.semitones) {
@@ -341,7 +347,7 @@ impl SoundFontSynth {
                     self.next += 1;
                 }
                 self.block_wrote = 0;
-                self.frame += block as u64;
+                self.time += block as f64 / f64::from(synthesizer.get_sample_rate());
             }
             let count = (block - self.block_wrote).min(frames - wrote);
             synthesizer.render(
@@ -546,6 +552,95 @@ mod tests {
             }
         }
         println!("checked {checked}, fallback {fallback}, differing {differing}");
+        assert!(checked > 0);
+        assert_eq!(differing, 0);
+    }
+
+    /// With no mute and no key change, the scheduler must sound like
+    /// RustySynth's own sequencer. Set `KUMA_TEST_MID_DIR` and
+    /// `KUMA_TEST_SF2_PATH`.
+    #[test]
+    #[ignore]
+    fn scheduler_renders_like_rustysynth_on_a_real_library() {
+        let root = env::var("KUMA_TEST_MID_DIR").expect("set KUMA_TEST_MID_DIR");
+        let font = env::var("KUMA_TEST_SF2_PATH").expect("set KUMA_TEST_SF2_PATH");
+        let font = load_sound_font(&fs::read(font).expect("readable")).expect("parses");
+
+        let mut pending = vec![std::path::PathBuf::from(root)];
+        let mut paths = Vec::new();
+        while let Some(dir) = pending.pop() {
+            for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    pending.push(path);
+                } else if path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("mid"))
+                {
+                    paths.push(path);
+                }
+            }
+        }
+        paths.sort();
+
+        const FRAMES: usize = 512;
+        const BLOCKS: usize = 20 * 48_000 / FRAMES;
+        let (mut checked, mut differing) = (0, 0);
+        for path in paths.iter().step_by((paths.len() / 100).max(1)) {
+            let Ok(bytes) = fs::read(path) else { continue };
+            let Ok(song) = load(&bytes) else { continue };
+            if damaged_original(&song).is_some() {
+                continue;
+            }
+            let mut rewritten = Vec::new();
+            if song.smf.write_std(&mut rewritten).is_err() {
+                continue;
+            }
+            let Ok(file) = MidiFile::new(&mut rewritten.as_slice()) else {
+                continue;
+            };
+            let Ok(mut ours) = SoundFontSynth::with_sound_font(&font, &song, 48_000, FRAMES) else {
+                continue;
+            };
+            let settings = SynthesizerSettings::new(48_000);
+            let mut reference =
+                MidiFileSequencer::new(Synthesizer::new(&font, &settings).expect("synth"));
+            reference.play(&Arc::new(file), false);
+
+            let (mut left, mut right) = ([0.0; FRAMES], [0.0; FRAMES]);
+            let mut out = [0.0; FRAMES * 2];
+            let mut worst = 0.0_f32;
+            for _ in 0..BLOCKS {
+                if reference.end_of_sequence() || ours.is_finished() {
+                    break;
+                }
+                reference.render(&mut left, &mut right);
+                ours.render(&mut out, FRAMES);
+                for frame in 0..FRAMES {
+                    worst = worst
+                        .max((out[frame * 2] - left[frame]).abs())
+                        .max((out[frame * 2 + 1] - right[frame]).abs());
+                }
+            }
+            checked += 1;
+            if worst > 1e-4 {
+                differing += 1;
+                println!("{}: max difference {worst}", path.display());
+            }
+
+            // Changing key and mute in mid-song keeps it playing.
+            ours.controls().set(2, &[8]);
+            let mut peak = 0.0_f32;
+            for _ in 0..(2 * 48_000 / FRAMES) {
+                ours.render(&mut out, FRAMES);
+                assert!(out.iter().all(|sample| sample.is_finite()));
+                peak = out.iter().fold(peak, |peak, s| peak.max(s.abs()));
+            }
+            if peak < 1e-4 && !ours.is_finished() {
+                println!("{}: silent after changing controls", path.display());
+            }
+        }
+        println!("compared {checked}, differing {differing}");
         assert!(checked > 0);
         assert_eq!(differing, 0);
     }
