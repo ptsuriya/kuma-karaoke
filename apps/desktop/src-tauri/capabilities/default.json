@@ -17,6 +17,10 @@
     "allow-play-song",
     "allow-stop-song",
     "allow-position",
+    "allow-prepare-next",
+    "allow-fade-out",
+    "allow-set-transition",
+    "allow-set-eq",
     {
       "identifier": "http:default",
       "allow": [

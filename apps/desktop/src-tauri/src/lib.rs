@@ -83,6 +83,26 @@ pub fn run() {
 mod tests {
     use super::ping;
 
+    // A command missing from either list builds fine but is rejected at
+    // runtime with "not allowed by ACL", which only shows in the packaged app.
+    #[test]
+    fn every_registered_command_is_declared_and_permitted() {
+        let lib = include_str!("lib.rs");
+        let build = include_str!("../build.rs");
+        let capability = include_str!("../capabilities/default.json");
+        let handlers = lib
+            .split_once("generate_handler![")
+            .and_then(|(_, rest)| rest.split_once(']'))
+            .expect("handler list")
+            .0;
+        for path in handlers.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+            let name = path.rsplit("::").next().expect("command name");
+            assert!(build.contains(&format!("\"{name}\"")), "{name} missing in build.rs");
+            let permission = format!("\"allow-{}\"", name.replace('_', "-"));
+            assert!(capability.contains(&permission), "{name} missing in capability");
+        }
+    }
+
     #[test]
     fn ping_returns_pong() {
         assert_eq!(ping(), "pong");

@@ -12,6 +12,10 @@ fn main() {
             "play_song",
             "stop_song",
             "position",
+            "prepare_next",
+            "fade_out",
+            "set_transition",
+            "set_eq",
         ])),
     )
     .expect("failed to run tauri-build");
