@@ -1,3 +1,4 @@
+import type { AiState } from "../aiVocal";
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 export type EqGains = {
@@ -151,11 +152,23 @@ function PresetChips(props: { value: EqGains; onApply: (value: EqGains) => void 
   );
 }
 
+const AI_STATUS: Record<AiState, string> = {
+  off: "AI จะโหลดเมื่อเลื่อนตัดเสียงร้องตอนเล่น YouTube",
+  loading: "กำลังโหลด AI… ระหว่างนี้ตัดแบบซ้าย-ขวา",
+  ready: "AI พร้อม ภาพและเสียงจะช้าลงพร้อมกันราว 0.6 วินาที",
+  unsupported: "เครื่องนี้ใช้ AI ไม่ได้ (ไม่มี WebGPU) ตัดแบบซ้าย-ขวาแทน",
+  slow: "การ์ดจอช้าเกินไปสำหรับ AI ตัดแบบซ้าย-ขวาแทน",
+  error: "โหลด AI ไม่ได้ ตัดแบบซ้าย-ขวาแทน",
+};
+
 function VocalCutRow(props: {
   value: number;
   onChange: (value: number) => void;
   onDragStart: () => void;
   onDragEnd: () => void;
+  ai: boolean;
+  aiState: AiState;
+  onAiChange: (value: boolean) => void;
 }) {
   const label = props.value === 0 ? "ปิด" : `${props.value} %`;
   return (
@@ -205,6 +218,17 @@ function VocalCutRow(props: {
       <p className="mixer-caption">
         ตัดแบบซ้าย-ขวา ได้ผลดีกับบางเพลงเท่านั้น เสียงร้องอาจเหลืออยู่บ้าง
       </p>
+      <label className="mixer-ai">
+        <input
+          type="checkbox"
+          checked={props.ai}
+          onChange={(event) => props.onAiChange(event.target.checked)}
+        />
+        ตัดด้วย AI
+      </label>
+      <small className="mixer-ai-status" role="status">
+        {props.ai ? AI_STATUS[props.aiState] : "ตัดแบบซ้าย-ขวา ได้ผลดีกับบางเพลง"}
+      </small>
     </div>
   );
 }
@@ -256,6 +280,9 @@ export type MixerPanelProps = {
   onEqChange: (source: MixerSource, gains: EqGains) => void;
   vocalCut: number;
   onVocalCutChange: (value: number) => void;
+  vocalAi: boolean;
+  aiState: AiState;
+  onVocalAiChange: (value: boolean) => void;
   channels: MixerChannel[] | null;
   mutedChannels: number[];
   muteGuide: boolean;
@@ -345,7 +372,7 @@ function MixerPanelImpl(props: MixerPanelProps) {
       </div>
 
       {!props.youtubeAudioAvailable && props.playingSource === "youtube" && (
-        <p className="mixer-caption">คลิป YouTube ใช้เสียงต้นฉบับ อีควอไลเซอร์นี้มีผลกับเพลง MIDI เท่านั้น</p>
+        <p className="mixer-caption">บน Mac คลิป YouTube ใช้เสียงต้นฉบับ ตัดเสียงร้อง ปรับคีย์ และ EQ ใช้กับคลิปไม่ได้</p>
       )}
 
       {props.youtubeAudioAvailable && source === "youtube" ? (
@@ -355,6 +382,9 @@ function MixerPanelImpl(props: MixerPanelProps) {
             onChange={updateVocal}
             onDragStart={() => { draggingVocal.current = true; }}
             onDragEnd={() => { draggingVocal.current = false; }}
+            ai={props.vocalAi}
+            aiState={props.aiState}
+            onAiChange={props.onVocalAiChange}
           />
         </div>
       ) : (
@@ -395,6 +425,8 @@ export const MixerPanel = memo(MixerPanelImpl, (prev, next) =>
   equalEq(prev.midiEq, next.midiEq) &&
   equalEq(prev.youtubeEq, next.youtubeEq) &&
   prev.vocalCut === next.vocalCut &&
+  prev.vocalAi === next.vocalAi &&
+  prev.aiState === next.aiState &&
   prev.channels === next.channels &&
   prev.mutedChannels === next.mutedChannels &&
   prev.muteGuide === next.muteGuide,

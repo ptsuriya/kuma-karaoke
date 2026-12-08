@@ -65,3 +65,15 @@ needed.
 The exception also covers key (pitch) shifting of the embed's audio, using the
 vendored `signalsmith-stretch` 1.3.2. Same limits as above, including stepping
 aside during ads.
+
+## Update 2026-12-08: AI vocal removal, and no YouTube effects on macOS
+
+AI vocal removal falls under the same audio-processing exception. The network
+runs in the app's own page; the embed only exchanges audio chunks with it and
+holds the picture back by the audio delay. Ads bypass both.
+
+Measured in WKWebView: `createMediaElementSource` on a local file reads a
+signal, on a YouTube clip (Media Source) it reads silence. Every YouTube effect
+(left-right cut, EQ, key, AI) depends on that tap, so none works on macOS. The
+UI hides them and the embed script does nothing unless the webview is Chromium.
+On Windows (WebView2) they are untested.

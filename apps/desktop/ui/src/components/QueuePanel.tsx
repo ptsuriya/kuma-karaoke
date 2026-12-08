@@ -1,4 +1,5 @@
 import { label, midiPitch, type QueueItem } from "../useQueue";
+import { YOUTUBE_AUDIO_AVAILABLE } from "../youtube";
 
 export function QueuePanel(props: {
   queue: QueueItem[];
@@ -27,6 +28,7 @@ export function QueuePanel(props: {
           <li key={index}>
             <b>{index + 1}</b>
             <span>{label(item)}</span>
+              {(item.kind === "midi" || YOUTUBE_AUDIO_AVAILABLE) && (
               <span className="pitch-control">
                 {(() => {
                   // A queue item saved before T-K2 landed has no `pitch`
@@ -56,6 +58,7 @@ export function QueuePanel(props: {
                   );
                 })()}
               </span>
+              )}
             <button
               type="button"
               aria-label={`ลบ ${label(item)}`}

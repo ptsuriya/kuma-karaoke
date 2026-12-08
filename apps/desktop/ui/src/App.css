@@ -305,6 +305,8 @@ button.yt-status-action:hover { border-color: var(--accent); }
 .mixer-vocal-controls { display: grid; grid-template-columns: var(--tap) 1fr var(--tap); align-items: center; gap: 4px; }
 .mixer-vocal b { color: var(--sung); font-size: var(--fs-lg); font-variant-numeric: tabular-nums; }
 .vocal-range { accent-color: var(--accent); }
+.mixer-ai { display: flex; align-items: center; gap: var(--sp-2); min-height: var(--tap); }
+.mixer-ai-status { display: block; color: var(--muted); }
 .vocal-range::-webkit-slider-runnable-track { background: linear-gradient(90deg, var(--accent) 0 var(--mixer-value), var(--surface-hover) var(--mixer-value) 100%); }
 .vocal-range::-moz-range-track { background: linear-gradient(90deg, var(--accent) 0 var(--mixer-value), var(--surface-hover) var(--mixer-value) 100%); }
 .mixer-caption { color: var(--muted); font-size: var(--fs-sm); line-height: var(--lh-thai); }

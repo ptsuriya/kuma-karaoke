@@ -16,12 +16,19 @@ type YTApi = {
 const EMBED_CMD_SOURCE = "kuma-yt-embed-cmd";
 const EMBED_STATUS_SOURCE = "kuma-yt-embed-status";
 
+/**
+ * Whether the webview lets Web Audio hear a YouTube clip. WebKit (macOS) gives
+ * silence for Media Source video, so only Chromium (WebView2 on Windows) can.
+ */
+export const YOUTUBE_AUDIO_AVAILABLE = navigator.userAgent.includes("Chrome/");
+
 type EqGains = { low: number; lowMid: number; mid: number; highMid: number; high: number };
 
 export type YouTubeEmbedStatus = {
   type: "ready" | "status" | "error";
   semitones?: number;
   pitchError?: string;
+  aiError?: string;
   vocalCut?: number;
   eq?: EqGains;
   adPlaying?: boolean;
@@ -31,11 +38,20 @@ export type YouTubeEmbedStatus = {
 /** Posts a command into the cross-origin YouTube embed iframe. */
 export function sendEmbedCommand(
   _player: YouTubeController | null,
-  type: "hello" | "vocals" | "eq" | "key",
-  payload: { amount?: number; semitones?: number } & Partial<EqGains> = {},
+  type: "hello" | "vocals" | "eq" | "key" | "ai-port",
+  payload: {
+    amount?: number;
+    semitones?: number;
+    engine?: "ai" | "classic";
+    chunk?: number;
+    shift?: number;
+  } & Partial<EqGains> = {},
+  transfer: Transferable[] = [],
 ) {
+  // Any command makes the embed take over the clip's audio.
+  if (!YOUTUBE_AUDIO_AVAILABLE) return;
   const frame = document.querySelector("iframe");
-  frame?.contentWindow?.postMessage({ source: EMBED_CMD_SOURCE, type, ...payload }, "*");
+  frame?.contentWindow?.postMessage({ source: EMBED_CMD_SOURCE, type, ...payload }, "*", transfer);
 }
 
 /** Subscribes to status messages posted back from the embed. */
@@ -47,6 +63,7 @@ export function onEmbedStatus(handler: (status: YouTubeEmbedStatus) => void): ()
       type: data.type,
       semitones: data.semitones,
       pitchError: data.pitchError,
+      aiError: data.aiError,
       vocalCut: data.vocalCut,
       eq: data.eq,
       adPlaying: data.adPlaying,

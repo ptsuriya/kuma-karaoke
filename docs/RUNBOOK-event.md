@@ -95,3 +95,8 @@ the event, bug fixes only.**
 3. Export or back up the session's data (queue history, requests) from
    `mhee-dev` if the user wants a record; this is a user decision, not
    an automated step.
+
+## เสียง YouTube (ตัดเสียงร้อง, EQ, คีย์, AI)
+
+- ใช้ได้เฉพาะ build บน Windows และต้องลองบนเครื่องจริงก่อนวันงาน บน Mac ปุ่มถูกปิด
+- ก่อน build: `node apps/desktop/copy-ai-assets.mjs` (คัดลอกโมเดล AI จาก watch_together)

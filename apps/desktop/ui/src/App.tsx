@@ -16,8 +16,10 @@ import {
   onEmbedStatus,
   rampYouTubeVolume,
   sendEmbedCommand,
+  YOUTUBE_AUDIO_AVAILABLE,
   type YouTubeController,
 } from "./youtube";
+import { connectAi, setAiAmount, startAi, watchAi, type AiState } from "./aiVocal";
 import "./App.css";
 
 type PlaybackInfo = NowPlaying & {
@@ -43,7 +45,6 @@ type PlayOptions = {
 };
 type DeckSwitched = { generation: number; now_playing: PlaybackInfo };
 
-const YOUTUBE_AUDIO_AVAILABLE = true;
 const EMPTY_EQ: EqGains = { low: 0, lowMid: 0, mid: 0, highMid: 0, high: 0 };
 
 function readEq(name: string): EqGains {
@@ -83,6 +84,10 @@ function App() {
   const [midiEq, setMidiEq] = useState<EqGains>(() => readEq("mixer.eq.midi"));
   const [youtubeEq, setYoutubeEq] = useState<EqGains>(() => readEq("mixer.eq.youtube"));
   const [vocalCut, setVocalCut] = useState(0);
+  const [vocalAi, setVocalAi] = useState(
+    () => localStorage.getItem("mixer.vocalAi") !== "false",
+  );
+  const [aiState, setAiState] = useState<AiState>("off");
   const [muteGuide, setMuteGuide] = useState(
     () => localStorage.getItem("mixer.muteGuide") === "true",
   );
@@ -108,8 +113,6 @@ function App() {
   const [busy, setBusy] = useState(false);
   const eqFrame = useRef<number | null>(null);
   const queuedEq = useRef<{ source: MixerSource; gains: EqGains } | null>(null);
-  const vocalFrame = useRef<number | null>(null);
-  const queuedVocalCut = useRef(0);
   const confirmedEq = useRef({ midi: midiEq, youtube: youtubeEq });
   const confirmedVocalCut = useRef(0);
   // Guards against two starts at once (double click, or end of song).
@@ -178,16 +181,15 @@ function App() {
     });
   }
 
-  function onVocalCutChange(value: number) {
-    setVocalCut(value);
-    queuedVocalCut.current = value;
-    if (vocalFrame.current !== null) return;
-    vocalFrame.current = window.requestAnimationFrame(() => {
-      vocalFrame.current = null;
-      const pending = queuedVocalCut.current;
-      void sendEmbedCommand(youtubePlayerRef.current, "vocals", { amount: pending / 100 });
-      confirmedVocalCut.current = pending;
+  // Left-right stands in until the network is ready, and if it cannot run.
+  const vocalEngine = vocalAi && aiState === "ready" ? "ai" : "classic";
+
+  function sendVocals() {
+    sendEmbedCommand(youtubePlayerRef.current, "vocals", {
+      amount: vocalCut / 100,
+      engine: vocalEngine,
     });
+    setAiAmount(vocalCut / 100);
   }
 
   function isSameMidi(item: QueueItem) {
@@ -341,6 +343,25 @@ function App() {
     );
   }, []);
 
+  useEffect(() => watchAi(setAiState), []);
+
+  useEffect(() => {
+    localStorage.setItem("mixer.vocalAi", String(vocalAi));
+  }, [vocalAi]);
+
+  // Loading takes a GPU and 40 MB, so wait until someone asks for a cut.
+  useEffect(() => {
+    if (YOUTUBE_AUDIO_AVAILABLE && vocalAi && vocalCut > 0 && video) startAi();
+  }, [vocalAi, vocalCut > 0, !!video]);
+
+  useEffect(() => {
+    if (aiState === "ready" && video) connectAi();
+  }, [aiState]);
+
+  useEffect(() => {
+    if (video) sendVocals();
+  }, [vocalCut, vocalEngine]);
+
   useEffect(() => {
     localStorage.setItem("mixer.muteGuide", String(muteGuide));
   }, [muteGuide]);
@@ -352,6 +373,9 @@ function App() {
         setYoutubeEq(confirmedEq.current.youtube);
         localStorage.setItem("mixer.eq.youtube", JSON.stringify(confirmedEq.current.youtube));
         setVocalCut(confirmedVocalCut.current);
+      }
+      if (status.aiError) {
+        setMessage(`ใช้ AI กับคลิปนี้ไม่ได้ ตัดแบบซ้าย-ขวาแทน: ${status.aiError}`);
       }
       if (status.pitchError) {
         setVideoPitch(0);
@@ -641,7 +665,7 @@ function App() {
           next={advance}
           stop={stop}
           skipFailed={skipFailed}
-          playingPitch={video ? videoPitch : currentMidi ? midiPitch(currentMidi.pitch) : null}
+          playingPitch={video ? (YOUTUBE_AUDIO_AVAILABLE ? videoPitch : null) : currentMidi ? midiPitch(currentMidi.pitch) : null}
           onPlayingPitchChange={requestPlayingPitchChange}
           transitionStatus={
             (playing || video) && upNext
@@ -654,7 +678,8 @@ function App() {
             youtubePlayerRef.current = player;
             sendEmbedCommand(player, "key", { semitones: videoPitch });
             sendEmbedCommand(player, "eq", youtubeEq);
-            sendEmbedCommand(player, "vocals", { amount: vocalCut / 100 });
+            connectAi();
+            sendVocals();
           }}
           mixerActive={
             Object.values(midiEq).some((value) => value !== 0) ||
@@ -719,7 +744,10 @@ function App() {
           youtubeEq={youtubeEq}
           onEqChange={onEqChange}
           vocalCut={vocalCut}
-          onVocalCutChange={onVocalCutChange}
+          onVocalCutChange={setVocalCut}
+          vocalAi={vocalAi}
+          aiState={aiState}
+          onVocalAiChange={setVocalAi}
           channels={currentChannels}
           mutedChannels={mutedChannels}
           muteGuide={muteGuide}

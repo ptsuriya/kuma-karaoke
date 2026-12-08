@@ -65,6 +65,17 @@ Research snapshot: 2026-12-05. This file records intended dependency/reuse decis
 - No gapless/seamless/sample-accurate claims for network/YouTube media. YouTube adapter capability is `sampleAccurate: false`, `mixable: false`, `beatSync: false`; transitions are best-effort volume ramps and UI must show accurate status.
 - Respect YouTube/third-party terms and platform behavior differences across Tauri webviews (A08 spike required).
 
+## AI vocal removal (copied 2026-12-08 from the owner's watch_together)
+
+Shipped inside the app bundle, never committed: `apps/desktop/copy-ai-assets.mjs` places them before a build.
+
+| Component | License | Notes |
+|---|---|---|
+| ONNX Runtime Web 1.30.0 | MIT, Copyright (c) Microsoft Corporation | runs the model on WebGPU, unmodified |
+| tsurumeso/vocal-remover v4.0.0 (network and weights, converted to ONNX) | MIT, Copyright (c) 2019 tsurumeso | `vocal-remover-v4.onnx` |
+
+`ui/public/ai/{worker,stream}.js` and the worklet in `src-tauri/youtube-embed.js` are the owner's own code.
+
 ## Distribution checklist (when adding a dependency)
 
 1. Confirm upstream license from the source repository license file and pin version/commit.

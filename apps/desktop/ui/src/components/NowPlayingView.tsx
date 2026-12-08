@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { YouTubeScreen, type YouTubeController } from "../youtube";
+import { YOUTUBE_AUDIO_AVAILABLE, YouTubeScreen, type YouTubeController } from "../youtube";
 import { label, type QueueItem } from "../useQueue";
 import { TvOverlay } from "./TvOverlay";
 
@@ -172,6 +172,9 @@ export function NowPlayingView(props: {
             />
             {playingPitch !== null && (
               <PitchControl pitch={playingPitch} disabled={busy} onChange={onPlayingPitchChange} />
+            )}
+            {!YOUTUBE_AUDIO_AVAILABLE && (
+              <small className="pitch-note">บน Mac ปรับคีย์ YouTube ไม่ได้</small>
             )}
           </>
         ) : playing ? (

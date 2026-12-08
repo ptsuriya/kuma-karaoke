@@ -29,3 +29,7 @@ apps/backend-laravel/public/guest/
 
 # Local asset symlinks (NCN songs / SoundFonts) — real data stays off-git.
 /assets/
+
+# AI vocal removal runtime and weights, copied by apps/desktop/copy-ai-assets.mjs
+apps/desktop/ui/public/ai/vendor/
+*.onnx
