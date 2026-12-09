@@ -199,7 +199,7 @@ function SearchField(props: {
         type="search"
         enterKeyHint="search"
         aria-label="ค้นหาเพลง"
-        placeholder="พิมพ์ชื่อเพลง นักร้อง รหัส หรือวางลิงก์ YouTube"
+        placeholder="ชื่อเพลง นักร้อง รหัส หรือลิงก์"
         value={value}
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={onKeyDown}

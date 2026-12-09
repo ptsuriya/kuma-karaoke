@@ -249,9 +249,9 @@ function ChannelMuteList(props: {
           const muted = props.muted.includes(channel.channel);
           const name = channel.channel === 9
             ? "กลอง"
-            : channel.program === null ? "" : `โปรแกรม ${channel.program}`;
+            : channel.program === null ? "" : INSTRUMENTS[channel.program >> 3];
           return (
-            <li key={channel.channel}>
+            <li key={channel.channel} className={muted ? "muted" : undefined}>
               <span>
                 <strong>ช่อง {channel.channel}</strong>{name && ` · ${name}`}
                 {channel.is_likely_melody && <em> ★ ทำนองนำ</em>}
@@ -259,9 +259,10 @@ function ChannelMuteList(props: {
               <button
                 type="button"
                 aria-pressed={muted}
+                aria-label={`ปิดเสียงช่อง ${channel.channel}`}
                 onClick={() => props.onToggle(channel.channel)}
               >
-                {muted ? "ปิด" : "เปิด"}
+                {muted ? "🔇 เงียบ" : "🔊 ดัง"}
               </button>
             </li>
           );
@@ -270,6 +271,12 @@ function ChannelMuteList(props: {
     </details>
   );
 }
+
+/** General MIDI instrument families, eight programs each. */
+const INSTRUMENTS = [
+  "เปียโน", "เครื่องเคาะทำนอง", "ออร์แกน", "กีตาร์", "เบส", "เครื่องสาย", "วงเครื่องสาย/คอรัส", "ทองเหลือง",
+  "แซกโซโฟน/ปี่", "ขลุ่ย", "ซินธ์ลีด", "ซินธ์แพด", "ซินธ์เอฟเฟกต์", "พื้นเมือง", "เครื่องกระทบ", "เสียงเอฟเฟกต์",
+];
 
 export type MixerPanelProps = {
   hidden: boolean;

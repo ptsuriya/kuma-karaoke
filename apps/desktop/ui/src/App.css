@@ -22,7 +22,7 @@
   --lh-thai: 1.5; --fw-bold: 700;
   --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 32px;
   --radius-sm: 8px; --radius-md: 12px; --radius-pill: 999px;
-  --tap: 48px; --field-h: 56px; --row-h: 64px; --aside-w: clamp(360px, 28vw, 440px);
+  --tap: 48px; --field-h: 56px; --row-h: 64px; --aside-w: clamp(380px, 32vw, 480px);
   --track-h: 8px; --thumb: 28px;
   --ease: cubic-bezier(.2, .8, .2, 1); --dur: 160ms;
 }
@@ -83,11 +83,13 @@ ol, ul { list-style: none; margin: 0; padding: 0; }
 .queue li { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
 .queue li b { color: var(--sung); width: 20px; text-align: right; }
 .queue li span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.queue li button { padding: 2px 8px; }
+.queue li button { min-width: 32px; min-height: 32px; padding: 2px 8px; }
 .pitch-control { display: flex; align-items: center; gap: 4px; flex: none !important; }
 .pitch-control button { padding: 2px 8px; }
 .pitch-note { color: var(--muted); font-size: 13px; }
-.stage .pitch-control { justify-content: center; margin-top: 12px; }
+.stage .pitch-control { justify-content: center; gap: 8px; margin: 12px auto 16px; padding: 4px 8px; font-size: var(--fs-xl); background: #000a; border-radius: var(--radius-pill); width: fit-content; }
+.stage .pitch-control button { width: var(--tap); height: var(--tap); padding: 0; font-size: var(--fs-2xl); border-radius: 50%; }
+.stage .pitch-control b { min-width: 2.2em; color: var(--sung); font-variant-numeric: tabular-nums; }
 .stage .pitch-note { display: block; margin-top: 6px; }
 nav { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 8px 12px; }
 nav button { padding: 6px; position: relative; }
@@ -247,6 +249,8 @@ button.yt-status-action:hover { border-color: var(--accent); }
 .song-row .song-main strong { display: -webkit-box; overflow: hidden; font-size: 18px; line-height: 1.4; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .song-row .song-main small { font-size: 15px; line-height: 1.5; }
 .song-row .badge { align-self: flex-start; margin-top: 2px; font-size: 13px; }
+/* The section heading already says these are local MIDI songs. */
+.song-row-midi .badge { display: none; }
 .song-row button { flex: none; min-height: 48px; }
 .song-row .play-now { width: 48px; padding: 0; background: transparent; }
 .song-row .primary { min-width: 72px; color: var(--bg); }
@@ -320,6 +324,8 @@ button.yt-status-action:hover { border-color: var(--accent); }
 .mixer-channels li strong { font-weight: var(--fw-bold); }
 .mixer-channels li em { color: var(--sung); font-style: normal; }
 .mixer-channels li button { min-width: 64px; min-height: var(--tap); }
+.mixer-channels li.muted > span { opacity: 0.5; text-decoration: line-through; }
+.mixer-channels li button { min-width: 88px; }
 .mixer-channels li button[aria-pressed="true"] { color: var(--sung); background: var(--surface-active); border-color: var(--accent); }
 .mixer-indicator.active { color: var(--sung); }
 .mixer-indicator span { margin-left: 4px; color: var(--accent); font-size: 20px; }
