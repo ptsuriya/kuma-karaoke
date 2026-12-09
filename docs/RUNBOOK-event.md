@@ -96,7 +96,34 @@ the event, bug fixes only.**
    `mhee-dev` if the user wants a record; this is a user decision, not
    an automated step.
 
+## Build บน Windows (เครื่องวันงาน เลือกเมื่อ 2026-12-10)
+
+ติดตั้งก่อน: Git, Node.js LTS, pnpm 10, Rust (MSVC) พร้อม Visual Studio C++ Build Tools, WebView2 Runtime
+
+1. นำโค้ดมา: `git clone https://github.com/ptsuriya/kuma-karaoke.git` (หรือ `git pull`)
+2. คัดลอกโฟลเดอร์ `apps/desktop/ui/public/ai/vendor/` (ราว 41 MB ไม่อยู่ใน git) จากเครื่อง Mac มาไว้ที่เดิม
+3. คัดลอกคลังเพลง NCN และ SoundFont มาไว้ในเครื่อง
+4. จากโฟลเดอร์ repo:
+
+```
+pnpm install
+cd apps/desktop
+ui\node_modules\.bin\tauri.cmd build
+```
+
+ถ้าไม่พบ `tauri.cmd` ใช้ `pnpm --filter @kuma/desktop-ui exec tauri build` จาก `apps/desktop`
+
+### เช็กบนเครื่อง Windows (ยังไม่เคยลองเลย)
+
+- [ ] เปิดแอป โหลดคลังเพลงและ SoundFont เล่นเพลง MIDI ได้ เนื้อร้องภาษาไทยถูก
+- [ ] เล่นคลิป YouTube ได้ และเห็นปุ่มคีย์ (ถ้าขึ้นว่า "บน Mac" แปลว่าตรวจเครื่องผิด)
+- [ ] ตัดเสียงร้องแบบซ้าย-ขวา (ปิดช่อง "ตัดด้วย AI") แล้วได้ยินความต่าง
+- [ ] ปรับคีย์ และ EQ ของคลิป แล้วได้ยินความต่าง
+- [ ] เปิด AI: สถานะขึ้น "AI พร้อม" เสียงร้องหาย ภาพกับเสียงตรงกัน
+- [ ] ระหว่างโฆษณา เสียงปกติ
+- [ ] เปิดเพลงยาว 10 นาที AI ไม่หลุดเป็น "การ์ดจอช้าเกินไป"
+
 ## เสียง YouTube (ตัดเสียงร้อง, EQ, คีย์, AI)
 
 - ใช้ได้เฉพาะ build บน Windows และต้องลองบนเครื่องจริงก่อนวันงาน บน Mac ปุ่มถูกปิด
-- ก่อน build: `node apps/desktop/copy-ai-assets.mjs` (คัดลอกโมเดล AI จาก watch_together)
+- ถ้า build บนเครื่องที่มี repo watch_together: `node apps/desktop/copy-ai-assets.mjs` แทนการคัดลอกโฟลเดอร์
