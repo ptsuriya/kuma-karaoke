@@ -1,13 +1,20 @@
-//! Minimal NCN playback: song listing, SoundFont audio output, lyric timing.
+//! Minimal NCN/EMK playback: song listing, SoundFont audio output, lyric timing.
 
 mod audio;
 mod catalog;
 mod tempo;
 mod transition;
 
-use std::{fs, path::PathBuf, sync::{Arc, atomic::{AtomicBool, AtomicU64, Ordering}, mpsc}};
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc,
+    },
+};
 
-use kuma_midi::{ChannelInfo, load_ncn};
+use kuma_midi::ChannelInfo;
 use serde::{Serialize, Serializer};
 use tauri::AppHandle;
 
@@ -15,7 +22,7 @@ pub use audio::Player;
 pub use catalog::SongEntry;
 
 use audio::{Command, Current};
-use catalog::{companion_path, list_songs_inner, resolve_companion, safe_name};
+use catalog::{list_songs_inner, load_song};
 use tempo::now_playing;
 use transition::{PlaybackNowPlaying as BasePlaybackNowPlaying, TransitionSettings, song_timing};
 
@@ -96,30 +103,7 @@ pub fn play_song(
 ) -> Result<PlaybackNowPlaying, String> {
     player.register_app(&app);
     let root = PathBuf::from(root);
-    let (folder, id) = (safe_name(&folder)?, safe_name(&id)?);
-    // Prefer the on-disk companion names recorded by `list_songs`; fall back to
-    // a case-insensitive lookup for callers that predate those fields.
-    let lyr = match lyr {
-        Some(name) => safe_name(&name)?.to_owned(),
-        None => resolve_companion(&root, "LYRICS", "lyr", folder, id)
-            .unwrap_or_else(|| format!("{id}.lyr")),
-    };
-    let cur = match cur {
-        Some(name) => safe_name(&name)?.to_owned(),
-        None => resolve_companion(&root, "CURSOR", "cur", folder, id)
-            .unwrap_or_else(|| format!("{id}.cur")),
-    };
-    let mid = resolve_companion(&root, "SONG", "mid", folder, id)
-        .unwrap_or_else(|| format!("{id}.mid"));
-    let ncn = load_ncn(
-        &fs::read(companion_path(&root, "SONG", folder, &mid)?)
-            .map_err(|e| format!("cannot read .mid: {e}"))?,
-        &fs::read(companion_path(&root, "LYRICS", folder, &lyr)?)
-            .map_err(|e| format!("cannot read .lyr: {e}"))?,
-        &fs::read(companion_path(&root, "CURSOR", folder, &cur)?)
-            .map_err(|e| format!("cannot read .cur: {e}"))?,
-    )
-    .map_err(|e| e.to_string())?;
+    let ncn = load_song(&root, &folder, &id, lyr.as_deref(), cur.as_deref())?;
     let channels = kuma_midi::channel_summary(&ncn.song);
     let pitch = pitch.clamp(-12, 12);
     let muted_channels = starting_mutes(muted_channels, mute_guide, &channels);
@@ -193,22 +177,7 @@ pub fn prepare_next(
 ) -> Result<(), String> {
     player.register_app(&app);
     let root = PathBuf::from(root);
-    let (folder, id) = (safe_name(&folder)?, safe_name(&id)?);
-    let lyr = resolve_companion(&root, "LYRICS", "lyr", folder, id)
-        .unwrap_or_else(|| format!("{id}.lyr"));
-    let cur = resolve_companion(&root, "CURSOR", "cur", folder, id)
-        .unwrap_or_else(|| format!("{id}.cur"));
-    let mid = resolve_companion(&root, "SONG", "mid", folder, id)
-        .unwrap_or_else(|| format!("{id}.mid"));
-    let ncn = load_ncn(
-        &fs::read(companion_path(&root, "SONG", folder, &mid)?)
-            .map_err(|e| format!("cannot read .mid: {e}"))?,
-        &fs::read(companion_path(&root, "LYRICS", folder, &lyr)?)
-            .map_err(|e| format!("cannot read .lyr: {e}"))?,
-        &fs::read(companion_path(&root, "CURSOR", folder, &cur)?)
-            .map_err(|e| format!("cannot read .cur: {e}"))?,
-    )
-    .map_err(|e| e.to_string())?;
+    let ncn = load_song(&root, &folder, &id, None, None)?;
     let channels = kuma_midi::channel_summary(&ncn.song);
     let pitch = pitch.clamp(-12, 12);
     let muted_channels = starting_mutes(muted_channels, mute_guide, &channels);

@@ -1,7 +1,7 @@
 //! Song catalog scanning and cache.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
     time::SystemTime,
@@ -9,19 +9,29 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+/// A song stored as a `.mid` plus its companion `.lyr` and `.cur` files.
+const FORMAT_NCN: &str = "ncn";
+/// A song stored as a single `.emk` container file.
+const FORMAT_EMK: &str = "emk";
+
 #[derive(Serialize, Deserialize, Clone)]
 pub struct SongEntry {
     pub folder: String,
     pub id: String,
     pub title: String,
     pub artist: String,
-    /// Actual on-disk `.mid` file name for this song.
+    /// Actual on-disk `.mid` file name for this song, or the `.emk` file name
+    /// when the song comes from a container.
     pub mid: String,
     /// Actual on-disk `.lyr` file name for this song (may differ in letter
     /// case from `id`), so `play_song` can read it on a case-sensitive disk.
+    /// Empty for a container song, which carries its own lyrics.
     pub lyr: String,
-    /// Actual on-disk `.cur` file name for this song.
+    /// Actual on-disk `.cur` file name for this song. Empty for a container
+    /// song, which carries its own cursor.
     pub cur: String,
+    /// Where the song comes from: `"ncn"` or `"emk"`.
+    pub format: String,
     /// Whether this song's .mid/.lyr/.cur actually parse together. A
     /// multi-year, multi-source library has a real fraction of songs with
     /// missing or mismatched companion files; the UI uses this to hide
@@ -45,7 +55,7 @@ struct CachedFolder {
 type CatalogCache = std::collections::HashMap<String, CachedFolder>;
 
 fn catalog_cache_path(root: &Path) -> PathBuf {
-    root.join(".kuma_catalog.v4.json")
+    root.join(".kuma_catalog.v5.json")
 }
 
 fn read_catalog_cache(root: &Path) -> CatalogCache {
@@ -145,6 +155,61 @@ fn scan_folder(root: &Path, folder: &str, dir: &Path) -> Vec<SongEntry> {
             mid: mid_name.to_owned(),
             lyr: lyr_name.clone(),
             cur: cur_name,
+            format: FORMAT_NCN.to_owned(),
+            playable,
+        });
+    }
+    songs
+}
+
+/// Scans one `EMK/<folder>` directory. A container file carries its own
+/// `.mid`/`.lyr`/`.cur`, so there are no companion files to resolve; the title
+/// and artist come from the container's own `SONG_INFO` part. A file that
+/// cannot be decoded is still listed, flagged unplayable, exactly like an NCN
+/// song whose companion files do not line up.
+fn scan_emk_folder(folder: &str, dir: &Path) -> Vec<SongEntry> {
+    let mut songs = Vec::new();
+    let Ok(files) = fs::read_dir(dir) else {
+        return songs;
+    };
+    for file in files.flatten() {
+        let path = file.path();
+        let is_emk = path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("emk"));
+        if !is_emk {
+            continue;
+        }
+        let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let (title, artist, playable) = match fs::read(&path)
+            .map(|bytes| kuma_midi::decode_emk(&bytes))
+        {
+            Ok(Ok(parts)) => {
+                let info = parts
+                    .song_info
+                    .as_deref()
+                    .map(kuma_midi::parse_song_info)
+                    .unwrap_or_default();
+                let playable =
+                    kuma_midi::load_ncn(&parts.midi, &parts.lyrics, &parts.cursor).is_ok();
+                (info.title, info.artist, playable)
+            }
+            _ => (String::new(), String::new(), false),
+        };
+        songs.push(SongEntry {
+            folder: folder.to_owned(),
+            id: id.to_owned(),
+            title,
+            artist,
+            mid: name.to_owned(),
+            lyr: String::new(),
+            cur: String::new(),
+            format: FORMAT_EMK.to_owned(),
             playable,
         });
     }
@@ -153,38 +218,62 @@ fn scan_folder(root: &Path, folder: &str, dir: &Path) -> Vec<SongEntry> {
 
 pub fn list_songs_inner(root: String) -> Result<Vec<SongEntry>, String> {
     let root = PathBuf::from(root);
-    let folders =
-        fs::read_dir(root.join("SONG")).map_err(|e| format!("cannot read the SONG folder: {e}"))?;
     let mut cache = read_catalog_cache(&root);
     let mut fresh = CatalogCache::new();
-    let mut songs = Vec::new();
+    let mut songs: Vec<SongEntry> = Vec::new();
+    // A library can hold the same song twice, once as an NCN triplet and once
+    // as an EMK container. The triplet is scanned first and wins, so every
+    // `folder/id` is listed exactly once.
+    let mut listed: HashSet<(String, String)> = HashSet::new();
     // Rewriting the cache file costs a full (de)serialize of every song in
     // the library: skip it unless a folder was actually rescanned or
     // dropped, so a click that finds nothing changed stays cheap.
     let mut changed = false;
-    for folder in folders.flatten() {
-        let Ok(metadata) = folder.metadata() else {
+    let mut found_a_library = false;
+
+    for (format, dir_name) in [(FORMAT_NCN, "SONG"), (FORMAT_EMK, "EMK")] {
+        let Ok(folders) = fs::read_dir(root.join(dir_name)) else {
             continue;
         };
-        let Ok(modified) = metadata.modified() else {
-            continue;
-        };
-        let name = folder.file_name().to_string_lossy().into_owned();
-        let entries = match cache.remove(&name) {
-            Some(cached) if cached.modified == modified => cached.songs,
-            _ => {
-                changed = true;
-                scan_folder(&root, &name, &folder.path())
+        found_a_library = true;
+        for folder in folders.flatten() {
+            let Ok(metadata) = folder.metadata() else {
+                continue;
+            };
+            let Ok(modified) = metadata.modified() else {
+                continue;
+            };
+            let name = folder.file_name().to_string_lossy().into_owned();
+            // NCN and EMK folders are cached separately: their entries differ,
+            // and a folder of one kind must not shadow the other.
+            let key = format!("{format}:{name}");
+            let entries = match cache.remove(&key) {
+                Some(cached) if cached.modified == modified => cached.songs,
+                _ => {
+                    changed = true;
+                    if format == FORMAT_EMK {
+                        scan_emk_folder(&name, &folder.path())
+                    } else {
+                        scan_folder(&root, &name, &folder.path())
+                    }
+                }
+            };
+            for entry in &entries {
+                if listed.insert((entry.folder.clone(), entry.id.clone())) {
+                    songs.push(entry.clone());
+                }
             }
-        };
-        songs.extend(entries.iter().cloned());
-        fresh.insert(
-            name,
-            CachedFolder {
-                modified,
-                songs: entries,
-            },
-        );
+            fresh.insert(
+                key,
+                CachedFolder {
+                    modified,
+                    songs: entries,
+                },
+            );
+        }
+    }
+    if !found_a_library {
+        return Err("cannot read the SONG or EMK folder".into());
     }
     // Any folder left in `cache` no longer exists on disk; dropping it is
     // also a change worth persisting.
@@ -228,6 +317,48 @@ pub fn resolve_companion(
     companion_names(&root.join(kind).join(folder), ext)
         .get(&id.to_lowercase())
         .cloned()
+}
+
+/// Loads one song from disk: from an EMK container when the library has one
+/// for this id, otherwise from the NCN triplet. `lyr` and `cur` are the
+/// on-disk companion names recorded by `list_songs`; without them the names
+/// are looked up case-insensitively.
+pub fn load_song(
+    root: &Path,
+    folder: &str,
+    id: &str,
+    lyr: Option<&str>,
+    cur: Option<&str>,
+) -> Result<kuma_midi::NcnSong, String> {
+    let (folder, id) = (safe_name(folder)?, safe_name(id)?);
+
+    if let Some(name) = resolve_companion(root, "EMK", "emk", folder, id) {
+        let bytes = fs::read(companion_path(root, "EMK", folder, &name)?)
+            .map_err(|e| format!("cannot read .emk: {e}"))?;
+        return kuma_midi::load_emk(&bytes).map_err(|e| e.to_string());
+    }
+
+    let lyr = match lyr {
+        Some(name) => safe_name(name)?.to_owned(),
+        None => resolve_companion(root, "LYRICS", "lyr", folder, id)
+            .unwrap_or_else(|| format!("{id}.lyr")),
+    };
+    let cur = match cur {
+        Some(name) => safe_name(name)?.to_owned(),
+        None => resolve_companion(root, "CURSOR", "cur", folder, id)
+            .unwrap_or_else(|| format!("{id}.cur")),
+    };
+    let mid = resolve_companion(root, "SONG", "mid", folder, id)
+        .unwrap_or_else(|| format!("{id}.mid"));
+    kuma_midi::load_ncn(
+        &fs::read(companion_path(root, "SONG", folder, &mid)?)
+            .map_err(|e| format!("cannot read .mid: {e}"))?,
+        &fs::read(companion_path(root, "LYRICS", folder, &lyr)?)
+            .map_err(|e| format!("cannot read .lyr: {e}"))?,
+        &fs::read(companion_path(root, "CURSOR", folder, &cur)?)
+            .map_err(|e| format!("cannot read .cur: {e}"))?,
+    )
+    .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -286,6 +417,186 @@ mod tests {
                 .unwrap()
                 .exists()
         );
+
+        fs::remove_dir_all(&root).ok();
+    }
+
+    fn temp_root(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "kuma-{tag}-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ))
+    }
+
+    fn midi() -> Vec<u8> {
+        let smf = midly::Smf {
+            header: midly::Header::new(
+                midly::Format::SingleTrack,
+                midly::Timing::Metrical(midly::num::u15::new(480)),
+            ),
+            tracks: vec![vec![midly::TrackEvent {
+                delta: midly::num::u28::new(0),
+                kind: midly::TrackEventKind::Meta(midly::MetaMessage::EndOfTrack),
+            }]],
+        };
+        let mut bytes = Vec::new();
+        smf.write_std(&mut bytes).expect("fixture writes");
+        bytes
+    }
+
+    /// Writes a part-table field the way real `.emk` files do: the narrowest
+    /// type tag that fits.
+    fn number_field(value: usize) -> Vec<u8> {
+        if value <= usize::from(u8::MAX) {
+            vec![0x02, value as u8]
+        } else if value <= usize::from(u16::MAX) {
+            let mut field = vec![0x03];
+            field.extend_from_slice(&(value as u16).to_le_bytes());
+            field
+        } else {
+            let mut field = vec![0x04];
+            field.extend_from_slice(&(value as u32).to_le_bytes());
+            field
+        }
+    }
+
+    fn text_field(text: &[u8]) -> Vec<u8> {
+        let mut field = vec![0x06, text.len() as u8];
+        field.extend_from_slice(text);
+        field
+    }
+
+    /// Builds an `.emk` container in the documented layout (see the `emk`
+    /// module in `kuma-midi`), so the catalog can be tested without shipping
+    /// a real song file.
+    fn emk(parts: &[(&str, &[u8])]) -> Vec<u8> {
+        use std::io::Write;
+
+        let mut data = vec![0_u8; 0x65];
+        data[..5].copy_from_slice(b".SFDS");
+        let mut entries = Vec::new();
+        for (name, raw) in parts {
+            let begin = data.len();
+            let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+            encoder.write_all(raw).expect("fixture compresses");
+            data.extend_from_slice(&encoder.finish().expect("fixture finishes"));
+            entries.push((*name, raw.len(), begin, data.len()));
+        }
+        let table_start = data.len();
+        for (name, size, begin, end) in entries {
+            data.extend_from_slice(b"SFDS");
+            data.extend_from_slice(&text_field(name.as_bytes()));
+            data.extend_from_slice(&number_field(size));
+            data.extend_from_slice(&number_field(0));
+            data.extend_from_slice(&number_field(begin));
+            data.extend_from_slice(&number_field(end));
+            data.extend_from_slice(&number_field(1));
+            data.extend_from_slice(&number_field(0));
+            data.extend_from_slice(&[0_u8; 16]);
+            data.extend_from_slice(&text_field(b""));
+            data.extend_from_slice(&number_field(0));
+        }
+        let table_end = data.len();
+        data.extend_from_slice(&[0_u8; 8]);
+        data[0x22..0x2A].copy_from_slice(&(table_start as u64).to_le_bytes());
+        data[0x2A..0x32].copy_from_slice(&(table_end as u64).to_le_bytes());
+        for (index, byte) in data.iter_mut().enumerate() {
+            *byte ^= [0xAF, 0xF2, 0x4C, 0x9C, 0xE9, 0xEA, 0x99, 0x43][index % 8];
+        }
+        data
+    }
+
+    #[test]
+    fn emk_songs_are_listed_and_loaded_from_their_container() {
+        let root = temp_root("emk");
+        fs::create_dir_all(root.join("EMK").join("001")).unwrap();
+        let file = emk(&[
+            (
+                "SONG_INFO",
+                b"CODE=X\r\nTITLE=Container Title\r\nARTIST=Container Artist\r\n",
+            ),
+            ("MIDI_DATA", &midi()),
+            ("LYRIC_DATA", b"Title\nArtist\nC\n\nabc"),
+            ("CURSOR_DATA", &[0_u8, 1, 0, 2, 0, 3, 0, 4]),
+        ]);
+        fs::write(root.join("EMK").join("001").join("X.emk"), file).unwrap();
+
+        let songs = list_songs_inner(root.to_string_lossy().into_owned()).unwrap();
+        let entry = songs.iter().find(|song| song.id == "X").expect("song listed");
+
+        assert_eq!(entry.format, FORMAT_EMK);
+        assert_eq!(entry.mid, "X.emk");
+        assert_eq!(entry.title, "Container Title");
+        assert_eq!(entry.artist, "Container Artist");
+        assert!(entry.playable);
+
+        let song = load_song(&root, "001", "X", None, None).unwrap();
+        assert_eq!(song.title, "Container Title");
+        assert_eq!(song.lines[0].text, "abc");
+
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn an_ncn_triplet_wins_over_a_container_with_the_same_id() {
+        let root = temp_root("emk-duplicate");
+        for dir in ["SONG", "LYRICS", "CURSOR", "EMK"] {
+            fs::create_dir_all(root.join(dir).join("001")).unwrap();
+        }
+        fs::write(root.join("SONG").join("001").join("X.mid"), [0_u8]).unwrap();
+        fs::write(
+            root.join("LYRICS").join("001").join("X.lyr"),
+            "Title\nArtist\n",
+        )
+        .unwrap();
+        fs::write(root.join("CURSOR").join("001").join("X.cur"), [0_u8, 2]).unwrap();
+        let file = emk(&[
+            ("MIDI_DATA", &midi()),
+            ("LYRIC_DATA", b"T\nA\nC\n\nabc"),
+            ("CURSOR_DATA", &[0_u8, 1, 0, 2, 0, 3, 0, 4]),
+        ]);
+        fs::write(root.join("EMK").join("001").join("X.emk"), file).unwrap();
+
+        let songs = list_songs_inner(root.to_string_lossy().into_owned()).unwrap();
+
+        assert_eq!(songs.iter().filter(|song| song.id == "X").count(), 1);
+        let entry = songs.iter().find(|song| song.id == "X").unwrap();
+        assert_eq!(entry.format, FORMAT_NCN);
+        assert_eq!(entry.mid, "X.mid");
+
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn an_unreadable_container_is_listed_but_not_playable() {
+        let root = temp_root("emk-broken");
+        fs::create_dir_all(root.join("EMK").join("001")).unwrap();
+        fs::write(
+            root.join("EMK").join("001").join("X.emk"),
+            b"not an emk file",
+        )
+        .unwrap();
+
+        let songs = list_songs_inner(root.to_string_lossy().into_owned()).unwrap();
+        let entry = songs.iter().find(|song| song.id == "X").expect("song listed");
+
+        assert_eq!(entry.format, FORMAT_EMK);
+        assert!(!entry.playable);
+        assert!(load_song(&root, "001", "X", None, None).is_err());
+
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn a_root_without_a_song_or_emk_folder_is_an_error() {
+        let root = temp_root("empty");
+        fs::create_dir_all(&root).unwrap();
+
+        assert!(list_songs_inner(root.to_string_lossy().into_owned()).is_err());
 
         fs::remove_dir_all(&root).ok();
     }
@@ -383,25 +694,20 @@ mod tests {
         let mut shortfall_not_absorbable_bucket = Bucket::default();
         let mut shortfall_over_cap = 0;
         let mut shortfall_not_absorbable = 0;
-        let mut emk_skipped = 0;
+        let mut emk_songs = 0;
         let mut ok = 0;
         for entry in &songs {
-            if [entry.id.as_str(), entry.lyr.as_str(), entry.cur.as_str()]
-                .iter()
-                .any(|name| name.to_ascii_lowercase().ends_with(".emk"))
-            {
-                emk_skipped += 1;
-                continue;
+            let is_emk = entry.format == FORMAT_EMK;
+            if is_emk {
+                emk_songs += 1;
             }
-            let result = (|| -> Result<_, String> {
-                let mid = fs::read(companion_path(&root, "SONG", &entry.folder, &entry.mid)?)
-                    .map_err(|e| e.to_string())?;
-                let lyr = fs::read(companion_path(&root, "LYRICS", &entry.folder, &entry.lyr)?)
-                    .map_err(|e| e.to_string())?;
-                let cur = fs::read(companion_path(&root, "CURSOR", &entry.folder, &entry.cur)?)
-                    .map_err(|e| e.to_string())?;
-                kuma_midi::load_ncn(&mid, &lyr, &cur).map_err(|e| e.to_string())
-            })();
+            let result = load_song(
+                &root,
+                &entry.folder,
+                &entry.id,
+                Some(&entry.lyr),
+                Some(&entry.cur),
+            );
             match result {
                 Ok(_) => ok += 1,
                 Err(message) => {
@@ -409,21 +715,29 @@ mod tests {
                     let sample = format!("{}/{}", entry.folder, entry.id);
                     if let Some((available, required)) = shortfall_parts(&message) {
                         let shortfall = required.saturating_sub(available);
-                        match trailing_line_count_for_shortfall(
-                            &fs::read(
-                                companion_path(&root, "LYRICS", &entry.folder, &entry.lyr).unwrap(),
-                            )
-                            .unwrap_or_default(),
-                            shortfall,
-                        ) {
-                            Some(line_count) if line_count > MAX_UNTIMED_TAIL_LINES => {
-                                shortfall_over_cap += 1;
-                                add_sample(&mut shortfall_over_cap_bucket, sample.clone());
-                            }
-                            Some(_) => {}
-                            None => {
-                                shortfall_not_absorbable += 1;
-                                add_sample(&mut shortfall_not_absorbable_bucket, sample.clone());
+                        // The trailing-line analysis reads the raw .lyr, which
+                        // only an NCN triplet has.
+                        if !is_emk {
+                            match trailing_line_count_for_shortfall(
+                                &fs::read(
+                                    companion_path(&root, "LYRICS", &entry.folder, &entry.lyr)
+                                        .unwrap(),
+                                )
+                                .unwrap_or_default(),
+                                shortfall,
+                            ) {
+                                Some(line_count) if line_count > MAX_UNTIMED_TAIL_LINES => {
+                                    shortfall_over_cap += 1;
+                                    add_sample(&mut shortfall_over_cap_bucket, sample.clone());
+                                }
+                                Some(_) => {}
+                                None => {
+                                    shortfall_not_absorbable += 1;
+                                    add_sample(
+                                        &mut shortfall_not_absorbable_bucket,
+                                        sample.clone(),
+                                    );
+                                }
                             }
                         }
                         add_sample(cursor_buckets.entry(shortfall as i64).or_default(), sample);
@@ -436,7 +750,7 @@ mod tests {
                 }
             }
         }
-        println!("EMK files skipped without inspection: {emk_skipped}");
+        println!("EMK container songs in this library: {emk_songs}");
         println!("parsed {ok} / {} songs", songs.len());
         let mut failures: Vec<_> = failures.into_iter().collect();
         failures.sort_by_key(|(_, count)| std::cmp::Reverse(*count));

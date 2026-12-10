@@ -2175,6 +2175,7 @@ version = "0.1.0"
 dependencies = [
  "cpal",
  "encoding_rs",
+ "flate2",
  "kuma-audio",
  "kuma-midi",
  "kuma-synth",
@@ -2193,6 +2194,7 @@ name = "kuma-midi"
 version = "0.1.0"
 dependencies = [
  "encoding_rs",
+ "flate2",
  "kuma-audio",
  "midly",
 ]

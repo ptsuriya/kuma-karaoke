@@ -9,8 +9,10 @@ use midly::{
     MetaMessage, MidiMessage, Smf, TrackEventKind,
 };
 
+mod emk;
 mod ncn;
 
+pub use emk::{decode_emk, load_emk, parse_song_info, EmkInfo, EmkParts};
 pub use ncn::{load_ncn, NcnLine, NcnSong};
 
 /// One lyric syllable or word, positioned on the SMF delta-time clock.
@@ -55,6 +57,7 @@ pub struct ChannelInfo {
 pub enum MidiError {
     InvalidSmf(String),
     InvalidNcn(String),
+    InvalidEmk(String),
 }
 
 impl fmt::Display for MidiError {
@@ -62,6 +65,7 @@ impl fmt::Display for MidiError {
         match self {
             Self::InvalidSmf(message) => write!(formatter, "invalid Standard MIDI File: {message}"),
             Self::InvalidNcn(message) => write!(formatter, "invalid NCN data: {message}"),
+            Self::InvalidEmk(message) => write!(formatter, "invalid EMK data: {message}"),
         }
     }
 }
