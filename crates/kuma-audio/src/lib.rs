@@ -7,6 +7,7 @@
 pub mod clock;
 pub mod engine;
 pub mod eq;
+pub mod limiter;
 pub mod mixer;
 pub mod source;
 
@@ -15,5 +16,6 @@ pub use engine::{
     Command, CrossfadeCurve, DeckId, DeckStatus, Engine, EngineCommand, EngineCore, EngineHandle,
 };
 pub use eq::Eq;
+pub use limiter::Limiter;
 pub use mixer::{Curve, Deck, Mixer};
 pub use source::Source;

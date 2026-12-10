@@ -58,6 +58,12 @@ fn catalog_cache_path(root: &Path) -> PathBuf {
     root.join(".kuma_catalog.v5.json")
 }
 
+/// Per-song loudness measurements (see `loudness.rs`), kept beside the
+/// catalog cache so a song is measured once per library.
+pub(crate) fn loudness_cache_path(root: &Path) -> PathBuf {
+    root.join(".kuma_loudness.v1.json")
+}
+
 fn read_catalog_cache(root: &Path) -> CatalogCache {
     fs::read(catalog_cache_path(root))
         .ok()
@@ -317,6 +323,22 @@ pub fn resolve_companion(
     companion_names(&root.join(kind).join(folder), ext)
         .get(&id.to_lowercase())
         .cloned()
+}
+
+/// The file a song plays from, with its on-disk name, chosen as
+/// [`load_song`] chooses: the EMK container when there is one, else the
+/// NCN `.mid`. Per-song caches (loudness) key on this file.
+pub(crate) fn song_source_file(root: &Path, folder: &str, id: &str) -> Option<(PathBuf, String)> {
+    let (folder, id) = (safe_name(folder).ok()?, safe_name(id).ok()?);
+    let (kind, name) = match resolve_companion(root, "EMK", "emk", folder, id) {
+        Some(name) => ("EMK", name),
+        None => (
+            "SONG",
+            resolve_companion(root, "SONG", "mid", folder, id).unwrap_or_else(|| format!("{id}.mid")),
+        ),
+    };
+    let path = companion_path(root, kind, folder, &name).ok()?;
+    Some((path, format!("{kind}/{name}")))
 }
 
 /// Loads one song from disk: from an EMK container when the library has one
@@ -589,6 +611,24 @@ mod tests {
         assert!(load_song(&root, "001", "X", None, None).is_err());
 
         fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn the_loudness_key_follows_the_file_a_song_plays_from() {
+        let root = temp_root("source-file");
+        fs::create_dir_all(root.join("SONG/A")).unwrap();
+        fs::create_dir_all(root.join("EMK/A")).unwrap();
+        fs::write(root.join("SONG/A/Ncn1.MID"), b"").unwrap();
+        fs::write(root.join("SONG/A/both.mid"), b"").unwrap();
+        fs::write(root.join("EMK/A/Both.EMK"), b"").unwrap();
+
+        let (path, name) = song_source_file(&root, "A", "ncn1").unwrap();
+        assert_eq!((path, name.as_str()), (root.join("SONG/A/Ncn1.MID"), "SONG/Ncn1.MID"));
+        // Like `load_song`, a container wins over a triplet with the same id.
+        let (path, name) = song_source_file(&root, "A", "both").unwrap();
+        assert_eq!((path, name.as_str()), (root.join("EMK/A/Both.EMK"), "EMK/Both.EMK"));
+        assert!(song_source_file(&root, "..", "both").is_none());
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

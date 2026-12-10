@@ -109,9 +109,29 @@ let api: Promise<YTApi> | null = null;
 /** The host volume (0-100). Fades run between silence and this level. */
 let level = 100;
 
+/**
+ * Loudness-matching factor for YouTube (1 = none). YouTube already plays
+ * loud music at about -14 LUFS and KUMA brings MIDI songs to -16 LUFS, so
+ * with loudness matching on, clips play 2 dB lower to sit beside them. Only
+ * the IFrame API's `setVolume` is used, never the audio itself.
+ */
+export const YOUTUBE_LOUDNESS_TRIM = 10 ** (-2 / 20);
+let trim = 1;
+
+/** The volume actually sent to the player: host level times the trim. */
+function effectiveLevel() {
+  return Math.round(level * trim);
+}
+
 export function setYouTubeLevel(player: YouTubeController | null, value: number) {
   level = Math.max(0, Math.min(100, Math.round(value)));
-  player?.setVolume(level);
+  player?.setVolume(effectiveLevel());
+}
+
+/** Turns YouTube's loudness-matching trim on or off. */
+export function setYouTubeLoudness(player: YouTubeController | null, enabled: boolean) {
+  trim = enabled ? YOUTUBE_LOUDNESS_TRIM : 1;
+  player?.setVolume(effectiveLevel());
 }
 
 /** Ramps volume, with `from` and `to` as percentages of the host volume. */
@@ -124,7 +144,9 @@ export async function rampYouTubeVolume(
   const steps = durationMs <= 0 ? 1 : 6;
   const interval = durationMs / steps;
   for (let step = 0; step <= steps; step += 1) {
-    player.setVolume(Math.round(((from + ((to - from) * step) / steps) * level) / 100));
+    player.setVolume(
+      Math.round(((from + ((to - from) * step) / steps) * level * trim) / 100),
+    );
     if (step < steps) {
       await new Promise<void>((resolve) => window.setTimeout(resolve, interval));
     }
@@ -206,7 +228,7 @@ export function YouTubeScreen(props: {
               if (handlers.current.rampOnReady) {
                 void rampYouTubeVolume(event.target, 0, 100).catch(() => undefined);
               } else {
-                event.target.setVolume(level);
+                event.target.setVolume(effectiveLevel());
               }
             },
             onStateChange: (event: { data: number }) => {

@@ -173,10 +173,12 @@ impl Crossfade {
     }
 }
 
-/// One mixer deck: an optional source plus a smoothed gain stage.
+/// One mixer deck: an optional source plus two smoothed gain stages, the
+/// fader gain (starts, stops, fades) and a trim (loudness matching).
 pub struct Deck {
     source: Option<Box<dyn Source>>,
     gain: GainRamp,
+    trim: GainRamp,
 }
 
 impl Deck {
@@ -184,6 +186,7 @@ impl Deck {
         Self {
             source: None,
             gain: GainRamp::new(1.0, Curve::Linear),
+            trim: GainRamp::new(1.0, Curve::Linear),
         }
     }
 
@@ -245,6 +248,18 @@ impl Deck {
     /// Current deck gain.
     pub fn gain(&self) -> f32 {
         self.gain.current()
+    }
+
+    /// Sets the deck trim (a loudness-matching gain applied on top of the
+    /// fader gain), ramping over `ramp_frames` samples.
+    pub fn set_trim(&mut self, trim: f32, ramp_frames: u32) {
+        let trim = if trim.is_finite() { trim } else { 1.0 };
+        self.trim.set_target(trim, ramp_frames);
+    }
+
+    /// Current deck trim.
+    pub fn trim(&self) -> f32 {
+        self.trim.current()
     }
 
     /// Selects the interpolation law for future deck gain ramps.
@@ -412,8 +427,8 @@ impl Mixer {
         let b = &scratch[1][..len];
         for frame in 0..frames {
             let (gain_a, gain_b) = crossfade.next_weights();
-            let deck_a_gain = deck_a.gain.next();
-            let deck_b_gain = deck_b.gain.next();
+            let deck_a_gain = deck_a.gain.next() * deck_a.trim.next();
+            let deck_b_gain = deck_b.gain.next() * deck_b.trim.next();
             let master_gain = master.next();
             for channel in 0..2 {
                 let index = frame * 2 + channel;

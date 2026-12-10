@@ -24,6 +24,8 @@ export type StageState = {
   joinCode: string;
   /** Host volume 0-100, the level YouTube fades run to. */
   volume: number;
+  /** Loudness matching: the clip plays 2 dB lower (`setVolume` only). */
+  loudness: boolean;
   /** Whether the host wants the AI vocal cut for the clip. */
   aiWanted: boolean;
 };

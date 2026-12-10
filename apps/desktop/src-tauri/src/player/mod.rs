@@ -2,19 +2,22 @@
 
 mod audio;
 mod catalog;
+mod loudness;
 mod tempo;
 mod transition;
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
+    thread,
 };
 
-use kuma_midi::ChannelInfo;
+use kuma_midi::{ChannelInfo, NcnSong};
+use kuma_synth::SoundFont;
 use serde::{Serialize, Serializer};
 use tauri::AppHandle;
 
@@ -22,9 +25,69 @@ pub use audio::Player;
 pub use catalog::SongEntry;
 
 use audio::{Command, Current};
-use catalog::{list_songs_inner, load_song};
+use catalog::{list_songs_inner, load_song, song_source_file};
+use loudness::{GainCell, SongKey};
 use tempo::now_playing;
 use transition::{PlaybackNowPlaying as BasePlaybackNowPlaying, TransitionSettings, song_timing};
+
+/// A song's loudness trim, and whether it still has to be measured.
+struct LoudnessPlan {
+    cell: GainCell,
+    root: PathBuf,
+    key: Option<SongKey>,
+    measure: bool,
+}
+
+/// Starting trim for a song: its cached measurement, or the median of the
+/// songs measured before it. The cache key is the file the song plays from
+/// (its EMK container or its `.mid`), so editing it measures it again.
+fn plan_loudness(player: &Player, root: &Path, folder: &str, id: &str) -> Result<LoudnessPlan, String> {
+    let key = song_source_file(root, folder, id)
+        .and_then(|(path, name)| SongKey::new(&path, folder, &name));
+    let cell = loudness::gain_cell(1.0);
+    let start = player
+        .loudness
+        .lock()
+        .map_err(|e| e.to_string())?
+        .start(root, key.as_ref(), &cell);
+    cell.store(start.gain.to_bits(), Ordering::Relaxed);
+    Ok(LoudnessPlan {
+        cell,
+        root: root.to_owned(),
+        key,
+        measure: start.measure,
+    })
+}
+
+/// Measures a song on its own worker thread (never the audio callback), then
+/// caches the result and moves any deck still holding the song to it.
+fn measure_in_background(
+    player: &Player,
+    plan: LoudnessPlan,
+    sound_font: Arc<SoundFont>,
+    ncn: NcnSong,
+) -> Result<(), String> {
+    if !plan.measure {
+        return Ok(());
+    }
+    let cache = player.loudness.clone();
+    let commands = player.commands.lock().map_err(|e| e.to_string())?.clone();
+    let sample_rate = player.sample_rate;
+    thread::Builder::new()
+        .name("kuma-loudness".to_owned())
+        .spawn(move || {
+            let lufs = loudness::measure_song(&sound_font, &ncn, sample_rate);
+            let changed = cache
+                .lock()
+                .map(|mut cache| cache.finish(&plan.root, plan.key.as_ref(), &plan.cell, lufs))
+                .unwrap_or(false);
+            if changed {
+                let _ = commands.send(Command::RefreshLoudness);
+            }
+        })
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
 
 #[derive(Serialize)]
 pub(crate) struct PlaybackNowPlaying {
@@ -136,6 +199,7 @@ pub fn play_song(
     let frames = Arc::new(AtomicU64::new(0));
     let finished = Arc::new(AtomicBool::new(false));
     let failed = player.device_failed.clone();
+    let loudness = plan_loudness(&player, &root, &folder, &id)?;
     let snapshot = Arc::new(audio::Snapshot {
         generation,
         frames: frames.clone(),
@@ -144,7 +208,11 @@ pub fn play_song(
         // The deck counts frames from the trimmed start, not from the file's.
         transition_point: transition_point - start_offset,
         now_playing: event_payload,
+        loudness_gain: loudness.cell.clone(),
     });
+    // Not yet measured: the song starts at the median level and glides to
+    // its own once the worker finishes.
+    let _ = measure_in_background(&player, loudness, soundfont, ncn);
     let (reply, result) = mpsc::channel();
     player
         .commands
@@ -206,6 +274,7 @@ pub fn prepare_next(
         channels,
     };
     let event_payload = Arc::new(serde_json::to_value(&response).map_err(|e| e.to_string())?);
+    let loudness = plan_loudness(&player, &root, &folder, &id)?;
     let snapshot = Arc::new(audio::Snapshot {
         generation,
         frames: Arc::new(AtomicU64::new(0)),
@@ -213,7 +282,11 @@ pub fn prepare_next(
         failed: player.device_failed.clone(),
         transition_point: transition_point - start_offset,
         now_playing: event_payload,
+        loudness_gain: loudness.cell.clone(),
     });
+    // The next song is usually measured long before it starts, so its trim
+    // is set before its first frame.
+    let _ = measure_in_background(&player, loudness, soundfont, ncn);
     let (reply, result) = mpsc::channel();
     player
         .commands
@@ -337,6 +410,18 @@ pub fn set_paused(player: tauri::State<'_, Player>, paused: bool) -> Result<(), 
         .lock()
         .map_err(|e| e.to_string())?
         .send(Command::SetPaused(paused))
+        .map_err(|e| e.to_string())
+}
+
+/// Turns loudness matching for MIDI songs on or off (on by default). On, each
+/// song plays at its measured trim towards -16 LUFS; off, at unity.
+#[tauri::command]
+pub fn set_loudness(player: tauri::State<'_, Player>, enabled: bool) -> Result<(), String> {
+    player
+        .commands
+        .lock()
+        .map_err(|e| e.to_string())?
+        .send(Command::SetLoudness(enabled))
         .map_err(|e| e.to_string())
 }
 
