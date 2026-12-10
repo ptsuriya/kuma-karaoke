@@ -145,22 +145,23 @@ input.range::-moz-range-thumb, .tp-volume-range::-moz-range-thumb {
 
 /* ───────────── Stage (audience) ───────────── */
 
-/* The KUMA TV stage: bark with a faint cream dot grid. */
+/* The KUMA TV stage: a bark backdrop with honey dripping from the top and
+   small stickers in the corners, the middle left empty for the lyrics.
+   src/assets/stage-bg.jpg was made for this app with Codex image
+   generation (2026-12-10); see docs/LICENSES.md. */
 .stage {
   position: relative; flex: 1; min-height: 0; overflow: hidden; isolation: isolate;
   container-type: size; container-name: stage; color: var(--on-stage);
-  background-color: var(--stage);
-  background-image: radial-gradient(rgba(253, 246, 236, 0.09) 1.2px, transparent 1.2px);
-  background-size: 22px 22px;
+  background: var(--stage) url("./assets/stage-bg.jpg") center / cover no-repeat;
 }
 .stage-bg { position: absolute; inset: 0; z-index: 0; overflow: hidden; }
 .stage-bg::after {
   content: ""; position: absolute; inset: 0;
-  background: radial-gradient(ellipse at 50% 45%, transparent 35%, rgba(20, 6, 6, 0.6) 100%);
+  background: radial-gradient(ellipse at 50% 45%, transparent 45%, rgba(20, 6, 6, 0.3) 100%);
 }
 /* Warm honey light drifting behind the lyrics. */
 .blob {
-  position: absolute; width: 70cqmax; aspect-ratio: 1; border-radius: 50%; opacity: 0.22;
+  position: absolute; width: 70cqmax; aspect-ratio: 1; border-radius: 50%; opacity: 0.12;
   will-change: transform; animation: drift 26s ease-in-out infinite alternate;
 }
 .blob-a { left: -18cqmax; top: -30cqmax; background: radial-gradient(circle, var(--gold) 0, rgba(238, 198, 93, 0) 62%); }
