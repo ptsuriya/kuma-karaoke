@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { label, midiPitch, type QueueItem } from "../useQueue";
 import { YOUTUBE_AUDIO_AVAILABLE } from "../youtube";
 import { CoverArt, coverFor } from "./CoverArt";
@@ -44,6 +45,110 @@ export function QueuePanel(props: {
     );
   }
 
+  // Mouse drag to reorder. Pointer events rather than HTML5 drag and drop:
+  // inside Tauri on Windows the window takes native drags for file drops,
+  // so draggable elements never fire their events there.
+  const listRef = useRef<HTMLOListElement>(null);
+  const press = useRef<{
+    item: QueueItem;
+    from: number;
+    to: number;
+    startY: number;
+    startScroll: number;
+    rows: { top: number; height: number }[];
+    shift: number;
+    pointerId: number;
+    active: boolean;
+  } | null>(null);
+  const [drag, setDrag] = useState<{ from: number; to: number; dy: number; shift: number } | null>(null);
+  const [settling, setSettling] = useState(false);
+
+  // A song starting or a guest request arriving mid-drag changes the
+  // indexes under the pointer: drop the drag rather than move the wrong row.
+  useEffect(() => {
+    if (press.current?.active) setDrag(null);
+    press.current = null;
+  }, [queue]);
+
+  function onPointerDown(event: PointerEvent<HTMLLIElement>, index: number) {
+    if (event.pointerType !== "mouse" || event.button !== 0) return;
+    if ((event.target as HTMLElement).closest("button, input, a")) return;
+    const list = listRef.current;
+    if (!list) return;
+    const rows = Array.from(list.children, (child) => {
+      const row = child as HTMLElement;
+      return { top: row.offsetTop, height: row.offsetHeight };
+    });
+    const gap = parseFloat(getComputedStyle(list).rowGap) || 0;
+    press.current = {
+      item: queue[index],
+      from: index,
+      to: index,
+      startY: event.clientY,
+      startScroll: list.scrollTop,
+      rows,
+      shift: rows[index].height + gap,
+      pointerId: event.pointerId,
+      active: false,
+    };
+  }
+
+  function onPointerMove(event: PointerEvent<HTMLLIElement>) {
+    const current = press.current;
+    const list = listRef.current;
+    if (!current || !list || event.pointerId !== current.pointerId) return;
+    const moved = event.clientY - current.startY;
+    if (!current.active) {
+      if (Math.abs(moved) < 5) return;
+      current.active = true;
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId);
+      } catch {
+        // Without capture the drag still follows while the pointer stays over the list.
+      }
+    }
+    const box = list.getBoundingClientRect();
+    if (event.clientY < box.top + 28) list.scrollTop -= 10;
+    else if (event.clientY > box.bottom - 28) list.scrollTop += 10;
+    const dy = moved + list.scrollTop - current.startScroll;
+    const own = current.rows[current.from];
+    const centre = own.top + own.height / 2 + dy;
+    let to = 0;
+    current.rows.forEach((row, i) => {
+      if (i !== current.from && row.top + row.height / 2 < centre) to += 1;
+    });
+    current.to = to;
+    setDrag({ from: current.from, to, dy, shift: current.shift });
+  }
+
+  function onPointerUp(event: PointerEvent<HTMLLIElement>) {
+    const current = press.current;
+    if (!current || event.pointerId !== current.pointerId) return;
+    press.current = null;
+    if (!current.active) return;
+    // Rows jump to their new places without sliding back from the drag offsets.
+    setSettling(true);
+    requestAnimationFrame(() => requestAnimationFrame(() => setSettling(false)));
+    setDrag(null);
+    if (event.type === "pointercancel" || current.to === current.from) return;
+    updateQueue((items) => {
+      const at = items.indexOf(current.item);
+      if (at < 0) return items;
+      const next = items.slice();
+      next.splice(at, 1);
+      next.splice(Math.min(current.to, next.length), 0, current.item);
+      return next;
+    });
+  }
+
+  function rowStyle(index: number): CSSProperties | undefined {
+    if (!drag) return undefined;
+    if (index === drag.from) return { transform: `translateY(${drag.dy}px)` };
+    if (drag.from < index && index <= drag.to) return { transform: `translateY(${-drag.shift}px)` };
+    if (drag.to <= index && index < drag.from) return { transform: `translateY(${drag.shift}px)` };
+    return undefined;
+  }
+
   function moveToTop(index: number) {
     updateQueue((items) => {
       if (index <= 0 || index >= items.length) return items;
@@ -65,10 +170,25 @@ export function QueuePanel(props: {
       {queue.length === 0 ? (
         <p className="queue-empty">ยังไม่มีเพลงในคิว · กด “จอง” ที่เพลงด้านล่าง</p>
       ) : (
-        <ol className="queue-list">
+        <ol
+          ref={listRef}
+          className={`queue-list${drag ? " is-dragging" : ""}${settling ? " is-settling" : ""}`}
+        >
           {queue.map((item, index) => (
-            <li key={`${item.requestId ?? ""}${index}`} className={index === 0 ? "q-item is-next" : "q-item"}>
-              <span className="q-num">{index === 0 ? "ถัดไป" : index + 1}</span>
+            <li
+              key={`${item.requestId ?? ""}${index}`}
+              className={`q-item${index === 0 ? " is-next" : ""}${drag?.from === index ? " is-lifted" : ""}`}
+              style={rowStyle(index)}
+              title="ลากเพื่อเลื่อนลำดับ"
+              onPointerDown={(event) => onPointerDown(event, index)}
+              onPointerMove={onPointerMove}
+              onPointerUp={onPointerUp}
+              onPointerCancel={onPointerUp}
+            >
+              <span className="q-num">
+                <span className="q-num-text">{index === 0 ? "ถัดไป" : index + 1}</span>
+                <Icon name="grip" size={18} />
+              </span>
               <CoverArt source={coverFor(item)} size={40} />
               <span className="q-main">
                 <strong title={item.title}>{item.title}</strong>
