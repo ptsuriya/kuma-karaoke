@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { YouTubeScreen, type YouTubeController } from "../youtube";
 import type { QueueItem } from "../useQueue";
@@ -61,6 +62,9 @@ function UpNext({ item }: { item: QueueItem }) {
   );
 }
 
+// Rising behind the idle screen; the same few glyphs, spread by index.
+const NOTES = ["♪", "♫", "♩", "♬", "♪", "♫", "♪", "♬"];
+
 function IdleScreen(props: {
   banner: string;
   joinUrl: string;
@@ -83,10 +87,31 @@ function IdleScreen(props: {
           />
         ))}
       </div>
+      <div className="notes" aria-hidden="true">
+        {NOTES.map((note, index) => (
+          <i
+            key={index}
+            style={{
+              left: `${(index * 23 + 6) % 94}%`,
+              animationDelay: `${(-index * 2.3).toFixed(1)}s`,
+              animationDuration: `${14 + (index % 4) * 3}s`,
+              fontSize: `${1.6 + (index % 3) * 0.7}cqmin`,
+            }}
+          >
+            {note}
+          </i>
+        ))}
+      </div>
       <div className="idle-hero">
-        <div className="logo" aria-label="KUMA Karaoke">
-          <span className="logo-mark">KUMA</span>
-          <span className="logo-sub">KARAOKE</span>
+        <div className="logo" role="img" aria-label="KUMA Karaoke">
+          <span className="logo-mark" aria-hidden="true">
+            {[..."KUMA"].map((letter, index) => (
+              <span key={index} style={{ "--i": index } as CSSProperties}>
+                {letter}
+              </span>
+            ))}
+          </span>
+          <span className="logo-sub" aria-hidden="true">KARAOKE</span>
         </div>
         {banner.trim() && <p className="idle-banner">{banner.trim()}</p>}
         {loading ? (

@@ -106,6 +106,8 @@ async function searchYouTube(query: string, key: string): Promise<YtResult[]> {
 type SongSearchProps = {
   tab: "songs" | "settings";
   songs: SongEntry[];
+  /** The library is being scanned; `songs` is not ready yet. */
+  libraryLoading: boolean;
   filter: string;
   setFilter: (value: string) => void;
   ytKey: string;
@@ -328,6 +330,7 @@ function YouTubeStatusBar(props: {
 export const SongSearch = memo(SongSearchImpl, (prev, next) =>
   prev.tab === next.tab &&
   prev.songs === next.songs &&
+  prev.libraryLoading === next.libraryLoading &&
   prev.filter === next.filter &&
   prev.ytKey === next.ytKey &&
   prev.busy === next.busy &&
@@ -378,18 +381,6 @@ function SongSearchImpl(props: SongSearchProps) {
     return out;
   }, [linkVideoId, needle, playableSongs, searchKeys]);
   const hiddenCount = songs.length - playableSongs.length;
-  const brokenMatches = useMemo(() => {
-    if (!needle || linkVideoId) return [];
-    const out: SongEntry[] = [];
-    for (const song of songs) {
-      if (song.playable) continue;
-      if (normalize(`${song.id} ${song.title} ${song.artist}`).includes(needle)) {
-        out.push(song);
-        if (out.length >= 5) break;
-      }
-    }
-    return out;
-  }, [linkVideoId, needle, songs]);
 
   const [ytResults, setYtResults] = useState<YtResult[]>([]);
   const [ytState, setYtState] = useState<YtState>("idle");
@@ -574,11 +565,18 @@ function SongSearchImpl(props: SongSearchProps) {
       ) : (
         <>
           <section className="local-results">
-            <h3 className="local-head">เพลงในเครื่อง · {playableSongs.length} เพลง</h3>
-            {hiddenCount > 0 && (
+            <h3 className="local-head">
+              เพลงในเครื่อง · {props.libraryLoading ? "กำลังอ่าน…" : `${playableSongs.length} เพลง`}
+            </h3>
+            {hiddenCount > 0 && !props.libraryLoading && (
               <p className="hint">ซ่อนเพลงที่เล่นไม่ได้ {hiddenCount} เพลง</p>
             )}
-            {localCount === 0 && !showEmptyCard ? (
+            {props.libraryLoading ? (
+              <p className="library-loading" role="status">
+                <span className="spinner" aria-hidden="true" />
+                กำลังอ่านคลังเพลง… ครั้งแรกหรือหลังอัปเดตโปรแกรมอาจใช้เวลาหลายนาที
+              </p>
+            ) : localCount === 0 && !showEmptyCard ? (
               <p className="search-empty-line">ไม่พบ “{query}” ในเครื่อง</p>
             ) : (
               <ul className="songs">
@@ -607,33 +605,6 @@ function SongSearchImpl(props: SongSearchProps) {
               >
                 {localExpanded ? "ย่อเพลงในเครื่อง" : `ดูเพลงในเครื่องทั้งหมด (${playableSongs.length})`}
               </button>
-            )}
-            {brokenMatches.length > 0 && (
-              <details className="broken-matches">
-                <summary>พบแต่เล่นในเครื่องไม่ได้ ({brokenMatches.length})</summary>
-                <ul className="songs">
-                  {brokenMatches.map((song) => (
-                    <li key={`broken/${song.folder}/${song.id}`} className="song-row broken-row">
-                      <span className="song-main">
-                        <strong title={song.title}>{song.title}</strong>
-                        <small>{song.artist} · {song.id}</small>
-                      </span>
-                      <button
-                        type="button"
-                        disabled={ytBusy}
-                        onClick={() => {
-                          const brokenQuery = `${song.title} ${song.artist}`.trim();
-                          latestQuery.current = brokenQuery;
-                          setFilter(brokenQuery);
-                          void runYouTubeSearch(brokenQuery);
-                        }}
-                      >
-                        หาใน YouTube แทน
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </details>
             )}
           </section>
 

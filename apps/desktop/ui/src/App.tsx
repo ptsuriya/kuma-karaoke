@@ -151,6 +151,8 @@ function App() {
   );
   const [liveKey, setLiveKey] = useState<{ generation: number; key: string } | null>(null);
   const [songs, setSongs] = useState<SongEntry[]>([]);
+  // True while list_songs scans the library; a first scan of a large one takes minutes.
+  const [libraryLoading, setLibraryLoading] = useState(false);
   const [filter, setFilter] = useState("");
   const [playing, setPlaying] = useState<PlaybackInfo | null>(null);
   const [currentMidi, setCurrentMidi] = useState<
@@ -785,7 +787,14 @@ function App() {
 
   async function load(folder = root, font = soundfont) {
     try {
-      const found = await invoke<SongEntry[]>("list_songs", { root: folder });
+      setLibraryLoading(true);
+      setMessage("กำลังอ่านคลังเพลง…");
+      let found: SongEntry[];
+      try {
+        found = await invoke<SongEntry[]>("list_songs", { root: folder });
+      } finally {
+        setLibraryLoading(false);
+      }
       setSongs(found);
       setMessage("กำลังเตรียม SoundFont...");
       await invoke("prepare_soundfont", { soundfont: font });
@@ -1305,7 +1314,8 @@ function App() {
           </span>
           <span className="console-chips">
             <span className="chip" title="เพลงในเครื่องที่โหลดแล้ว">
-              <Icon name="note" size={14} /> {songs.length.toLocaleString("th-TH")} เพลง
+              <Icon name="note" size={14} />{" "}
+              {libraryLoading ? "กำลังอ่าน…" : `${songs.length.toLocaleString("th-TH")} เพลง`}
             </span>
             {sync.hasSession &&
               (sync.online ? (
@@ -1357,6 +1367,7 @@ function App() {
         <SongSearch
           tab={tab === "songs" ? "songs" : "settings"}
           songs={songs}
+          libraryLoading={libraryLoading}
           filter={filter}
           setFilter={setFilter}
           ytKey={ytKey}
