@@ -139,6 +139,8 @@ sub-section per bucket, with the 5 sample IDs, and a recommendation.
 **Only recommend a fix ticket (T-N4) for a bucket with 500 or more
 songs and a clear byte-level cause** — do not propose chasing long-tail
 buckets under that size; note them as "accepted, archive-quality
-sub-format or corruption, not pursued" instead. Never attempt to decode
-or reverse-engineer EMK files if any show up in the "other" bucket —
-flag and skip them.
+sub-format or corruption, not pursued" instead. An EMK file that shows up in
+the "other" bucket is no longer a reason to skip it: EMK is a documented
+container of the same NCN triplet and is decoded by `kuma_midi::load_emk`
+(docs/adr/0007-emk-support.md), so such a file is a bug in the EMK decoder or
+in this survey, not an unknown format.

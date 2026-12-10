@@ -39,7 +39,7 @@ survey after the fixes is the actual measurement. Whatever is left (more
 than 3 tail lines, the roughly 1,381 "other" failures) goes to one
 investigation ticket (T-N3), with no promise it can be fixed. All of this
 reads the project's own non-encrypted format; guardrail 5 is not touched.
-EMK is never opened.
+EMK is no longer off limits: see docs/adr/0007-emk-support.md.
 
 **Other code facts:**
 
