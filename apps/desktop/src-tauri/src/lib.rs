@@ -14,6 +14,10 @@ use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 // The guard keeps the pitch library out of every other frame.
 const INIT_SCRIPT: &str = concat!(
     "(() => {\nif (window === window.top || !/(^|\\.)youtube(-nocookie)?\\.com$/.test(location.hostname)) return;\n",
+    // First, so the processors below register here rather than need an AudioWorklet module,
+    // which YouTube's CSP refuses (see worklet-shim.js).
+    include_str!("../worklet-shim.js"),
+    "\n",
     include_str!("../vendor/signalsmith-stretch.js"),
     "\n",
     include_str!("../youtube-embed.js"),

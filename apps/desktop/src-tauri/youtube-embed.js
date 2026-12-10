@@ -24,7 +24,8 @@
   let engine = "classic", aiLink = null, aiNode = null, aiDelay = 0, aiEngaged = false;
   const held = { active: false, video: null, canvas: null, paint: null, frames: [], delay: 0, raf: 0, callback: 0 };
 
-  // Stringified into an AudioWorklet module below, so it may use nothing from this file.
+  // Registers the processor through worklet-shim.js; written to run in a worklet scope, so it uses
+  // nothing else from this file.
   function aiWorklet() {
     const FADE = 256;
 
@@ -149,15 +150,11 @@
 
   async function ensureAiNode() {
     if (aiNode) return;
-    const url = URL.createObjectURL(new Blob([`(${aiWorklet})();`], { type: "text/javascript" }));
-    await Promise.race([
-      ctx.audioWorklet.addModule(url),
-      new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 5000)),
-    ]);
+    if (!kumaProcessors.has("kuma-ai-vocal")) aiWorklet();
     const { chunk, shift, port } = aiLink;
     // The worker has one chunk's time to answer: a chunk is complete one chunk after it starts, and is due another later.
     aiDelay = shift + 2 * chunk;
-    aiNode = new AudioWorkletNode(ctx, "kuma-ai-vocal", {
+    aiNode = kumaProcessorNode(ctx, "kuma-ai-vocal", {
       numberOfInputs: 1,
       numberOfOutputs: 1,
       outputChannelCount: [2],
@@ -248,9 +245,9 @@
   }
 
   async function updateHold() {
-    const latency = stretch && semitones !== 0 ? await stretch.latency() : 0;
+    const latency = stretch && semitones !== 0 ? (await stretch.latency()) + stretch.kumaLatency : 0;
     // Checked after the await: an ad may have started meanwhile.
-    if (aiEngaged) holdVideo((aiDelay / ctx.sampleRate + latency) * 1000);
+    if (aiEngaged) holdVideo((aiDelay / ctx.sampleRate + aiNode.kumaLatency + latency) * 1000);
     else releaseVideo();
   }
 
@@ -282,7 +279,7 @@
 
   function ensureStretch() {
     stretchRequest ??= (async () => {
-      const node = await SignalsmithStretch(ctx);
+      const node = await kumaStretchNode(ctx);
       await node.configure({ blockMs: 70 });
       await node.start();
       return node;
