@@ -34,6 +34,7 @@ import {
   sendEmbedCommand,
   setEmbedSink,
   setYouTubeLevel,
+  setYouTubeLoudness,
   YOUTUBE_AUDIO_AVAILABLE,
   nearestRate,
   steppedRate,
@@ -143,6 +144,11 @@ function App() {
     () => localStorage.getItem("mixer.muteGuide") === "true",
   );
   const [mutedChannels, setMutedChannels] = useState<number[]>([]);
+  // Even loudness across songs (MIDI measured per song, YouTube via
+  // setVolume). On unless the host turned it off.
+  const [loudness, setLoudness] = useState(
+    () => localStorage.getItem("mixer.loudness") !== "false",
+  );
   const [liveKey, setLiveKey] = useState<{ generation: number; key: string } | null>(null);
   const [songs, setSongs] = useState<SongEntry[]>([]);
   const [filter, setFilter] = useState("");
@@ -496,6 +502,14 @@ function App() {
   useEffect(() => {
     localStorage.setItem("mixer.muteGuide", String(muteGuide));
   }, [muteGuide]);
+
+  useEffect(() => {
+    localStorage.setItem("mixer.loudness", String(loudness));
+    setYouTubeLoudness(youtubePlayerRef.current, loudness);
+    void invoke("set_loudness", { enabled: loudness }).catch((error) =>
+      setMessage(`ตั้งความดังสม่ำเสมอไม่ได้: ${error}`),
+    );
+  }, [loudness]);
 
   // Status from the clip's embed, in this window or forwarded by the TV.
   function handleEmbedStatus(status: YouTubeEmbedStatus) {
@@ -1192,11 +1206,12 @@ function App() {
       joinUrl,
       joinCode,
       volume,
+      loudness,
       aiWanted,
     };
     stageStateRef.current = state;
     emitStage("stage-state", state);
-  }, [stageOpen, video, shownPlaying, nowItem, paused, busy, queue, banner, joinUrl, joinCode, volume, aiWanted]);
+  }, [stageOpen, video, shownPlaying, nowItem, paused, busy, queue, banner, joinUrl, joinCode, volume, loudness, aiWanted]);
 
   return (
     <main
@@ -1369,6 +1384,8 @@ function App() {
           muteGuide={muteGuide}
           onMuteChange={setMutedChannels}
           onMuteGuideChange={setMuteGuide}
+          loudness={loudness}
+          onLoudnessChange={setLoudness}
         />
 
         <SettingsPanel

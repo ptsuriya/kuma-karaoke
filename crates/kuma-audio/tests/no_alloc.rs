@@ -7,7 +7,7 @@ use std::sync::{
     Arc,
 };
 
-use kuma_audio::{Command, Curve, DeckId, Engine, Mixer, Source};
+use kuma_audio::{Command, Curve, DeckId, Engine, Limiter, Mixer, Source};
 
 #[cfg(debug_assertions)]
 #[global_allocator]
@@ -243,4 +243,131 @@ fn engine_pause_freezes_position_and_resumes_in_place() {
     core.process(&mut output);
     assert_eq!(output, [0.5; 8]);
     assert_eq!(handle.status(DeckId::A).frames.load(Ordering::Relaxed), paused_at + 4);
+}
+
+/// A full-scale square wave: every sample is a peak.
+struct Square {
+    amplitude: f32,
+    phase: usize,
+}
+
+impl Source for Square {
+    fn render(&mut self, out: &mut [f32], frames: usize) {
+        for frame in out[..frames * 2].chunks_exact_mut(2) {
+            let value = if (self.phase / 50) % 2 == 0 {
+                self.amplitude
+            } else {
+                -self.amplitude
+            };
+            frame.fill(value);
+            self.phase += 1;
+        }
+    }
+}
+
+#[test]
+fn limiter_holds_minus_one_dbfs_without_allocating() {
+    let mut limiter = Limiter::new(48_000);
+    let ceiling = 10.0_f32.powf(-1.0 / 20.0);
+    let mut source = Square {
+        amplitude: 3.0,
+        phase: 0,
+    };
+    let mut output = vec![0.0; 512 * 2];
+    let mut peak = 0.0_f32;
+    assert_no_alloc(|| {
+        for _ in 0..100 {
+            source.render(&mut output, 512);
+            limiter.process(&mut output);
+            for sample in &output {
+                peak = peak.max(sample.abs());
+            }
+        }
+    });
+    assert!(peak <= ceiling, "peak {peak} above -1 dBFS ({ceiling})");
+    assert!(peak > 0.85, "limited signal should sit near the ceiling: {peak}");
+}
+
+#[test]
+fn engine_with_limiter_and_trim_boost_stays_below_ceiling_without_allocating() {
+    let ceiling = 10.0_f32.powf(-1.0 / 20.0);
+    let (mut handle, mut core) = Engine::with_limiter(48_000, 128, -1.0);
+    handle
+        .send(Command::Load {
+            deck: DeckId::A,
+            source: Box::new(Square {
+                amplitude: 0.7,
+                phase: 0,
+            }),
+            generation: 1,
+        })
+        .unwrap();
+    // +12 dB of loudness boost on an already loud deck.
+    handle
+        .send(Command::SetTrim {
+            deck: DeckId::A,
+            gain: 4.0,
+            frames: 0,
+        })
+        .unwrap();
+    handle
+        .send(Command::Start {
+            deck: DeckId::A,
+            fade_in_frames: 0,
+        })
+        .unwrap();
+    let mut output = vec![0.0; 128 * 2];
+    let mut peak = 0.0_f32;
+    assert_no_alloc(|| {
+        for block in 0..400 {
+            if block == 200 {
+                handle
+                    .send(Command::SetTrim {
+                        deck: DeckId::A,
+                        gain: 1.0,
+                        frames: 4_800,
+                    })
+                    .unwrap();
+            }
+            core.process(&mut output);
+            for sample in &output {
+                peak = peak.max(sample.abs());
+            }
+        }
+    });
+    assert!(peak <= ceiling, "peak {peak} above -1 dBFS ({ceiling})");
+}
+
+#[test]
+fn engine_load_resets_trim() {
+    let (mut handle, mut core) = Engine::new(48_000, 8);
+    for generation in 1..=2 {
+        handle
+            .send(Command::Load {
+                deck: DeckId::A,
+                source: Box::new(Constant(0.25)),
+                generation,
+            })
+            .unwrap();
+        if generation == 1 {
+            handle
+                .send(Command::SetTrim {
+                    deck: DeckId::A,
+                    gain: 2.0,
+                    frames: 0,
+                })
+                .unwrap();
+        }
+        handle
+            .send(Command::Start {
+                deck: DeckId::A,
+                fade_in_frames: 0,
+            })
+            .unwrap();
+        let mut output = [0.0; 4];
+        core.process(&mut output);
+        let expected = if generation == 1 { 0.5 } else { 0.25 };
+        assert_eq!(output, [expected; 4]);
+        handle.collect_garbage();
+    }
 }

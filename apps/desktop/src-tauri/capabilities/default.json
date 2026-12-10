@@ -27,6 +27,7 @@
     "allow-cancel-next",
     "allow-set-paused",
     "allow-set-volume",
+    "allow-set-loudness",
     {
       "identifier": "http:default",
       "allow": [

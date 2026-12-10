@@ -10,6 +10,7 @@ import {
   onEmbedStatus,
   sendEmbedCommand,
   setYouTubeLevel,
+  setYouTubeLoudness,
   type EmbedCommandType,
   type YouTubeController,
 } from "../youtube";
@@ -31,7 +32,10 @@ export function StageWindow() {
   useEffect(() => {
     document.title = "KUMA Karaoke — จอทีวี";
     const removeState = listenStage("stage-state", (next) => {
+      // Only the levels a new clip starts at; the console sends any change
+      // to a playing clip as a `volume` command already trimmed.
       setYouTubeLevel(null, next.volume);
+      setYouTubeLoudness(null, next.loudness);
       setState(next);
     });
     const removeCommand = listenStage("stage-command", (command) => {

@@ -249,8 +249,11 @@ mockIPC(
         stageTab?.close();
         stageTab = null;
         return null;
-
-
+      case "set_loudness":
+        // Kept on window so the preview can check the switch reaches here.
+        (window as unknown as { __kumaLoudness?: boolean }).__kumaLoudness =
+          Boolean(payload.enabled);
+        return null;
       case "plugin:window|set_fullscreen":
       case "fade_out":
       case "set_transition":

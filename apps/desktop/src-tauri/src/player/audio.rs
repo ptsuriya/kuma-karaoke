@@ -19,6 +19,7 @@ use kuma_synth::{LiveControls, SoundFont, SoundFontSynth, load_sound_font};
 use serde_json::Value;
 use tauri::{AppHandle, Emitter};
 
+use super::loudness::{GainCell, LoudnessCache, read_gain};
 use super::transition::{SongEnd, TransitionMode, TransitionSettings, smart_nonstop_crossfade_due};
 
 pub(crate) const BLOCK_FRAMES: usize = 512;
@@ -27,6 +28,12 @@ const CLICK_FADE_MS: f64 = 0.03;
 const PAUSE_FADE_S: f64 = 0.08;
 /// Ramp for a volume change, in seconds.
 const VOLUME_RAMP_S: f64 = 0.05;
+/// Ramp when a measurement finishes while its song is already playing.
+const LOUDNESS_LATE_RAMP_S: f64 = 2.0;
+/// Ramp when loudness matching is switched on or off.
+const LOUDNESS_TOGGLE_RAMP_S: f64 = 0.5;
+/// Master limiter ceiling, so loudness boosts never clip.
+const LIMITER_CEILING_DB: f32 = -1.0;
 
 pub(crate) struct Snapshot {
     pub(crate) generation: u64,
@@ -39,6 +46,8 @@ pub(crate) struct Snapshot {
     pub(crate) start_offset: f64,
     pub(crate) end: SongEnd,
     pub(crate) now_playing: Arc<Value>,
+    /// Loudness-matching trim for this song; a late measurement updates it.
+    pub(crate) loudness_gain: GainCell,
 }
 
 pub(crate) enum Command {
@@ -60,6 +69,10 @@ pub(crate) enum Command {
     SetPaused(bool),
     /// Master output gain, `0.0..=1.0`.
     SetVolume(f32),
+    /// Turns loudness matching on or off.
+    SetLoudness(bool),
+    /// A song's measured trim changed; apply it to the decks.
+    RefreshLoudness,
 }
 
 pub(crate) struct Current {
@@ -102,6 +115,8 @@ pub struct Player {
     pub(crate) transition: Mutex<TransitionSettings>,
     pub(crate) app: Arc<Mutex<Option<AppHandle>>>,
     pub(crate) device_failed: Arc<AtomicBool>,
+    /// Per-song loudness measurements, shared with the measuring threads.
+    pub(crate) loudness: Arc<Mutex<LoudnessCache>>,
 }
 
 impl Player {
@@ -196,6 +211,7 @@ impl Default for Player {
             transition: Mutex::new(transition),
             app,
             device_failed,
+            loudness: Arc::default(),
         }
     }
 }
@@ -223,6 +239,8 @@ struct Controller {
     failed: Arc<AtomicBool>,
     app: Arc<Mutex<Option<AppHandle>>>,
     paused: bool,
+    /// Whether decks get their measured loudness trim (else unity).
+    loudness: bool,
 }
 
 impl Controller {
@@ -247,7 +265,31 @@ impl Controller {
             failed,
             app,
             paused: false,
+            loudness: true,
         }
+    }
+
+    /// Sends each loaded deck its trim: the song's measured gain when
+    /// loudness matching is on, unity when off.
+    fn apply_trims(&mut self, ramp_s: f64) {
+        for deck in [DeckId::A, DeckId::B] {
+            if let Some(snapshot) = self.decks[deck_index(deck)].clone() {
+                self.send_trim(deck, &snapshot, ramp_s);
+            }
+        }
+    }
+
+    fn send_trim(&mut self, deck: DeckId, snapshot: &Snapshot, ramp_s: f64) {
+        let gain = if self.loudness {
+            read_gain(&snapshot.loudness_gain)
+        } else {
+            1.0
+        };
+        let _ = self.handle.send(EngineCommand::SetTrim {
+            deck,
+            gain,
+            frames: frames_for_seconds(ramp_s, self.sample_rate),
+        });
     }
 
     /// Leaves a pause by cutting the paused song, so none of it is heard
@@ -334,6 +376,13 @@ impl Controller {
                     frames: frames_for_seconds(VOLUME_RAMP_S, self.sample_rate),
                 });
             }
+            Command::SetLoudness(enabled) => {
+                if enabled != self.loudness {
+                    self.loudness = enabled;
+                    self.apply_trims(LOUDNESS_TOGGLE_RAMP_S);
+                }
+            }
+            Command::RefreshLoudness => self.apply_trims(LOUDNESS_LATE_RAMP_S),
         }
     }
 
@@ -423,7 +472,10 @@ impl Controller {
             deck,
             source,
             generation: snapshot.generation,
-        })
+        })?;
+        // Before the start, so the first frame is already at its level.
+        self.send_trim(deck, snapshot, 0.0);
+        Ok(())
     }
 
     fn send(&mut self, command: EngineCommand) -> Result<(), String> {
@@ -524,7 +576,7 @@ fn run_device(
     let format = supported.sample_format();
     let config: cpal::StreamConfig = supported.into();
     let sample_rate = config.sample_rate.0;
-    let (handle, core) = Engine::new(sample_rate, BLOCK_FRAMES);
+    let (handle, core) = Engine::with_limiter(sample_rate, BLOCK_FRAMES, LIMITER_CEILING_DB);
     let stream = match format {
         cpal::SampleFormat::F32 => build::<f32>(&device, &config, core, None, failed.clone()),
         cpal::SampleFormat::I16 => build::<i16>(&device, &config, core, None, failed.clone()),
@@ -554,7 +606,9 @@ fn run_without_device(receiver: mpsc::Receiver<Command>) {
             | Command::SetTransition(_)
             | Command::SetEq(_)
             | Command::SetPaused(_)
-            | Command::SetVolume(_) => {}
+            | Command::SetVolume(_)
+            | Command::SetLoudness(_)
+            | Command::RefreshLoudness => {}
         }
     }
 }
@@ -784,6 +838,7 @@ mod controller_tests {
             start_offset: 0.0,
             end,
             now_playing: Arc::new(Value::Null),
+            loudness_gain: super::super::loudness::gain_cell(1.0),
         });
         let tone = Tone {
             left: length,
@@ -818,6 +873,14 @@ mod controller_tests {
                 self.core.process(&mut [0.0; 20]);
                 self.controller.tick();
             }
+        }
+
+        /// Output level of the next frame (the test tones are constant).
+        fn level(&mut self) -> f32 {
+            let mut out = [0.0; 20];
+            self.core.process(&mut out);
+            self.controller.tick();
+            out[18]
         }
 
         fn current(&self) -> Option<u64> {
@@ -896,6 +959,7 @@ mod controller_tests {
             failed: Arc::default(),
             end: SHORT_END,
             now_playing: Arc::new(Value::Null),
+            loudness_gain: super::super::loudness::gain_cell(1.0),
         };
         let current = Current::new(&snapshot);
         snapshot.clock.publish_song_seconds(2.0);
@@ -983,6 +1047,36 @@ mod controller_tests {
         assert!(!rig.controller.paused);
         assert!(rig.controller.is_active(DeckId::B));
         assert!(!rig.controller.is_active(DeckId::A));
+    }
+
+    #[test]
+    fn loudness_trim_follows_the_switch_and_late_measurements() {
+        let mut rig = Rig::new("Off");
+        let (tone, first) = song(1, 100_000, SHORT_END);
+        first.loudness_gain.store(2.0_f32.to_bits(), Ordering::Relaxed);
+        rig.controller.play(tone, first.clone()).unwrap();
+        rig.run(100);
+        assert!((rig.level() - 0.2).abs() < 1e-6, "measured trim from the first frames");
+
+        rig.controller.command(Command::SetLoudness(false));
+        rig.run(1_000);
+        assert!((rig.level() - 0.1).abs() < 1e-6, "switch off: unity");
+
+        rig.controller.command(Command::SetLoudness(true));
+        first.loudness_gain.store(0.5_f32.to_bits(), Ordering::Relaxed);
+        rig.controller.command(Command::RefreshLoudness);
+        rig.run(100);
+        let ramping = rig.level();
+        assert!(ramping > 0.05 && ramping < 0.2, "late result ramps, no jump: {ramping}");
+        rig.run(3_000);
+        assert!((rig.level() - 0.05).abs() < 1e-6, "late measurement applied");
+
+        // The next song starts at its own trim, not the previous one's.
+        let (tone, next) = song(2, 100_000, SHORT_END);
+        next.loudness_gain.store(1.5_f32.to_bits(), Ordering::Relaxed);
+        rig.controller.play(tone, next).unwrap();
+        rig.run(200);
+        assert!((rig.level() - 0.15).abs() < 1e-6);
     }
 
     #[test]

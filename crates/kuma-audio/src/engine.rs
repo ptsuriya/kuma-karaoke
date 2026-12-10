@@ -8,7 +8,7 @@ use std::sync::{
 
 use rtrb::{Consumer, PopError, Producer, PushError, RingBuffer};
 
-use crate::{Clock, Curve, Eq, Mixer, Source};
+use crate::{Clock, Curve, Eq, Limiter, Mixer, Source};
 
 const COMMAND_CAPACITY: usize = 32;
 const RETIRE_CAPACITY: usize = 16;
@@ -102,6 +102,17 @@ pub enum Command {
     /// (Q 0.9), 3000 Hz peak (Q 1), 8000 Hz high-shelf. Coefficients are
     /// recomputed once when this command is applied, never per frame.
     SetEq([f32; 5]),
+    /// Ramps a deck's trim, the loudness-matching gain applied on top of its
+    /// fader. [`Command::Load`] resets the trim to 1.0, so send this after the
+    /// load and before the start.
+    SetTrim {
+        /// Deck to trim.
+        deck: DeckId,
+        /// Target linear gain.
+        gain: f32,
+        /// Number of frames in the ramp.
+        frames: u32,
+    },
     /// Pauses or resumes the whole output. Once the fade reaches silence the
     /// callback writes zeros and no deck, clock or transition advances, so a
     /// resumed song continues from the same frame.
@@ -157,6 +168,12 @@ impl fmt::Debug for Command {
             Self::SetEq(bands) => formatter
                 .debug_struct("SetEq")
                 .field("bands", bands)
+                .finish(),
+            Self::SetTrim { deck, gain, frames } => formatter
+                .debug_struct("SetTrim")
+                .field("deck", deck)
+                .field("gain", gain)
+                .field("frames", frames)
                 .finish(),
             Self::SetPaused {
                 paused,
@@ -256,6 +273,8 @@ pub struct EngineCore {
     crossfade: Option<CrossfadeRuntime>,
     clock: Clock,
     pause: PauseRuntime,
+    /// Master look-ahead limiter; `None` for an engine built with [`Engine::new`].
+    limiter: Option<Limiter>,
 }
 
 /// Output gain for pause and resume, ramped linearly per frame.
@@ -336,6 +355,9 @@ impl EngineCore {
 
             self.mixer.process(frame);
             self.eq.process(frame);
+            if let Some(limiter) = &mut self.limiter {
+                limiter.process_frame(frame);
+            }
             let gain = self.pause.next_gain();
             if gain < 1.0 {
                 frame[0] *= gain;
@@ -397,6 +419,7 @@ impl EngineCore {
             Command::ArmOnFinish { deck } => self.arm_on_finish(deck),
             Command::SetMaster { gain, frames } => self.mixer.set_master_gain(gain, frames),
             Command::SetEq(bands) => self.eq.set_gains(bands),
+            Command::SetTrim { deck, gain, frames } => self.deck_mut(deck).set_trim(gain, frames),
             Command::SetPaused {
                 paused,
                 fade_frames,
@@ -409,6 +432,7 @@ impl EngineCore {
         self.retire_deck(deck);
         self.deck_mut(deck).install_source(source);
         self.deck_mut(deck).set_gain(0.0, 0);
+        self.deck_mut(deck).set_trim(1.0, 0);
         self.decks[deck.index()] = DeckRuntime::default();
         let status = &self.statuses[deck.index()];
         status.generation.store(generation, Ordering::Relaxed);
@@ -681,9 +705,31 @@ fn deck_position(deck: DeckId) -> f32 {
 pub struct Engine;
 
 impl Engine {
-    /// Creates a control handle and its audio-callback core.
+    /// Creates a control handle and its audio-callback core, without a master
+    /// limiter (output is exactly the mix, for tests and offline renders).
     #[allow(clippy::new_ret_no_self)]
     pub fn new(rate: u32, max_block: usize) -> (EngineHandle, EngineCore) {
+        Self::build(rate, max_block, None)
+    }
+
+    /// Like [`Engine::new`], with a look-ahead limiter on the master that
+    /// keeps output peaks at or below `ceiling_db` dBFS. Its buffers are
+    /// allocated here, never on the callback; it adds 2 ms of latency.
+    pub fn with_limiter(
+        rate: u32,
+        max_block: usize,
+        ceiling_db: f32,
+    ) -> (EngineHandle, EngineCore) {
+        let limiter = Limiter::with_settings(
+            rate,
+            ceiling_db,
+            crate::limiter::DEFAULT_LOOKAHEAD_S,
+            crate::limiter::DEFAULT_RELEASE_S,
+        );
+        Self::build(rate, max_block, Some(limiter))
+    }
+
+    fn build(rate: u32, max_block: usize, limiter: Option<Limiter>) -> (EngineHandle, EngineCore) {
         let (command_producer, command_consumer) = RingBuffer::new(COMMAND_CAPACITY);
         let (retire_producer, retire_consumer) = RingBuffer::new(RETIRE_CAPACITY);
         let statuses = [Arc::new(DeckStatus::new()), Arc::new(DeckStatus::new())];
@@ -705,6 +751,7 @@ impl Engine {
             crossfade: None,
             clock: Clock::new(rate.max(1)),
             pause: PauseRuntime::running(),
+            limiter,
         };
         (handle, core)
     }

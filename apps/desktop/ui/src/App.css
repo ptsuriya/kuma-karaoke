@@ -728,6 +728,15 @@ kbd {
 .mixer-source-switch button:active:not(:disabled) { transform: none; }
 .mixer-source-switch small { display: block; color: var(--amber); font-size: 13px; }
 .mixer-source-switch button.active small { color: var(--gold); }
+.mixer-loudness { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 60px; padding: 8px 14px; border: var(--edge); border-radius: 22px; background: var(--white); box-shadow: var(--shadow); color: var(--bark); text-align: left; }
+.mixer-loudness:hover:not(:disabled) { transform: none; background: var(--honey); }
+.mixer-loudness > span { display: grid; min-width: 0; }
+.mixer-loudness strong { font-size: 16px; font-weight: 800; line-height: 1.4; }
+.mixer-loudness small { color: var(--clay); font-size: 13px; font-weight: 400; line-height: 1.4; }
+.mixer-toggle { flex: none; position: relative; width: 52px; height: 30px; border: var(--edge); border-radius: 999px; background: var(--honey); }
+.mixer-toggle::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border: var(--edge); border-radius: 50%; background: var(--white); transition: transform 0.15s; }
+.mixer-loudness[aria-checked="true"] .mixer-toggle { background: var(--gold); }
+.mixer-loudness[aria-checked="true"] .mixer-toggle::after { transform: translateX(22px); }
 .mixer-heading, .mixer-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .mixer-heading h2, .mixer-section-heading strong, .mixer-channel-section h2 { color: var(--bark); font-size: 16px; font-weight: 800; line-height: 1.5; }
 .mixer-heading button { min-height: 38px; font-size: 14px; }

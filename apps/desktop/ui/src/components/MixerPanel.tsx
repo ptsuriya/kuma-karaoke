@@ -153,6 +153,28 @@ function PresetChips(props: { value: EqGains; onApply: (value: EqGains) => void 
   );
 }
 
+function LoudnessSwitch(props: { value: boolean; onChange: (value: boolean) => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      className="mixer-loudness"
+      aria-checked={props.value}
+      onClick={() => props.onChange(!props.value)}
+    >
+      <span>
+        <strong>ความดังสม่ำเสมอ</strong>
+        <small>
+          {props.value
+            ? "เปิด · ทุกเพลงดังใกล้เคียงกัน ทั้ง MIDI และ YouTube"
+            : "ปิด · เล่นตามความดังเดิมของแต่ละเพลง"}
+        </small>
+      </span>
+      <span className="mixer-toggle" aria-hidden="true" />
+    </button>
+  );
+}
+
 const AI_STATUS: Record<AiState, string> = {
   off: "AI จะโหลดเมื่อเลื่อนตัดเสียงร้องตอนเล่น YouTube",
   loading: "กำลังโหลด AI… ระหว่างนี้ตัดแบบซ้าย-ขวา",
@@ -297,6 +319,8 @@ export type MixerPanelProps = {
   muteGuide: boolean;
   onMuteChange: (channels: number[]) => void;
   onMuteGuideChange: (value: boolean) => void;
+  loudness: boolean;
+  onLoudnessChange: (value: boolean) => void;
 };
 
 function MixerPanelImpl(props: MixerPanelProps) {
@@ -360,6 +384,8 @@ function MixerPanelImpl(props: MixerPanelProps) {
       {props.youtubeAudioAvailable && (
         <SourceSwitch value={source} playingSource={props.playingSource} onChange={setSource} />
       )}
+
+      <LoudnessSwitch value={props.loudness} onChange={props.onLoudnessChange} />
 
       <div className="mixer-heading">
         <h2>{props.youtubeAudioAvailable ? "อีควอไลเซอร์" : "อีควอไลเซอร์ · เพลง MIDI"}</h2>
@@ -438,5 +464,6 @@ export const MixerPanel = memo(MixerPanelImpl, (prev, next) =>
   prev.aiState === next.aiState &&
   prev.channels === next.channels &&
   prev.mutedChannels === next.mutedChannels &&
-  prev.muteGuide === next.muteGuide,
+  prev.muteGuide === next.muteGuide &&
+  prev.loudness === next.loudness,
 );

@@ -22,6 +22,7 @@ fn main() {
             "cancel_next",
             "set_paused",
             "set_volume",
+            "set_loudness",
         ])),
     )
     .expect("failed to run tauri-build");
