@@ -17,9 +17,11 @@ export type RequestMeta = {
   requestId?: string;
   singerName?: string;
 };
+// `tempo` is the playback speed, a fraction of the song's own tempo; items
+// saved before it existed have none and play at 1.
 export type QueueItem =
-  | ({ kind: "midi"; pitch: number } & SongEntry & RequestMeta)
-  | ({ kind: "youtube"; videoId: string; title: string; pitch?: number } & RequestMeta);
+  | ({ kind: "midi"; pitch: number; tempo?: number } & SongEntry & RequestMeta)
+  | ({ kind: "youtube"; videoId: string; title: string; pitch?: number; tempo?: number } & RequestMeta);
 
 export function label(item: QueueItem) {
   return item.kind === "midi"
@@ -30,6 +32,26 @@ export function label(item: QueueItem) {
 export function midiPitch(value: number | undefined) {
   return Math.max(-6, Math.min(6, Math.round(value ?? 0)));
 }
+
+export const TEMPO_MIN = 0.7;
+export const TEMPO_MAX = 1.3;
+export const TEMPO_STEP = 0.05;
+
+/**
+ * A playback speed in `TEMPO_MIN..TEMPO_MAX`, on the 5% grid. Accepts the
+ * string a decimal column comes back as (a guest's `tempo_adj` is "1.25").
+ */
+export function songTempo(value: number | string | null | undefined) {
+  const speed = Number(value ?? 1);
+  if (!Number.isFinite(speed)) return 1;
+  const clamped = Math.max(TEMPO_MIN, Math.min(TEMPO_MAX, speed));
+  return Math.round(clamped / TEMPO_STEP) / Math.round(1 / TEMPO_STEP);
+}
+
+export function tempoLabel(tempo: number) {
+  return `${Math.round(tempo * 100)}%`;
+}
+
 
 // The queue survives a restart of the app.
 function storedQueue(): QueueItem[] {

@@ -85,8 +85,9 @@ pub fn prepare_soundfont(
 
 /// Loads and starts a song.
 ///
-/// `pitch`, `muted_channels` and `mute_guide` set the starting state, so the
-/// first note is already right. [`set_live`] changes them during playback.
+/// `pitch`, `speed`, `muted_channels` and `mute_guide` set the starting state,
+/// so the first note is already right. [`set_live`] changes them during
+/// playback. `speed` is a fraction of the file's tempo, clamped to `0.7..=1.3`.
 #[tauri::command(async)]
 pub fn play_song(
     player: tauri::State<'_, Player>,
@@ -98,6 +99,7 @@ pub fn play_song(
     cur: Option<String>,
     soundfont: String,
     pitch: i32,
+    speed: Option<f64>,
     muted_channels: Vec<u8>,
     mute_guide: bool,
 ) -> Result<PlaybackNowPlaying, String> {
@@ -109,42 +111,45 @@ pub fn play_song(
     let muted_channels = starting_mutes(muted_channels, mute_guide, &channels);
     let soundfont = player.sound_font(&soundfont)?;
     let settings = *player.transition.lock().map_err(|e| e.to_string())?;
-    let (start_offset, transition_point) = song_timing(&ncn, settings)?;
+    let (start_offset, end) = song_timing(&ncn, settings)?;
     let mut synth = player.prepare_source(&soundfont, &ncn.song)?;
     let pitch_applied = synth.is_live();
     let controls = synth.controls();
     controls.set(pitch, &muted_channels);
+    // Trimmed at the file's own tempo, so the offset is in song seconds.
     let start_offset = if settings.mode == transition::TransitionMode::SmartNonstop {
         audio::trim_source(&mut synth, start_offset, player.sample_rate)
     } else {
         0.0
     };
+    controls.set_speed(speed.unwrap_or(1.0));
+    let speed = controls.speed();
     let generation = player.next_generation.fetch_add(1, Ordering::Relaxed);
-    let info = now_playing(&ncn, pitch, pitch_applied)?;
-    player.remember_controls(generation, controls, ncn.key.clone());
+    let info = now_playing(&ncn, pitch, pitch_applied, speed)?;
+    player.remember_controls(generation, controls.clone(), ncn.key.clone());
     let response = PlaybackNowPlaying {
         playback: BasePlaybackNowPlaying {
             now_playing: info,
             generation,
             start_offset,
-            transition_point,
+            transition_point: end.transition_point(settings.crossfade_s, speed),
+            song_end: end,
         },
         channels,
     };
     let event_payload = Arc::new(serde_json::to_value(&response).map_err(|e| e.to_string())?);
 
-    let frames = Arc::new(AtomicU64::new(0));
-    let finished = Arc::new(AtomicBool::new(false));
-    let failed = player.device_failed.clone();
     let snapshot = Arc::new(audio::Snapshot {
         generation,
-        frames: frames.clone(),
-        finished: finished.clone(),
-        failed: failed.clone(),
-        // The deck counts frames from the trimmed start, not from the file's.
-        transition_point: transition_point - start_offset,
+        frames: Arc::new(AtomicU64::new(0)),
+        finished: Arc::new(AtomicBool::new(false)),
+        failed: player.device_failed.clone(),
+        clock: controls,
+        start_offset,
+        end,
         now_playing: event_payload,
     });
+    let current = Current::new(&snapshot);
     let (reply, result) = mpsc::channel();
     player
         .commands
@@ -153,13 +158,7 @@ pub fn play_song(
         .send(Command::Play { source: Box::new(synth), snapshot, reply })
         .map_err(|e| e.to_string())?;
     result.recv().map_err(|e| e.to_string())??;
-    *player.current.lock().map_err(|e| e.to_string())? = Some(Current {
-        generation,
-        frames,
-        finished,
-        failed,
-        sample_rate: player.sample_rate,
-    });
+    *player.current.lock().map_err(|e| e.to_string())? = Some(current);
     Ok(response)
 }
 
@@ -172,6 +171,7 @@ pub fn prepare_next(
     id: String,
     soundfont: String,
     pitch: i32,
+    speed: Option<f64>,
     muted_channels: Vec<u8>,
     mute_guide: bool,
 ) -> Result<(), String> {
@@ -183,7 +183,7 @@ pub fn prepare_next(
     let muted_channels = starting_mutes(muted_channels, mute_guide, &channels);
     let soundfont = player.sound_font(&soundfont)?;
     let settings = *player.transition.lock().map_err(|e| e.to_string())?;
-    let (start_offset, transition_point) = song_timing(&ncn, settings)?;
+    let (start_offset, end) = song_timing(&ncn, settings)?;
     let mut synth = player.prepare_source(&soundfont, &ncn.song)?;
     let pitch_applied = synth.is_live();
     let controls = synth.controls();
@@ -193,15 +193,18 @@ pub fn prepare_next(
     } else {
         0.0
     };
+    controls.set_speed(speed.unwrap_or(1.0));
+    let speed = controls.speed();
     let generation = player.next_generation.fetch_add(1, Ordering::Relaxed);
-    let info = now_playing(&ncn, pitch, pitch_applied)?;
-    player.remember_controls(generation, controls, ncn.key.clone());
+    let info = now_playing(&ncn, pitch, pitch_applied, speed)?;
+    player.remember_controls(generation, controls.clone(), ncn.key.clone());
     let response = PlaybackNowPlaying {
         playback: BasePlaybackNowPlaying {
             now_playing: info,
             generation,
             start_offset,
-            transition_point,
+            transition_point: end.transition_point(settings.crossfade_s, speed),
+            song_end: end,
         },
         channels,
     };
@@ -211,7 +214,9 @@ pub fn prepare_next(
         frames: Arc::new(AtomicU64::new(0)),
         finished: Arc::new(AtomicBool::new(false)),
         failed: player.device_failed.clone(),
-        transition_point: transition_point - start_offset,
+        clock: controls,
+        start_offset,
+        end,
         now_playing: event_payload,
     });
     let (reply, result) = mpsc::channel();
@@ -237,14 +242,16 @@ fn starting_mutes(mut muted: Vec<u8>, mute_guide: bool, channels: &[ChannelInfo]
     muted
 }
 
-/// Changes key and muted channels of a loaded song without restarting it.
-/// Returns the key name to show.
+/// Changes key, muted channels and, when given, speed (`0.7..=1.3` of the
+/// file's tempo) of a loaded song without restarting it. Lyric timing and an
+/// automatic transition follow the new speed. Returns the key name to show.
 #[tauri::command]
 pub fn set_live(
     player: tauri::State<'_, Player>,
     generation: u64,
     pitch: i32,
     muted_channels: Vec<u8>,
+    speed: Option<f64>,
 ) -> Result<String, String> {
     let live = player.live.lock().map_err(|e| e.to_string())?;
     let (_, controls, key) = live
@@ -253,6 +260,9 @@ pub fn set_live(
         .ok_or("song is no longer loaded")?;
     let pitch = pitch.clamp(-12, 12);
     controls.set(pitch, &muted_channels);
+    if let Some(speed) = speed {
+        controls.set_speed(speed);
+    }
     Ok(kuma_midi::transposed_key_name(key, pitch))
 }
 
@@ -358,8 +368,10 @@ pub struct Position {
     pub finished: bool,
 }
 
-/// Position of the current deck, null when stopped, or a negative seconds
-/// value after the output device failed.
+/// Position of the current deck in song seconds since its trimmed start (add
+/// the song's `start_offset` for lyric time), null when stopped, or a
+/// negative seconds value after the output device failed. Song seconds follow
+/// the file's tempo map, so they match the lyrics at any speed.
 #[tauri::command]
 pub fn position(player: tauri::State<'_, Player>) -> Option<Position> {
     let current = player.current.lock().ok()?;
@@ -367,8 +379,9 @@ pub fn position(player: tauri::State<'_, Player>) -> Option<Position> {
     let seconds = if current.failed.load(Ordering::Relaxed) {
         -1.0
     } else {
-        current.frames.load(Ordering::Relaxed) as f64 / f64::from(current.sample_rate.max(1))
+        current.song_seconds()
     };
+
     Some(Position {
         generation: current.generation,
         seconds,

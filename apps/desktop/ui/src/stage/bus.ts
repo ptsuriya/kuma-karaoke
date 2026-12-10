@@ -34,16 +34,28 @@ export type StageCommand =
   | { type: "pause"; run: number }
   | { type: "seek"; run: number; seconds: number }
   | { type: "volume"; run: number; value: number }
+  | { type: "rate"; run: number; rate: number }
   | { type: "embed"; run: number; command: string; payload: Record<string, unknown> };
 
 /** Stage to host. */
 export type StageStatus =
   | { type: "hello" }
-  | { type: "ready"; run: number }
+  /** `rates`: what `getAvailablePlaybackRates()` gave for the clip. */
+  | { type: "ready"; run: number; rates?: number[] }
   | { type: "ended"; run: number }
   | { type: "error"; run: number; message: string }
   | { type: "playing"; run: number; playing: boolean }
-  | { type: "time"; run: number; current: number; duration: number; state: number }
+  | {
+      type: "time";
+      run: number;
+      current: number;
+      duration: number;
+      state: number;
+      /** The playback rate in effect, and the rates the clip offers. */
+      rate?: number;
+      rates?: number[];
+    }
+
   | { type: "embed"; status: YouTubeEmbedStatus }
   | { type: "ai"; state: AiState };
 

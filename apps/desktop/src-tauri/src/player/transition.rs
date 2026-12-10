@@ -58,19 +58,48 @@ pub(crate) struct PlaybackNowPlaying {
     pub(crate) now_playing: NowPlaying,
     pub(crate) generation: u64,
     pub(crate) start_offset: f64,
+    /// Where to start a crossfade at the starting speed.
     pub(crate) transition_point: f64,
+    /// For working the point out again after a speed change.
+    pub(crate) song_end: SongEnd,
 }
 
+/// Where a song's lyrics and notes end, in song seconds (on the file's own
+/// tempo map, whatever the playback speed).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+pub(crate) struct SongEnd {
+
+    pub(crate) final_line_end_s: f64,
+    pub(crate) last_note_end_s: f64,
+}
+
+impl SongEnd {
+    pub(crate) fn new(song: &Song, final_timed_line_end_s: f64) -> Self {
+        let tempo = TempoMap::new(song).expect("validated MIDI timing");
+        Self {
+            final_line_end_s: final_timed_line_end_s,
+            last_note_end_s: last_note_end_tick(song)
+                .map(|tick| tempo.seconds(tick))
+                .unwrap_or(0.0),
+        }
+    }
+
+    /// The song time to start a crossfade of `crossfade_s` real seconds at
+    /// `speed`. Those seconds cover `crossfade_s * speed` of the song, so the
+    /// point moves whenever the speed changes.
+    pub(crate) fn transition_point(&self, crossfade_s: f64, speed: f64) -> f64 {
+        transition_point(self.final_line_end_s, self.last_note_end_s, crossfade_s * speed)
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn transition_point_for_song(
+
     song: &Song,
     final_timed_line_end_s: f64,
     crossfade_s: f64,
 ) -> f64 {
-    let tempo = TempoMap::new(song).expect("validated MIDI timing");
-    let last_note_end_s = last_note_end_tick(song)
-        .map(|tick| tempo.seconds(tick))
-        .unwrap_or(0.0);
-    transition_point(final_timed_line_end_s, last_note_end_s, crossfade_s)
+    SongEnd::new(song, final_timed_line_end_s).transition_point(crossfade_s, 1.0)
 }
 
 pub(crate) fn transition_point(
@@ -89,17 +118,18 @@ pub(crate) fn smart_nonstop_crossfade_due(elapsed_s: f64, transition_point_s: f6
     elapsed_s >= transition_point_s
 }
 
+/// The SmartNonstop start offset and where the song ends.
 pub(crate) fn song_timing(
     ncn: &NcnSong,
     settings: TransitionSettings,
-) -> Result<(f64, f64), String> {
+) -> Result<(f64, SongEnd), String> {
     let tempo = TempoMap::new(&ncn.song)?;
     let final_line_end_s = ncn
         .lines
         .last()
         .map(|line| tempo.seconds(line.end_tick))
         .unwrap_or(0.0);
-    let transition = transition_point_for_song(&ncn.song, final_line_end_s, settings.crossfade_s);
+    let end = SongEnd::new(&ncn.song, final_line_end_s);
     let start_offset = if settings.mode == TransitionMode::SmartNonstop {
         first_note_tick(&ncn.song)
             .map(|tick| smart_nonstop_start_offset(tempo.seconds(tick)))
@@ -107,7 +137,7 @@ pub(crate) fn song_timing(
     } else {
         0.0
     };
-    Ok((start_offset, transition))
+    Ok((start_offset, end))
 }
 
 #[cfg(test)]
@@ -178,4 +208,18 @@ mod tests {
         assert_eq!(smart_nonstop_start_offset(20.0), 15.0);
         assert_eq!(smart_nonstop_start_offset(0.25), 0.0);
     }
+
+    #[test]
+    fn a_faster_song_starts_its_crossfade_earlier_in_the_song() {
+        let end = SongEnd {
+            final_line_end_s: 1.0,
+            last_note_end_s: 10.0,
+        };
+        assert_eq!(end.transition_point(2.0, 1.0), 8.0);
+        assert_eq!(end.transition_point(2.0, 1.25), 7.5);
+        assert_eq!(end.transition_point(2.0, 0.75), 8.5);
+        // Never before the last lyric.
+        assert_eq!(end.transition_point(20.0, 1.3), 1.0);
+    }
+
 }

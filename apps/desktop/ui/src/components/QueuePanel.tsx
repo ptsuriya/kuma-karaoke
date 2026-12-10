@@ -1,5 +1,14 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
-import { label, midiPitch, type QueueItem } from "../useQueue";
+import {
+  label,
+  midiPitch,
+  songTempo,
+  TEMPO_MAX,
+  TEMPO_MIN,
+  TEMPO_STEP,
+  tempoLabel,
+  type QueueItem,
+} from "../useQueue";
 import { YOUTUBE_AUDIO_AVAILABLE } from "../youtube";
 import { CoverArt, coverFor } from "./CoverArt";
 import { Icon } from "./Icon";
@@ -31,6 +40,33 @@ function QueueKey(props: { item: QueueItem; onChange: (pitch: number) => void })
   );
 }
 
+function QueueTempo(props: { item: QueueItem; onChange: (tempo: number) => void }) {
+  const tempo = songTempo(props.item.tempo);
+  const note =
+    props.item.kind === "youtube" ? "YouTube ใช้ความเร็วที่ใกล้ที่สุดที่คลิปมีให้" : undefined;
+  return (
+    <span className="q-key q-tempo" role="group" aria-label={`ความเร็ว ${label(props.item)}`} title={note}>
+      <button
+        type="button"
+        aria-label={`ลดความเร็ว ${label(props.item)}`}
+        disabled={tempo <= TEMPO_MIN + 1e-9}
+        onClick={() => props.onChange(tempo - TEMPO_STEP)}
+      >
+        <Icon name="minus" size={14} />
+      </button>
+      <b className={tempo !== 1 ? "is-changed" : undefined}>{tempoLabel(tempo)}</b>
+      <button
+        type="button"
+        aria-label={`เพิ่มความเร็ว ${label(props.item)}`}
+        disabled={tempo >= TEMPO_MAX - 1e-9}
+        onClick={() => props.onChange(tempo + TEMPO_STEP)}
+      >
+        <Icon name="plus" size={14} />
+      </button>
+    </span>
+  );
+}
+
 export function QueuePanel(props: {
   queue: QueueItem[];
   updateQueue: (change: (items: QueueItem[]) => QueueItem[]) => void;
@@ -42,6 +78,12 @@ export function QueuePanel(props: {
   function setPitch(index: number, pitch: number) {
     updateQueue((items) =>
       items.map((item, i) => (i === index ? { ...item, pitch: midiPitch(pitch) } : item)),
+    );
+  }
+
+  function setTempo(index: number, tempo: number) {
+    updateQueue((items) =>
+      items.map((item, i) => (i === index ? { ...item, tempo: songTempo(tempo) } : item)),
     );
   }
 
@@ -205,9 +247,13 @@ export function QueuePanel(props: {
                   )}
                 </small>
               </span>
-              {(item.kind === "midi" || YOUTUBE_AUDIO_AVAILABLE) && (
-                <QueueKey item={item} onChange={(pitch) => setPitch(index, pitch)} />
-              )}
+              <span className="q-adjust">
+                {(item.kind === "midi" || YOUTUBE_AUDIO_AVAILABLE) && (
+                  <QueueKey item={item} onChange={(pitch) => setPitch(index, pitch)} />
+                )}
+                <QueueTempo item={item} onChange={(tempo) => setTempo(index, tempo)} />
+              </span>
+
               <span className="q-actions">
                 {index > 0 && (
                   <button

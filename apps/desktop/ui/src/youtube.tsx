@@ -11,6 +11,9 @@ export type YouTubeController = {
   getCurrentTime(): number;
   getDuration(): number;
   getPlayerState(): number;
+  getAvailablePlaybackRates(): number[];
+  getPlaybackRate(): number;
+  setPlaybackRate(rate: number): void;
 };
 type YTApi = {
   Player: new (element: HTMLElement, options: object) => YouTubeController;
@@ -131,7 +134,43 @@ export async function rampYouTubeVolume(
   }
 }
 
+/**
+ * The speeds this clip offers within the 70%-130% the host can pick, slowest
+ * first. One entry (just 1) means the clip cannot change speed.
+ */
+export function youtubeRates(player: YouTubeController | null): number[] {
+  let rates: number[] = [];
+  try {
+    rates = player?.getAvailablePlaybackRates() ?? [];
+  } catch {
+    rates = [];
+  }
+  const usable = rates.filter((rate) => rate >= 0.7 - 1e-9 && rate <= 1.3 + 1e-9);
+  return [...new Set([1, ...usable])].sort((a, b) => a - b);
+}
+
+/** The offered rate nearest `wanted`, ties going to normal speed. */
+export function nearestRate(rates: number[], wanted: number) {
+  return rates.reduce(
+    (best, rate) => {
+      const gap = Math.abs(rate - wanted) - Math.abs(best - wanted);
+      return gap < -1e-9 || (Math.abs(gap) <= 1e-9 && rate === 1) ? rate : best;
+    },
+    1,
+  );
+}
+
+/** The next offered rate above (`direction` 1) or below (-1) `current`. */
+export function steppedRate(rates: number[], current: number, direction: 1 | -1) {
+  const next =
+    direction > 0
+      ? rates.find((rate) => rate > current + 1e-9)
+      : [...rates].reverse().find((rate) => rate < current - 1e-9);
+  return next ?? current;
+}
+
 function loadApi() {
+
   api ??= new Promise<YTApi>((resolve, reject) => {
     window.onYouTubeIframeAPIReady = () => resolve(window.YT!);
     const script = document.createElement("script");

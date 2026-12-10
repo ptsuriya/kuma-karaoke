@@ -1,7 +1,7 @@
 // Pure logic for the LAN hub sync client. Nothing here touches the network,
 // React, or localStorage, so it can be unit-tested independently once the
 // desktop UI package gets a test runner.
-import { midiPitch, type QueueItem, type SongEntry } from "../useQueue";
+import { midiPitch, songTempo, type QueueItem, type SongEntry } from "../useQueue";
 import type { HostCommand } from "./api";
 
 export type RequestMeta = {
@@ -15,6 +15,8 @@ export type GuestRequest = {
   song_id: string;
   media_source: string;
   pitch_adj: number;
+  /** Speed the guest asked for; the backend allows 0.5-2, we play 0.7-1.3. */
+  tempo_adj?: number | string | null;
   extra?: { title?: string } | null;
 };
 
@@ -169,7 +171,9 @@ export function resolveRequest(
         kind: "youtube",
         videoId: request.song_id,
         title: request.extra?.title?.trim() || request.song_id,
+        tempo: songTempo(request.tempo_adj),
         requestId: request.id,
+
         singerName: request.singer_name,
       },
     };
@@ -190,7 +194,9 @@ export function resolveRequest(
       kind: "midi",
       ...song,
       pitch: midiPitch(request.pitch_adj),
+      tempo: songTempo(request.tempo_adj),
       requestId: request.id,
+
       singerName: request.singer_name,
     },
   };
