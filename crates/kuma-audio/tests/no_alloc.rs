@@ -195,3 +195,52 @@ fn engine_set_eq_recomputes_coefficients_without_allocating() {
         core.process(&mut output);
     });
 }
+
+#[test]
+fn engine_pause_freezes_position_and_resumes_in_place() {
+    let (mut handle, mut core) = Engine::new(48_000, 8);
+    handle
+        .send(Command::Load {
+            deck: DeckId::A,
+            source: Box::new(Constant(0.5)),
+            generation: 1,
+        })
+        .unwrap();
+    handle
+        .send(Command::Start {
+            deck: DeckId::A,
+            fade_in_frames: 0,
+        })
+        .unwrap();
+    let mut output = [0.0; 8];
+    core.process(&mut output);
+    assert_eq!(handle.status(DeckId::A).frames.load(Ordering::Relaxed), 4);
+
+    // A four-frame fade to silence, then nothing moves.
+    handle
+        .send(Command::SetPaused {
+            paused: true,
+            fade_frames: 4,
+        })
+        .unwrap();
+    assert_no_alloc(|| core.process(&mut output));
+    assert_eq!(output, [0.5, 0.5, 0.375, 0.375, 0.25, 0.25, 0.125, 0.125]);
+    let paused_at = handle.status(DeckId::A).frames.load(Ordering::Relaxed);
+    assert_eq!(paused_at, 8);
+    for _ in 0..10 {
+        core.process(&mut output);
+        assert_eq!(output, [0.0; 8]);
+    }
+    assert_eq!(handle.status(DeckId::A).frames.load(Ordering::Relaxed), paused_at);
+
+    // Resume without a fade: full level straight away, position continues.
+    handle
+        .send(Command::SetPaused {
+            paused: false,
+            fade_frames: 0,
+        })
+        .unwrap();
+    core.process(&mut output);
+    assert_eq!(output, [0.5; 8]);
+    assert_eq!(handle.status(DeckId::A).frames.load(Ordering::Relaxed), paused_at + 4);
+}

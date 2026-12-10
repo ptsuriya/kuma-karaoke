@@ -102,6 +102,15 @@ pub enum Command {
     /// (Q 0.9), 3000 Hz peak (Q 1), 8000 Hz high-shelf. Coefficients are
     /// recomputed once when this command is applied, never per frame.
     SetEq([f32; 5]),
+    /// Pauses or resumes the whole output. Once the fade reaches silence the
+    /// callback writes zeros and no deck, clock or transition advances, so a
+    /// resumed song continues from the same frame.
+    SetPaused {
+        /// Whether output should be paused.
+        paused: bool,
+        /// Number of frames in the fade to silence or back to full level.
+        fade_frames: u32,
+    },
 }
 
 impl fmt::Debug for Command {
@@ -148,6 +157,14 @@ impl fmt::Debug for Command {
             Self::SetEq(bands) => formatter
                 .debug_struct("SetEq")
                 .field("bands", bands)
+                .finish(),
+            Self::SetPaused {
+                paused,
+                fade_frames,
+            } => formatter
+                .debug_struct("SetPaused")
+                .field("paused", paused)
+                .field("fade_frames", fade_frames)
                 .finish(),
         }
     }
@@ -238,6 +255,60 @@ pub struct EngineCore {
     gapless_pending: Option<(DeckId, DeckId)>,
     crossfade: Option<CrossfadeRuntime>,
     clock: Clock,
+    pause: PauseRuntime,
+}
+
+/// Output gain for pause and resume, ramped linearly per frame.
+#[derive(Clone, Copy)]
+struct PauseRuntime {
+    paused: bool,
+    gain: f32,
+    step: f32,
+}
+
+impl PauseRuntime {
+    const fn running() -> Self {
+        Self {
+            paused: false,
+            gain: 1.0,
+            step: 0.0,
+        }
+    }
+
+    fn set(&mut self, paused: bool, fade_frames: u32) {
+        self.paused = paused;
+        let target = if paused { 0.0 } else { 1.0 };
+        if fade_frames == 0 {
+            self.gain = target;
+            self.step = 0.0;
+        } else {
+            self.step = (target - self.gain) / fade_frames as f32;
+        }
+    }
+
+    /// Fully paused: nothing is rendered and nothing advances.
+    fn silent(&self) -> bool {
+        self.paused && self.gain <= 0.0
+    }
+
+    /// Gain for the current frame, then advances any ramp by one frame.
+    fn next_gain(&mut self) -> f32 {
+        let gain = self.gain;
+        if self.step != 0.0 {
+            let target = if self.paused { 0.0 } else { 1.0 };
+            self.gain += self.step;
+            let reached = if self.step < 0.0 {
+                self.gain <= target
+            } else {
+                self.gain >= target
+            };
+            if reached {
+                self.gain = target;
+                self.step = 0.0;
+            }
+        }
+        gain
+    }
 }
 
 impl EngineCore {
@@ -255,12 +326,21 @@ impl EngineCore {
         self.drain_commands();
 
         for frame in out[..usable].chunks_exact_mut(2) {
+            if self.pause.silent() {
+                frame.fill(0.0);
+                continue;
+            }
             if let Some((from, to)) = self.gapless_pending.take() {
                 self.start_gapless(from, to);
             }
 
             self.mixer.process(frame);
             self.eq.process(frame);
+            let gain = self.pause.next_gain();
+            if gain < 1.0 {
+                frame[0] *= gain;
+                frame[1] *= gain;
+            }
             self.clock.advance(1);
             self.update_frame_status();
             self.update_finished_and_transitions();
@@ -317,6 +397,10 @@ impl EngineCore {
             Command::ArmOnFinish { deck } => self.arm_on_finish(deck),
             Command::SetMaster { gain, frames } => self.mixer.set_master_gain(gain, frames),
             Command::SetEq(bands) => self.eq.set_gains(bands),
+            Command::SetPaused {
+                paused,
+                fade_frames,
+            } => self.pause.set(paused, fade_frames),
         }
     }
 
@@ -620,6 +704,7 @@ impl Engine {
             gapless_pending: None,
             crossfade: None,
             clock: Clock::new(rate.max(1)),
+            pause: PauseRuntime::running(),
         };
         (handle, core)
     }

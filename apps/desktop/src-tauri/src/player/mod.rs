@@ -358,6 +358,30 @@ pub fn set_eq(player: tauri::State<'_, Player>, bands: [f32; 5]) -> Result<(), S
         .map_err(|e| e.to_string())
 }
 
+/// Pauses or resumes the song that is playing, with a short fade. While
+/// paused the position stays put, and any prepared transition waits.
+/// Starting, stopping or fading out a song ends the pause.
+#[tauri::command]
+pub fn set_paused(player: tauri::State<'_, Player>, paused: bool) -> Result<(), String> {
+    player
+        .commands
+        .lock()
+        .map_err(|e| e.to_string())?
+        .send(Command::SetPaused(paused))
+        .map_err(|e| e.to_string())
+}
+
+/// Sets the master output level, `0.0..=1.0` (clamped), ramped to avoid clicks.
+#[tauri::command]
+pub fn set_volume(player: tauri::State<'_, Player>, volume: f32) -> Result<(), String> {
+    player
+        .commands
+        .lock()
+        .map_err(|e| e.to_string())?
+        .send(Command::SetVolume(volume))
+        .map_err(|e| e.to_string())
+}
+
 #[derive(Serialize)]
 pub struct Position {
     pub generation: u64,

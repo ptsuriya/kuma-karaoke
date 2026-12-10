@@ -74,6 +74,8 @@ pub fn run() {
             player::set_eq,
             player::set_live,
             player::cancel_next,
+            player::set_paused,
+            player::set_volume,
             player::stop_song,
             player::position
         ])

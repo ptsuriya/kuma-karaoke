@@ -1,7 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { NowPlayingView, type NowPlaying } from "./components/NowPlayingView";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { Stage, type NowPlaying, type StageVideo } from "./components/Stage";
+import { Transport } from "./components/Transport";
+import { SettingsPanel, type TransitionMode } from "./components/SettingsPanel";
+import { TvOverlay } from "./components/TvOverlay";
+import { Icon } from "./components/Icon";
+import { guestJoinUrl } from "./sync/config";
 import {
   MixerPanel,
   type EqGains,
@@ -16,6 +22,7 @@ import {
   onEmbedStatus,
   rampYouTubeVolume,
   sendEmbedCommand,
+  setYouTubeLevel,
   YOUTUBE_AUDIO_AVAILABLE,
   type YouTubeController,
 } from "./youtube";
@@ -36,7 +43,6 @@ type ChannelInfo = {
   is_likely_melody: boolean;
 };
 
-type TransitionMode = "Off" | "Gapless" | "SmartNonstop";
 type PlayOptions = {
   youtubeHandoff?: boolean;
   keepYouTubeUntilReady?: boolean;
@@ -71,8 +77,8 @@ function eqBands(gains: EqGains): [number, number, number, number, number] {
 }
 
 
-function useStored(name: string) {
-  const [value, setValue] = useState(() => localStorage.getItem(name) ?? "");
+function useStored(name: string, fallback = "") {
+  const [value, setValue] = useState(() => localStorage.getItem(name) ?? fallback);
   useEffect(() => localStorage.setItem(name, value), [name, value]);
   return [value, setValue] as const;
 }
@@ -80,7 +86,13 @@ function useStored(name: string) {
 function App() {
   const [root, setRoot] = useStored("ncnRoot");
   const [soundfont, setSoundfont] = useStored("soundfont");
-  const [ytKey] = useStored("youtubeKey");
+  const [ytKey, setYtKey] = useStored("youtubeKey");
+  const [banner, setBanner] = useStored("stage.banner", "สวัสดีปีใหม่ 2570");
+  const [volume, setVolume] = useState(() => {
+    const stored = Number(localStorage.getItem("volume") ?? "100");
+    return Number.isFinite(stored) ? Math.max(0, Math.min(100, stored)) : 100;
+  });
+  const [paused, setPaused] = useState(false);
   const [midiEq, setMidiEq] = useState<EqGains>(() => readEq("mixer.eq.midi"));
   const [youtubeEq, setYoutubeEq] = useState<EqGains>(() => readEq("mixer.eq.youtube"));
   const [vocalCut, setVocalCut] = useState(0);
@@ -100,12 +112,14 @@ function App() {
     (QueueItem & { kind: "midi" }) | null
   >(null);
   const [now, setNow] = useState(0);
-  const [message, setMessage] = useState("");
-  const [video, setVideo] = useState<{
-    videoId: string;
-    run: number;
-    rampOnReady: boolean;
-  } | null>(null);
+  // Each message gets its own id, so the same text twice still shows twice.
+  const [toast, setToast] = useState({ text: "", id: 0 });
+  const setMessage = useCallback(
+    (text: string) => setToast((current) => ({ text, id: current.id + 1 })),
+    [],
+  );
+  const message = toast.text;
+  const [video, setVideo] = useState<StageVideo | null>(null);
   const [videoPitch, setVideoPitch] = useState(0);
   const [transitionMode, setTransitionMode] = useState<TransitionMode>("SmartNonstop");
   const [crossfadeSeconds, setCrossfadeSeconds] = useState(4);
@@ -208,6 +222,7 @@ function App() {
     await invoke("stop_song");
     playingItem.current = null;
     activeRequest.current = null;
+    setPaused(false);
     setPlaying(null);
     setCurrentMidi(null);
     setVideo(null);
@@ -229,6 +244,7 @@ function App() {
     playingItem.current = item;
     setBusy(true);
     setMessage("");
+    setPaused(false);
     setPlaying(null);
     setCurrentMidi(null);
     if (!options.keepYouTubeUntilReady) {
@@ -247,6 +263,7 @@ function App() {
           videoId: item.videoId,
           run: Date.now(),
           rampOnReady: !!options.youtubeHandoff,
+          item,
         });
         if (!sameRequest && requestId) {
           notifyPlaybackRef.current("Ready", requestId);
@@ -277,7 +294,11 @@ function App() {
         youtubePlayerRef.current = null;
         setVideo(null);
       }
-      setMessage("");
+      setMessage(
+        info.pitch_applied === false
+          ? "ไฟล์เพลงนี้เสียบางส่วน ปรับคีย์และปิดช่องเสียงไม่ได้"
+          : "",
+      );
       if (!sameRequest && requestId) {
         notifyPlaybackRef.current("Ready", requestId);
         notifyPlaybackRef.current("Playing", requestId);
@@ -467,6 +488,7 @@ function App() {
       setPlaying(info);
       setCurrentMidi({ ...item, pitch: midiPitch(item.pitch) });
       setMutedChannels([]);
+      setPaused(false);
       setNow(info.start_offset);
       transitioning.current = false;
       if (item.requestId) {
@@ -638,42 +660,214 @@ function App() {
 
   const [tab, setTab] = useState<"songs" | "mixer" | "settings">("songs");
   const [full, setFull] = useState(false);
+  const [tv, setTv] = useState(false);
+  const tvRef = useRef(tv);
+  tvRef.current = tv;
+  // In fullscreen the controls hide until the mouse moves or a key is pressed.
+  const [awake, setAwake] = useState(true);
+
+  async function toggleFull(value = !full) {
+    setFull(value);
+    try {
+      await getCurrentWindow().setFullscreen(value);
+    } catch {
+      // Outside the desktop app only the layout changes.
+    }
+  }
+
+  useEffect(() => {
+    if (!full) {
+      setAwake(true);
+      return;
+    }
+    let timer = 0;
+    const wake = () => {
+      setAwake(true);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setAwake(false), 2500);
+    };
+    wake();
+    window.addEventListener("pointermove", wake);
+    window.addEventListener("pointerdown", wake);
+    window.addEventListener("keydown", wake);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("pointermove", wake);
+      window.removeEventListener("pointerdown", wake);
+      window.removeEventListener("keydown", wake);
+    };
+  }, [full]);
+
+  async function togglePause() {
+    if (busy || starting.current) return;
+    if (video) {
+      const player = youtubePlayerRef.current;
+      if (!player) return;
+      if (paused) player.playVideo();
+      else player.pauseVideo();
+      setPaused(!paused);
+      return;
+    }
+    if (!playing) return;
+    const next = !paused;
+    try {
+      await invoke("set_paused", { paused: next });
+      setPaused(next);
+    } catch (error) {
+      setMessage(`พักเพลงไม่ได้: ${error}`);
+    }
+  }
+
+  function restart() {
+    if (busy || starting.current) return;
+    if (video) {
+      const player = youtubePlayerRef.current;
+      player?.seekTo(0, true);
+      player?.playVideo();
+      setPaused(false);
+      return;
+    }
+    if (currentMidi) void play(currentMidi);
+  }
+
+  useEffect(() => {
+    localStorage.setItem("volume", String(volume));
+    setYouTubeLevel(youtubePlayerRef.current, volume);
+    // Squared, so the slider feels even across its range.
+    void invoke("set_volume", { volume: (volume / 100) ** 2 }).catch((error) =>
+      setMessage(`ปรับความดังไม่ได้: ${error}`),
+    );
+  }, [volume]);
+
+  const canShiftKey = video ? YOUTUBE_AUDIO_AVAILABLE : !!currentMidi;
+  const shownPitch = video ? videoPitch : currentMidi ? midiPitch(currentMidi.pitch) : 0;
+
+  // Shortcuts read the latest state through this ref, so the listener is
+  // registered once.
+  const shortcuts = useRef<{
+    togglePause: () => Promise<void>;
+    next: () => void;
+    pitch: (delta: number) => void;
+    toggleFull: () => void;
+  } | null>(null);
+  shortcuts.current = {
+    togglePause,
+    next: () => {
+      if (!busy && queueRef.current.length > 0) advance();
+    },
+    pitch: (delta: number) => {
+      if (canShiftKey && !busy) requestPlayingPitchChange(shownPitch + delta);
+    },
+    toggleFull: () => void toggleFull(),
+  };
+  const toggleFullRef = useRef(toggleFull);
+  toggleFullRef.current = toggleFull;
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName ?? "";
+      const inputType = tag === "INPUT" ? (target as HTMLInputElement).type : "";
+      const typing =
+        (tag === "INPUT" && !["range", "checkbox", "radio", "button"].includes(inputType)) ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        !!target?.isContentEditable;
+      if (event.key === "Escape") {
+        if (typing) return;
+        if (tvRef.current) setTv(false);
+        else void toggleFullRef.current(false);
+        return;
+      }
+      if (typing || event.ctrlKey || event.metaKey || event.altKey) return;
+      const actions = shortcuts.current;
+      if (!actions) return;
+      switch (event.key) {
+        case " ":
+          // Space on a focused control presses that control instead.
+          if (["BUTTON", "INPUT", "SUMMARY", "A"].includes(tag)) return;
+          event.preventDefault();
+          void actions.togglePause();
+          break;
+        case "n":
+        case "N":
+          actions.next();
+          break;
+        case "+":
+        case "=":
+          actions.pitch(1);
+          break;
+        case "-":
+        case "_":
+          actions.pitch(-1);
+          break;
+        case "f":
+        case "F":
+          actions.toggleFull();
+          break;
+        case "q":
+        case "Q":
+          setTv((open) => !open);
+          break;
+        case "/":
+          event.preventDefault();
+          setTab("songs");
+          window.requestAnimationFrame(() =>
+            document.querySelector<HTMLInputElement>(".search-field input")?.focus(),
+          );
+          break;
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const upNext = queue[0];
   const playingSource: MixerSource | null = video ? "youtube" : playing ? "midi" : null;
   const currentChannels: MixerChannel[] | null = playingSource === "midi"
     ? playing?.channels ?? null
     : null;
+  const shownPlaying =
+    playing && liveKey?.generation === playing.generation
+      ? { ...playing, key: liveKey.key }
+      : playing;
+  const nowItem: QueueItem | null = video ? video.item : currentMidi;
+  const singer = nowItem?.singerName?.trim();
+  const mixerActive =
+    Object.values(midiEq).some((value) => value !== 0) ||
+    Object.values(youtubeEq).some((value) => value !== 0) ||
+    vocalCut > 0 ||
+    muteGuide ||
+    mutedChannels.length > 0;
+  const transitionStatus =
+    (playing || video) && upNext
+      ? preparedNext?.kind === "midi"
+        ? transitionMode === "Gapless"
+          ? "เตรียมเพลงถัดไปแล้ว · ต่อทันที"
+          : "เตรียมเพลงถัดไปแล้ว · เฟดต่อเพลง"
+        : upNext.kind === "youtube" || video
+          ? "เฟดเปลี่ยนเพลง · YouTube ไม่รับประกันความต่อเนื่อง"
+          : transitionMode === "Off"
+            ? "ต่อเพลงอัตโนมัติปิดอยู่"
+            : "กำลังเตรียมเพลงถัดไป…"
+      : null;
+  const joinUrl = guestJoinUrl(sync.config);
 
   return (
-    <main className={full ? "app full" : "app"}>
-      <div className="left">
-        <NowPlayingView
+    <main className={`app${full ? " full" : ""}${full && !awake ? " is-asleep" : ""}`}>
+      <section className="screen">
+        <Stage
           video={video}
-          playing={
-            playing && liveKey?.generation === playing.generation
-              ? { ...playing, key: liveKey.key }
-              : playing
-          }
+          playing={shownPlaying}
+          playingItem={nowItem}
           now={now}
-          upNext={upNext}
+          paused={paused}
           busy={busy}
-          queueLength={queue.length}
-          message={message}
-          full={full}
-          setFull={setFull}
-          next={advance}
-          stop={stop}
-          skipFailed={skipFailed}
-          playingPitch={video ? (YOUTUBE_AUDIO_AVAILABLE ? videoPitch : null) : currentMidi ? midiPitch(currentMidi.pitch) : null}
-          onPlayingPitchChange={requestPlayingPitchChange}
-          transitionStatus={
-            (playing || video) && upNext
-              ? preparedNext?.kind === "midi"
-                ? "ต่อเนื่อง (Gapless)"
-                : "เฟดเปลี่ยนเพลง – YouTube ไม่รับประกันความต่อเนื่อง"
-              : null
-          }
+          upNext={upNext}
+          queue={queue}
+          banner={banner}
+          joinUrl={joinUrl}
+          joinCode={sync.config.joinCode}
           onYouTubeReady={(player) => {
             youtubePlayerRef.current = player;
             sendEmbedCommand(player, "key", { semitones: videoPitch });
@@ -681,44 +875,100 @@ function App() {
             connectAi();
             sendVocals();
           }}
-          mixerActive={
-            Object.values(midiEq).some((value) => value !== 0) ||
-            Object.values(youtubeEq).some((value) => value !== 0) ||
-            vocalCut > 0 ||
-            muteGuide ||
-            mutedChannels.length > 0
-          }
-          onOpenMixer={() => setTab("mixer")}
+          onYouTubeEnded={advance}
+          onYouTubeError={skipFailed}
+          onYouTubePlaying={(isPlaying) => setPaused(!isPlaying)}
         />
-      </div>
 
-      <aside>
-        <QueuePanel queue={queue} updateQueue={updateQueue} />
-
-        {sync.hasSession && !sync.online && (
-          <p
-            className="badge"
-            style={{ color: "var(--warn)", borderColor: "var(--warn-line)", padding: "6px 10px" }}
-          >
-            ออฟไลน์ – คิวในเครื่องเล่นต่อได้
-          </p>
+        {message && (
+          <Toast key={toast.id} text={message} />
         )}
 
-        <nav>
+        <Transport
+          item={nowItem}
+          title={shownPlaying?.title ?? video?.item.title ?? null}
+          subtitle={
+            [shownPlaying?.artist, singer && `ร้องโดย ${singer}`].filter(Boolean).join(" · ") || null
+          }
+          source={playingSource}
+          now={now}
+          duration={shownPlaying?.duration ?? null}
+          paused={paused}
+          busy={busy}
+          canNext={queue.length > 0}
+          onTogglePause={() => void togglePause()}
+          onNext={advance}
+          onStop={() => void stop()}
+          onRestart={restart}
+          pitch={canShiftKey ? shownPitch : null}
+          keyName={video ? null : shownPlaying?.key ?? null}
+          pitchNote={
+            video && !YOUTUBE_AUDIO_AVAILABLE
+              ? "บน Mac ปรับคีย์ YouTube ไม่ได้"
+              : shownPlaying?.pitch_applied === false
+                ? "ไฟล์เพลงนี้เสียบางส่วน ปรับคีย์และปิดช่องเสียงไม่ได้"
+                : "ปรับคีย์ได้ระหว่างร้อง (+ / −)"
+          }
+          onPitch={requestPlayingPitchChange}
+          guideAvailable={playingSource === "midi"}
+          muteGuide={muteGuide}
+          onToggleGuide={() => setMuteGuide((value) => !value)}
+          volume={volume}
+          onVolume={setVolume}
+          mixerActive={mixerActive}
+          onOpenMixer={() => {
+            setTab("mixer");
+            if (full) void toggleFull(false);
+          }}
+          full={full}
+          onToggleFull={() => void toggleFull()}
+          onOpenTv={() => setTv(true)}
+        />
+      </section>
+
+      <aside className="console">
+        <header className="console-head">
+          <span className="brand">
+            <b>KUMA</b> Karaoke
+          </span>
+          <span className="console-chips">
+            <span className="chip" title="เพลงในเครื่องที่โหลดแล้ว">
+              <Icon name="note" size={14} /> {songs.length.toLocaleString("th-TH")} เพลง
+            </span>
+            {sync.hasSession &&
+              (sync.online ? (
+                <span className="chip chip-ok" title="เชื่อมต่อเซิร์ฟเวอร์ขอเพลงแล้ว">
+                  รหัส {sync.config.joinCode}
+                </span>
+              ) : (
+                <span className="chip chip-warn" title="คิวในเครื่องเล่นต่อได้ตามปกติ">
+                  <Icon name="wifiOff" size={14} /> ออฟไลน์
+                </span>
+              ))}
+          </span>
+        </header>
+
+        <QueuePanel queue={queue} updateQueue={updateQueue} transitionStatus={transitionStatus} />
+
+        <nav className="tabs" role="tablist" aria-label="แผงควบคุม">
           {(
             [
-              ["songs", "♪ เพลง"],
-              ["mixer", "🎚 เสียง"],
-              ["settings", "⚙ ตั้งค่า"],
+              ["songs", "search", "เพลง"],
+              ["mixer", "sliders", "เสียง"],
+              ["settings", "settings", "ตั้งค่า"],
             ] as const
-          ).map(([id, text]) => (
+          ).map(([id, icon, text]) => (
             <button
               key={id}
               type="button"
+              role="tab"
+              aria-selected={tab === id}
               className={tab === id ? "active" : ""}
               onClick={() => setTab(id)}
             >
+              <Icon name={icon} size={18} />
               {text}
+              {id === "mixer" && mixerActive && <span className="tab-dot" aria-label="มีการปรับเสียงอยู่" />}
             </button>
           ))}
         </nav>
@@ -755,77 +1005,48 @@ function App() {
           onMuteGuideChange={setMuteGuide}
         />
 
-        <section className="panel" hidden={tab !== "settings"}>
-          <label>
-            โหมดเปลี่ยนเพลง
-            <select
-              value={transitionMode}
-              onChange={(event) => setTransitionMode(event.target.value as TransitionMode)}
-            >
-              <option value="Off">ปิด</option>
-              <option value="Gapless">ต่อเนื่อง (Gapless)</option>
-              <option value="SmartNonstop">SmartNonstop</option>
-            </select>
-          </label>
-          <label>
-            ระยะเฟด (วินาที): {crossfadeSeconds.toFixed(1)}
-            <input
-              type="range"
-              min="0"
-              max="10"
-              step="0.5"
-              value={crossfadeSeconds}
-              onChange={(event) => setCrossfadeSeconds(Number(event.target.value))}
-            />
-          </label>
-          <label>
-            โฟลเดอร์ NCN
-            <input value={root} onChange={(e) => setRoot(e.target.value)} />
-          </label>
-          <label>
-            ไฟล์ SoundFont (.sf2)
-            <input
-              value={soundfont}
-              onChange={(e) => setSoundfont(e.target.value)}
-            />
-          </label>
-          <button type="button" onClick={() => load()}>
-            โหลดรายชื่อเพลง
-          </button>
-
-          <label>
-            ที่อยู่เซิร์ฟเวอร์ (backendUrl)
-            <input
-              value={sync.config.backendUrl}
-              onChange={(e) => sync.updateConfig({ backendUrl: e.target.value })}
-            />
-          </label>
-          <label>
-            ที่อยู่ฝั่งแขก (guestBaseUrl)
-            <input
-              value={sync.config.guestBaseUrl}
-              onChange={(e) => sync.updateConfig({ guestBaseUrl: e.target.value })}
-            />
-          </label>
-          <button type="button" onClick={() => void sync.createSession()}>
-            สร้างรอบ
-          </button>
-          {sync.config.joinCode && (
-            <p className="hint">
-              รหัสเข้าร่วม: <b>{sync.config.joinCode}</b>
-            </p>
-          )}
-          <button
-            type="button"
-            disabled={!sync.hasSession}
-            onClick={() => void sync.uploadLibrary()}
-          >
-            อัปโหลดรายชื่อเพลง
-          </button>
-          {sync.status && <p className="hint">{sync.status}</p>}
-        </section>
+        <SettingsPanel
+          hidden={tab !== "settings"}
+          root={root}
+          setRoot={setRoot}
+          soundfont={soundfont}
+          setSoundfont={setSoundfont}
+          songCount={songs.length}
+          onLoad={() => void load()}
+          ytKey={ytKey}
+          setYtKey={setYtKey}
+          transitionMode={transitionMode}
+          setTransitionMode={setTransitionMode}
+          crossfadeSeconds={crossfadeSeconds}
+          setCrossfadeSeconds={setCrossfadeSeconds}
+          banner={banner}
+          setBanner={setBanner}
+          sync={sync}
+        />
       </aside>
+
+      {tv && <TvOverlay onClose={() => setTv(false)} />}
     </main>
+  );
+}
+
+/** Problems stay up longer than plain notices; "กำลัง…" stays until replaced. */
+function Toast({ text }: { text: string }) {
+  const [visible, setVisible] = useState(true);
+  const problem = /ไม่ได้|ไม่สำเร็จ|ผิดพลาด|ปัญหา|เสีย/.test(text);
+  useEffect(() => {
+    if (/^กำลัง/.test(text)) return;
+    const timer = window.setTimeout(() => setVisible(false), problem ? 10_000 : 4_000);
+    return () => window.clearTimeout(timer);
+  }, [text, problem]);
+  if (!visible) return null;
+  return (
+    <div className={`toast${problem ? " toast-warn" : ""}`} role="status">
+      {text}
+      <button type="button" aria-label="ปิดข้อความ" onClick={() => setVisible(false)}>
+        <Icon name="close" size={14} />
+      </button>
+    </div>
   );
 }
 

@@ -18,6 +18,8 @@ fn main() {
             "set_eq",
             "set_live",
             "cancel_next",
+            "set_paused",
+            "set_volume",
         ])),
     )
     .expect("failed to run tauri-build");

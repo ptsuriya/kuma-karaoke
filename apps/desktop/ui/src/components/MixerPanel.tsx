@@ -1,4 +1,5 @@
 import type { AiState } from "../aiVocal";
+import { Icon } from "./Icon";
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 export type EqGains = {
@@ -93,7 +94,7 @@ function EqBandRow(props: {
         disabled={value <= -8}
         onClick={() => onChange(value - 1)}
       >
-        ⊖
+        <Icon name="minus" size={20} />
       </button>
       <input
         className={`mixer-range ${value === 0 ? "centered" : value > 0 ? "boost" : "cut"}`}
@@ -121,7 +122,7 @@ function EqBandRow(props: {
         disabled={value >= 8}
         onClick={() => onChange(value + 1)}
       >
-        ⊕
+        <Icon name="plus" size={20} />
       </button>
       <button
         type="button"
@@ -185,8 +186,8 @@ function VocalCutRow(props: {
           disabled={props.value <= 0}
           onClick={() => props.onChange(Math.max(0, props.value - 10))}
         >
-          ⊖
-        </button>
+        <Icon name="minus" size={20} />
+      </button>
         <input
           className="mixer-range vocal-range"
           type="range"
@@ -212,8 +213,8 @@ function VocalCutRow(props: {
           disabled={props.value >= 100}
           onClick={() => props.onChange(Math.min(100, props.value + 10))}
         >
-          ⊕
-        </button>
+        <Icon name="plus" size={20} />
+      </button>
       </div>
       <p className="mixer-caption">
         ตัดแบบซ้าย-ขวา ได้ผลดีกับบางเพลงเท่านั้น เสียงร้องอาจเหลืออยู่บ้าง
@@ -262,7 +263,8 @@ function ChannelMuteList(props: {
                 aria-label={`ปิดเสียงช่อง ${channel.channel}`}
                 onClick={() => props.onToggle(channel.channel)}
               >
-                {muted ? "🔇 เงียบ" : "🔊 ดัง"}
+                <Icon name={muted ? "mute" : "volume"} size={18} />
+                {muted ? "เงียบ" : "ดัง"}
               </button>
             </li>
           );

@@ -5,6 +5,9 @@ import { useEffect, useRef } from "react";
 export type YouTubeController = {
   destroy(): void;
   setVolume(volume: number): void;
+  pauseVideo(): void;
+  playVideo(): void;
+  seekTo(seconds: number, allowSeekAhead: boolean): void;
   getCurrentTime(): number;
   getDuration(): number;
   getPlayerState(): number;
@@ -85,6 +88,15 @@ declare global {
 
 let api: Promise<YTApi> | null = null;
 
+/** The host volume (0-100). Fades run between silence and this level. */
+let level = 100;
+
+export function setYouTubeLevel(player: YouTubeController | null, value: number) {
+  level = Math.max(0, Math.min(100, Math.round(value)));
+  player?.setVolume(level);
+}
+
+/** Ramps volume, with `from` and `to` as percentages of the host volume. */
 export async function rampYouTubeVolume(
   player: YouTubeController,
   from: number,
@@ -94,7 +106,7 @@ export async function rampYouTubeVolume(
   const steps = durationMs <= 0 ? 1 : 6;
   const interval = durationMs / steps;
   for (let step = 0; step <= steps; step += 1) {
-    player.setVolume(Math.round(from + ((to - from) * step) / steps));
+    player.setVolume(Math.round(((from + ((to - from) * step) / steps) * level) / 100));
     if (step < steps) {
       await new Promise<void>((resolve) => window.setTimeout(resolve, interval));
     }
@@ -142,6 +154,7 @@ export function YouTubeScreen(props: {
   onError: (message: string) => void;
   rampOnReady?: boolean;
   onReady?: (player: YouTubeController) => void;
+  onPlayingChange?: (playing: boolean) => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const handlers = useRef(props);
@@ -168,10 +181,15 @@ export function YouTubeScreen(props: {
               handlers.current.onReady?.(event.target);
               if (handlers.current.rampOnReady) {
                 void rampYouTubeVolume(event.target, 0, 100).catch(() => undefined);
+              } else {
+                event.target.setVolume(level);
               }
             },
             onStateChange: (event: { data: number }) => {
               if (event.data === 0) handlers.current.onEnded();
+              // 1 playing, 2 paused (the IFrame API player states).
+              if (event.data === 1) handlers.current.onPlayingChange?.(true);
+              if (event.data === 2) handlers.current.onPlayingChange?.(false);
             },
             onError: (event: { data: number }) =>
               handlers.current.onError(

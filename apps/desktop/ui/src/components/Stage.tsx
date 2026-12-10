@@ -1,0 +1,226 @@
+import { QRCodeSVG } from "qrcode.react";
+import { YouTubeScreen, type YouTubeController } from "../youtube";
+import type { QueueItem } from "../useQueue";
+import { CoverArt, coverFor } from "./CoverArt";
+import { Icon } from "./Icon";
+import { Lyrics, lyricState, type Line } from "./Lyrics";
+
+export type { Line } from "./Lyrics";
+export type NowPlaying = {
+  title: string;
+  artist: string;
+  key: string;
+  duration: number;
+  lines: Line[];
+  pitch: number;
+  pitch_applied: boolean;
+};
+
+export type StageVideo = {
+  videoId: string;
+  run: number;
+  rampOnReady: boolean;
+  item: QueueItem;
+};
+
+function itemTitle(item: QueueItem) {
+  return item.title;
+}
+
+function itemSubtitle(item: QueueItem) {
+  return item.kind === "midi" ? item.artist : "YouTube";
+}
+
+function Singer({ name }: { name?: string }) {
+  const trimmed = name?.trim();
+  if (!trimmed) return null;
+  return (
+    <span className="singer-chip">
+      <Icon name="mic" size={16} />
+      {trimmed}
+    </span>
+  );
+}
+
+function UpNext({ item }: { item: QueueItem }) {
+  return (
+    <aside className="stage-upnext" aria-label="เพลงต่อไป">
+      <span className="stage-upnext-label">ต่อไป</span>
+      <CoverArt source={coverFor(item)} size={40} />
+      <span className="stage-upnext-text">
+        <strong>{itemTitle(item)}</strong>
+        <small>
+          {itemSubtitle(item)}
+          {item.singerName?.trim() && ` · ${item.singerName.trim()}`}
+        </small>
+      </span>
+    </aside>
+  );
+}
+
+function IdleScreen(props: {
+  banner: string;
+  joinUrl: string;
+  joinCode: string;
+  queue: QueueItem[];
+  loading: boolean;
+}) {
+  const { banner, joinUrl, joinCode, queue, loading } = props;
+  return (
+    <div className={`idle${joinUrl ? " has-join" : ""}`}>
+      <div className="sparkles" aria-hidden="true">
+        {Array.from({ length: 14 }, (_, index) => (
+          <i
+            key={index}
+            style={{
+              left: `${(index * 37 + 11) % 100}%`,
+              top: `${(index * 53 + 7) % 100}%`,
+              animationDelay: `${((index * 0.73) % 5).toFixed(2)}s`,
+            }}
+          />
+        ))}
+      </div>
+      <div className="idle-hero">
+        <div className="logo" aria-label="KUMA Karaoke">
+          <span className="logo-mark">KUMA</span>
+          <span className="logo-sub">KARAOKE</span>
+        </div>
+        {banner.trim() && <p className="idle-banner">{banner.trim()}</p>}
+        {loading ? (
+          <p className="idle-hint">
+            <span className="spinner" aria-hidden="true" /> กำลังเตรียมเพลง…
+          </p>
+        ) : queue.length > 0 ? (
+          <div className="idle-queue">
+            <h2>เพลงถัดไป</h2>
+            <ol>
+              {queue.slice(0, 3).map((item, index) => (
+                <li key={`${item.requestId ?? item.title}-${index}`}>
+                  <b>{index + 1}</b>
+                  <CoverArt source={coverFor(item)} size={44} />
+                  <span>
+                    <strong>{itemTitle(item)}</strong>
+                    <small>
+                      {itemSubtitle(item)}
+                      {item.singerName?.trim() && ` · ${item.singerName.trim()}`}
+                    </small>
+                  </span>
+                </li>
+              ))}
+            </ol>
+          </div>
+        ) : (
+          <p className="idle-hint">พร้อมร้องแล้ว เลือกเพลงได้เลย</p>
+        )}
+      </div>
+      {joinUrl && (
+        <div className="idle-join">
+          <p className="idle-join-title">สแกนเพื่อขอเพลง</p>
+          <div className="idle-qr">
+            <QRCodeSVG value={joinUrl} size={240} marginSize={1} />
+          </div>
+          {joinCode && (
+            <p className="idle-join-code">
+              รหัส <b>{joinCode}</b>
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * What the audience sees. Nothing here is a control: every button lives in
+ * the transport bar or the side console, so nothing covers the lyrics.
+ */
+export function Stage(props: {
+  video: StageVideo | null;
+  playing: NowPlaying | null;
+  playingItem: QueueItem | null;
+  now: number;
+  paused: boolean;
+  busy: boolean;
+  upNext: QueueItem | undefined;
+  queue: QueueItem[];
+  banner: string;
+  joinUrl: string;
+  joinCode: string;
+  onYouTubeReady: (player: YouTubeController) => void;
+  onYouTubeEnded: () => void;
+  onYouTubeError: (message: string) => void;
+  onYouTubePlaying: (playing: boolean) => void;
+}) {
+  const { video, playing, playingItem, now, paused, busy, upNext } = props;
+  const lines = playing?.lines.filter((line) => line.segments.length > 0) ?? [];
+  const state = playing ? lyricState(lines, now) : null;
+  const progress = playing ? Math.min(100, (now / Math.max(playing.duration, 1)) * 100) : 0;
+
+  return (
+    <section className={`stage${video ? " is-video" : ""}${playing ? " is-midi" : ""}`}>
+      <div className="stage-bg" aria-hidden="true">
+        <i className="blob blob-a" />
+        <i className="blob blob-b" />
+        <i className="blob blob-c" />
+      </div>
+
+      {video ? (
+        <YouTubeScreen
+          key={video.run}
+          videoId={video.videoId}
+          rampOnReady={video.rampOnReady}
+          onReady={props.onYouTubeReady}
+          onEnded={props.onYouTubeEnded}
+          onError={props.onYouTubeError}
+          onPlayingChange={props.onYouTubePlaying}
+        />
+      ) : playing && state ? (
+        <>
+          <header className={`np-card${state.intro ? " is-hidden" : ""}`}>
+            {playingItem && <CoverArt source={coverFor(playingItem)} size={56} />}
+            <span className="np-text">
+              <strong>{playing.title}</strong>
+              <small>
+                {playing.artist} · คีย์ {playing.key}
+              </small>
+            </span>
+            <Singer name={playingItem?.singerName} />
+          </header>
+
+          <div className={`title-intro${state.intro ? " is-shown" : ""}`} aria-hidden={!state.intro}>
+            <p className="title-intro-kicker">
+              <Icon name="note" size={22} /> กำลังจะเริ่ม
+            </p>
+            <h1>{playing.title}</h1>
+            <p className="title-intro-meta">
+              {playing.artist}
+              <span className="dot" aria-hidden="true">•</span>
+              คีย์ {playing.key}
+            </p>
+            <Singer name={playingItem?.singerName} />
+          </div>
+
+          <Lyrics lines={lines} now={now} />
+          {paused && (
+            <div className="paused-badge" role="status">
+              <Icon name="pause" size={28} /> พักเพลง
+            </div>
+          )}
+          <div className="stage-progress" aria-hidden="true">
+            <div style={{ width: `${progress}%` }} />
+          </div>
+        </>
+      ) : (
+        <IdleScreen
+          banner={props.banner}
+          joinUrl={props.joinUrl}
+          joinCode={props.joinCode}
+          queue={props.queue}
+          loading={busy}
+        />
+      )}
+
+      {(playing || video) && upNext && <UpNext item={upNext} />}
+    </section>
+  );
+}

@@ -1,0 +1,194 @@
+import { useState, type CSSProperties } from "react";
+import type { SyncConfig } from "../sync/config";
+
+export type TransitionMode = "Off" | "Gapless" | "SmartNonstop";
+
+const MODES: Array<{ value: TransitionMode; label: string; hint: string }> = [
+  { value: "Off", label: "ปิด", hint: "จบเพลงแล้วค่อยเริ่มเพลงถัดไป" },
+  { value: "Gapless", label: "ต่อทันที", hint: "เพลง MIDI ต่อกันไม่มีช่วงเงียบ" },
+  { value: "SmartNonstop", label: "Nonstop", hint: "เฟดเข้าเพลงถัดไปหลังเนื้อร้องบรรทัดสุดท้าย" },
+];
+
+const SHORTCUTS: Array<[string, string]> = [
+  ["Space", "พัก / เล่นต่อ"],
+  ["N", "เพลงถัดไป"],
+  ["+  −", "เพิ่ม / ลดคีย์เพลงที่เล่นอยู่"],
+  ["F", "เต็มจอ"],
+  ["Esc", "ปิด QR / ออกจากเต็มจอ"],
+  ["Q", "QR ขอเพลง"],
+  ["/", "ไปที่ช่องค้นหา"],
+];
+
+export function SettingsPanel(props: {
+  hidden: boolean;
+  root: string;
+  setRoot: (value: string) => void;
+  soundfont: string;
+  setSoundfont: (value: string) => void;
+  songCount: number;
+  onLoad: () => void;
+  ytKey: string;
+  setYtKey: (value: string) => void;
+  transitionMode: TransitionMode;
+  setTransitionMode: (mode: TransitionMode) => void;
+  crossfadeSeconds: number;
+  setCrossfadeSeconds: (seconds: number) => void;
+  banner: string;
+  setBanner: (value: string) => void;
+  sync: {
+    config: SyncConfig;
+    hasSession: boolean;
+    status: string;
+    updateConfig: (patch: Partial<SyncConfig>) => void;
+    createSession: () => Promise<unknown>;
+    uploadLibrary: () => Promise<unknown>;
+  };
+}) {
+  const [showKey, setShowKey] = useState(false);
+  const { sync } = props;
+  const fade = props.crossfadeSeconds;
+
+  return (
+    <section className="panel settings-panel" hidden={props.hidden}>
+      <div className="set-card">
+        <h3>คลังเพลง</h3>
+        <label>
+          โฟลเดอร์ NCN
+          <input value={props.root} onChange={(event) => props.setRoot(event.target.value)} spellCheck={false} />
+        </label>
+        <label>
+          ไฟล์ SoundFont (.sf2)
+          <input
+            value={props.soundfont}
+            onChange={(event) => props.setSoundfont(event.target.value)}
+            spellCheck={false}
+          />
+        </label>
+        <div className="set-row">
+          <button type="button" onClick={props.onLoad}>
+            โหลดรายชื่อเพลง
+          </button>
+          <span className="set-note">{props.songCount > 0 ? `พบ ${props.songCount.toLocaleString("th-TH")} เพลง` : "ยังไม่ได้โหลด"}</span>
+        </div>
+      </div>
+
+      <div className="set-card">
+        <h3>YouTube</h3>
+        <label>
+          YouTube Data API key
+          <span className="set-inline">
+            <input
+              type={showKey ? "text" : "password"}
+              value={props.ytKey}
+              placeholder="วาง key ที่นี่ (ใส่ครั้งเดียว)"
+              autoComplete="off"
+              spellCheck={false}
+              onChange={(event) => props.setYtKey(event.target.value.trim())}
+            />
+            <button type="button" onClick={() => setShowKey((value) => !value)}>
+              {showKey ? "ซ่อน" : "แสดง"}
+            </button>
+          </span>
+        </label>
+        <p className="set-note">
+          ใช้ค้นคลิปจากช่องค้นหา ค้นได้ราว 100 ครั้งต่อวัน (ใช้ร่วมกับมือถือแขก) วางลิงก์ YouTube ไม่เสียโควตา
+        </p>
+      </div>
+
+      <div className="set-card">
+        <h3>การต่อเพลง</h3>
+        <div className="segmented" role="radiogroup" aria-label="โหมดเปลี่ยนเพลง">
+          {MODES.map((mode) => (
+            <button
+              key={mode.value}
+              type="button"
+              role="radio"
+              aria-checked={props.transitionMode === mode.value}
+              className={props.transitionMode === mode.value ? "is-on" : undefined}
+              onClick={() => props.setTransitionMode(mode.value)}
+            >
+              {mode.label}
+            </button>
+          ))}
+        </div>
+        <p className="set-note">{MODES.find((mode) => mode.value === props.transitionMode)?.hint}</p>
+        <label>
+          ระยะเฟด <b className="set-value">{fade.toFixed(1)} วินาที</b>
+          <input
+            type="range"
+            className="range"
+            min="0"
+            max="10"
+            step="0.5"
+            value={fade}
+            style={{ "--value": `${(fade / 10) * 100}%` } as CSSProperties}
+            onChange={(event) => props.setCrossfadeSeconds(Number(event.target.value))}
+          />
+        </label>
+      </div>
+
+      <div className="set-card">
+        <h3>หน้าจอผู้ชม</h3>
+        <label>
+          ข้อความบนหน้าจอรอ
+          <input
+            value={props.banner}
+            placeholder="เช่น สวัสดีปีใหม่ 2570"
+            maxLength={60}
+            onChange={(event) => props.setBanner(event.target.value)}
+          />
+        </label>
+        <p className="set-note">ขึ้นใต้โลโก้ตอนยังไม่มีเพลงเล่น เว้นว่างถ้าไม่ต้องการ</p>
+      </div>
+
+      <div className="set-card">
+        <h3>ขอเพลงผ่านมือถือ</h3>
+        <label>
+          ที่อยู่เซิร์ฟเวอร์ (backendUrl)
+          <input
+            value={sync.config.backendUrl}
+            spellCheck={false}
+            onChange={(event) => sync.updateConfig({ backendUrl: event.target.value })}
+          />
+        </label>
+        <label>
+          ที่อยู่ฝั่งแขก (guestBaseUrl)
+          <input
+            value={sync.config.guestBaseUrl}
+            spellCheck={false}
+            onChange={(event) => sync.updateConfig({ guestBaseUrl: event.target.value })}
+          />
+        </label>
+        <div className="set-row">
+          <button type="button" onClick={() => void sync.createSession()}>
+            สร้างรอบ
+          </button>
+          <button type="button" disabled={!sync.hasSession} onClick={() => void sync.uploadLibrary()}>
+            อัปโหลดรายชื่อเพลง
+          </button>
+        </div>
+        {sync.config.joinCode && (
+          <p className="set-join">
+            รหัสเข้าร่วม <b>{sync.config.joinCode}</b>
+          </p>
+        )}
+        {sync.status && <p className="set-note">{sync.status}</p>}
+      </div>
+
+      <div className="set-card">
+        <h3>คีย์ลัด</h3>
+        <dl className="shortcuts">
+          {SHORTCUTS.map(([key, text]) => (
+            <div key={key}>
+              <dt>
+                <kbd>{key}</kbd>
+              </dt>
+              <dd>{text}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="set-note">ใช้ได้เมื่อไม่ได้พิมพ์อยู่ในช่องข้อความ</p>
+      </div>
+    </section>
+  );
+}

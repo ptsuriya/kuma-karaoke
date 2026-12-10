@@ -8,6 +8,8 @@ import {
 } from "react";
 import type { QueueItem, SongEntry } from "../useQueue";
 import { youtubeId } from "../youtube";
+import { CoverArt, type CoverSource } from "./CoverArt";
+import { Icon } from "./Icon";
 
 type YtResult = { videoId: string; title: string; channel: string };
 type YtCache = { at: number; results: YtResult[] };
@@ -116,6 +118,7 @@ type SongSearchProps = {
 
 type SongRowProps = {
   kind: "midi" | "youtube";
+  cover: CoverSource;
   title: string;
   subtitle: string;
   onReserve: () => void;
@@ -123,7 +126,7 @@ type SongRowProps = {
   playDisabled?: boolean;
 };
 
-function SongRow({ kind, title, subtitle, onReserve, onPlay, playDisabled }: SongRowProps) {
+function SongRow({ kind, cover, title, subtitle, onReserve, onPlay, playDisabled }: SongRowProps) {
   const [reserved, setReserved] = useState(false);
   const timer = useRef<number | undefined>(undefined);
 
@@ -138,9 +141,7 @@ function SongRow({ kind, title, subtitle, onReserve, onPlay, playDisabled }: Son
 
   return (
     <li className={`song-row ${kind === "midi" ? "song-row-midi" : "song-row-youtube"}`}>
-      <span className={`badge ${kind === "midi" ? "midi" : "yt"}`}>
-        {kind === "midi" ? "MIDI" : "YouTube"}
-      </span>
+      <CoverArt source={cover} size={kind === "youtube" ? 64 : 40} />
       <span className="song-main">
         <strong title={title}>{title}</strong>
         <small>{subtitle}</small>
@@ -154,11 +155,11 @@ function SongRow({ kind, title, subtitle, onReserve, onPlay, playDisabled }: Son
           title="เล่นทันที"
           onClick={onPlay}
         >
-          ▶
+          <Icon name="play" size={20} />
         </button>
       )}
       <button type="button" className={`primary ${reserved ? "reserved" : ""}`} onClick={reserve}>
-        {reserved ? "✓ จองแล้ว" : "จอง"}
+        {reserved ? "✓ จองแล้ว" : <><Icon name="plus" size={16} /> จอง</>}
       </button>
       {reserved && <span className="sr-only" aria-live="polite">จองแล้ว: {title}</span>}
     </li>
@@ -192,7 +193,7 @@ function SearchField(props: {
         onSubmit();
       }}
     >
-      <span className="search-glyph" aria-hidden="true">🔍</span>
+      <span className="search-glyph" aria-hidden="true"><Icon name="search" size={22} /></span>
       <input
         ref={fieldRef}
         className="search"
@@ -206,7 +207,7 @@ function SearchField(props: {
       />
       {value && (
         <button type="button" className="search-clear" aria-label="ล้างคำค้นหา" onClick={onClear}>
-          ✕
+          <Icon name="close" size={18} />
         </button>
       )}
     </form>
@@ -420,20 +421,6 @@ function SongSearchImpl(props: SongSearchProps) {
     !autoSearched.current.has(query) &&
     !ytBusy;
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      const typing =
-        target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.isContentEditable;
-      if (!typing && event.key === "/") {
-        event.preventDefault();
-        fieldRef.current?.focus();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-
   async function runYouTubeSearch(queryOverride?: string, auto = false) {
     const searchQuery = (queryOverride ?? filter).trim();
     if (ytBusy || Array.from(searchQuery).length < 2 || youtubeId(searchQuery)) return;
@@ -572,8 +559,8 @@ function SongSearchImpl(props: SongSearchProps) {
       {linkVideoId ? (
         <div className="link-card">
           <div className="link-card-main">
-            <span className="badge yt">YouTube</span>
-            <span className="hint">{linkVideoId}</span>
+            <CoverArt source={{ kind: "youtube", videoId: linkVideoId, title: linkTitle || linkVideoId }} size={96} />
+            <span className="hint">YouTube · {linkVideoId}</span>
           </div>
           <input
             placeholder="ชื่อเพลง (ไม่ใส่ก็ได้)"
@@ -599,6 +586,7 @@ function SongSearchImpl(props: SongSearchProps) {
                   <SongRow
                     key={`${song.folder}/${song.id}`}
                     kind="midi"
+                    cover={{ kind: "midi", seed: `${song.folder}/${song.id}`, title: song.title }}
                     title={song.title}
                     subtitle={`${song.artist} · ${song.id}`}
                     playDisabled={busy}
@@ -626,7 +614,6 @@ function SongSearchImpl(props: SongSearchProps) {
                 <ul className="songs">
                   {brokenMatches.map((song) => (
                     <li key={`broken/${song.folder}/${song.id}`} className="song-row broken-row">
-                      <span className="badge midi">MIDI</span>
                       <span className="song-main">
                         <strong title={song.title}>{song.title}</strong>
                         <small>{song.artist} · {song.id}</small>
@@ -673,6 +660,7 @@ function SongSearchImpl(props: SongSearchProps) {
                     <SongRow
                       key={result.videoId}
                       kind="youtube"
+                      cover={{ kind: "youtube", videoId: result.videoId, title: result.title }}
                       title={result.title}
                       subtitle={result.channel}
                       onReserve={() => onReserve({ kind: "youtube", videoId: result.videoId, title: result.title })}

@@ -23,6 +23,10 @@ use super::transition::{TransitionMode, TransitionSettings, smart_nonstop_crossf
 
 pub(crate) const BLOCK_FRAMES: usize = 512;
 const CLICK_FADE_MS: f64 = 0.03;
+/// Fade into and out of a pause, in seconds.
+const PAUSE_FADE_S: f64 = 0.08;
+/// Ramp for a volume change, in seconds.
+const VOLUME_RAMP_S: f64 = 0.05;
 
 pub(crate) struct Snapshot {
     pub(crate) generation: u64,
@@ -49,6 +53,9 @@ pub(crate) enum Command {
     FadeOut { seconds: f64 },
     SetTransition(TransitionSettings),
     SetEq([f32; 5]),
+    SetPaused(bool),
+    /// Master output gain, `0.0..=1.0`.
+    SetVolume(f32),
 }
 
 pub(crate) struct Current {
@@ -192,6 +199,7 @@ struct Controller {
     sample_rate: u32,
     failed: Arc<AtomicBool>,
     app: Arc<Mutex<Option<AppHandle>>>,
+    paused: bool,
 }
 
 impl Controller {
@@ -215,7 +223,28 @@ impl Controller {
             sample_rate,
             failed,
             app,
+            paused: false,
         }
+    }
+
+    /// Leaves a pause by cutting the paused song, so none of it is heard
+    /// again before the next command (a new song, a stop) takes effect.
+    fn drop_pause(&mut self) -> bool {
+        if !self.paused {
+            return false;
+        }
+        self.paused = false;
+        if let Some(deck) = self.active {
+            let _ = self.handle.send(EngineCommand::Stop {
+                deck,
+                fade_out_frames: 0,
+            });
+        }
+        let _ = self.handle.send(EngineCommand::SetPaused {
+            paused: false,
+            fade_frames: 0,
+        });
+        true
     }
 
     fn run(mut self, receiver: mpsc::Receiver<Command>) {
@@ -243,6 +272,7 @@ impl Controller {
             }
             Command::Stop => {
                 self.cancel_next();
+                self.drop_pause();
                 if let Some(deck) = self.active {
                     let _ = self.handle.send(EngineCommand::Stop {
                         deck,
@@ -252,6 +282,7 @@ impl Controller {
             }
             Command::FadeOut { seconds } => {
                 self.cancel_next();
+                self.drop_pause();
                 if let Some(deck) = self.active {
                     let _ = self.handle.send(EngineCommand::Stop {
                         deck,
@@ -263,12 +294,31 @@ impl Controller {
             Command::SetEq(bands) => {
                 let _ = self.handle.send(EngineCommand::SetEq(bands));
             }
+            Command::SetPaused(paused) => {
+                if paused == self.paused || (paused && self.active.is_none()) {
+                    return;
+                }
+                self.paused = paused;
+                let _ = self.handle.send(EngineCommand::SetPaused {
+                    paused,
+                    fade_frames: frames_for_seconds(PAUSE_FADE_S, self.sample_rate),
+                });
+            }
+            Command::SetVolume(gain) => {
+                let gain = if gain.is_finite() { gain.clamp(0.0, 1.0) } else { 1.0 };
+                let _ = self.handle.send(EngineCommand::SetMaster {
+                    gain,
+                    frames: frames_for_seconds(VOLUME_RAMP_S, self.sample_rate),
+                });
+            }
         }
     }
 
     fn play(&mut self, source: Box<dyn Source>, snapshot: Arc<Snapshot>) -> Result<(), String> {
         let deck = self.idle_deck();
-        let had_active = self.active.is_some_and(|deck| self.is_active(deck));
+        // A paused song is cut, not crossfaded, so it is never heard again.
+        let was_paused = self.drop_pause();
+        let had_active = !was_paused && self.active.is_some_and(|deck| self.is_active(deck));
         self.load(deck, source, &snapshot)?;
         let frames = frames_for_seconds(CLICK_FADE_MS, self.sample_rate);
         self.send(if had_active {
@@ -481,7 +531,9 @@ fn run_without_device(receiver: mpsc::Receiver<Command>) {
             | Command::CancelNext
             | Command::FadeOut { .. }
             | Command::SetTransition(_)
-            | Command::SetEq(_) => {}
+            | Command::SetEq(_)
+            | Command::SetPaused(_)
+            | Command::SetVolume(_) => {}
         }
     }
 }
@@ -769,6 +821,55 @@ mod controller_tests {
             assert_eq!(rig.current(), None, "{mode}");
             assert!(!rig.controller.is_active(DeckId::B), "{mode}");
         }
+    }
+
+    fn frames(rig: &Rig) -> u64 {
+        rig.controller.handle.status(DeckId::A).frames.load(Ordering::Relaxed)
+    }
+
+    #[test]
+    fn a_paused_song_holds_its_place_and_resumes() {
+        let mut rig = Rig::new("Off");
+        rig.play(1, 5_000);
+        rig.run(200);
+        rig.controller.command(Command::SetPaused(true));
+        rig.run(200);
+        let held = frames(&rig);
+        rig.run(500);
+        assert_eq!(frames(&rig), held);
+        rig.controller.command(Command::SetPaused(false));
+        rig.run(200);
+        assert!(frames(&rig) > held);
+    }
+
+    #[test]
+    fn a_paused_transition_waits_for_the_resume() {
+        let mut rig = Rig::new("Gapless");
+        rig.play(1, 300);
+        rig.prepare(2, 500);
+        rig.run(100);
+        rig.controller.command(Command::SetPaused(true));
+        rig.run(800);
+        // Still the first song: the switch would have set the current one.
+        assert_eq!(rig.current(), None);
+        assert!(rig.controller.is_active(DeckId::A));
+        rig.controller.command(Command::SetPaused(false));
+        rig.run(600);
+        assert_eq!(rig.current(), Some(2));
+    }
+
+    #[test]
+    fn playing_a_new_song_ends_the_pause() {
+        let mut rig = Rig::new("Off");
+        rig.play(1, 5_000);
+        rig.run(100);
+        rig.controller.command(Command::SetPaused(true));
+        rig.run(200);
+        rig.play(2, 5_000);
+        rig.run(300);
+        assert!(!rig.controller.paused);
+        assert!(rig.controller.is_active(DeckId::B));
+        assert!(!rig.controller.is_active(DeckId::A));
     }
 
     #[test]

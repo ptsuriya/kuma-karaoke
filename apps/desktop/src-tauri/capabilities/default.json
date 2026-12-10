@@ -23,6 +23,8 @@
     "allow-set-eq",
     "allow-set-live",
     "allow-cancel-next",
+    "allow-set-paused",
+    "allow-set-volume",
     {
       "identifier": "http:default",
       "allow": [
