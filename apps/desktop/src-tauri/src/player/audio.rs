@@ -19,7 +19,7 @@ use kuma_synth::{LiveControls, SoundFont, SoundFontSynth, load_sound_font};
 use serde_json::Value;
 use tauri::{AppHandle, Emitter};
 
-use super::transition::{TransitionMode, TransitionSettings, smart_nonstop_crossfade_due};
+use super::transition::{SongEnd, TransitionMode, TransitionSettings, smart_nonstop_crossfade_due};
 
 pub(crate) const BLOCK_FRAMES: usize = 512;
 const CLICK_FADE_MS: f64 = 0.03;
@@ -33,7 +33,11 @@ pub(crate) struct Snapshot {
     pub(crate) frames: Arc<AtomicU64>,
     pub(crate) finished: Arc<AtomicBool>,
     pub(crate) failed: Arc<AtomicBool>,
-    pub(crate) transition_point: f64,
+    /// The song's speed, and the song time its source has rendered.
+    pub(crate) clock: Arc<LiveControls>,
+    /// Song seconds trimmed off the start before the deck began.
+    pub(crate) start_offset: f64,
+    pub(crate) end: SongEnd,
     pub(crate) now_playing: Arc<Value>,
 }
 
@@ -60,10 +64,29 @@ pub(crate) enum Command {
 
 pub(crate) struct Current {
     pub(crate) generation: u64,
-    pub(crate) frames: Arc<AtomicU64>,
     pub(crate) finished: Arc<AtomicBool>,
     pub(crate) failed: Arc<AtomicBool>,
-    pub(crate) sample_rate: u32,
+    pub(crate) clock: Arc<LiveControls>,
+    pub(crate) start_offset: f64,
+}
+
+impl Current {
+    pub(crate) fn new(snapshot: &Snapshot) -> Self {
+        Self {
+            generation: snapshot.generation,
+            finished: snapshot.finished.clone(),
+
+            failed: snapshot.failed.clone(),
+            clock: snapshot.clock.clone(),
+            start_offset: snapshot.start_offset,
+        }
+    }
+
+    /// Seconds into the song since the trimmed start, on the file's own tempo
+    /// map, so lyrics stay in step whatever the speed.
+    pub(crate) fn song_seconds(&self) -> f64 {
+        (self.clock.song_seconds() - self.start_offset).max(0.0)
+    }
 }
 
 /// Owns the one persistent output stream. The stream callback owns only the
@@ -180,7 +203,7 @@ impl Default for Player {
 struct Scheduled {
     from: DeckId,
     to: DeckId,
-    point_s: f64,
+    crossfade_s: f64,
     frames: u32,
 }
 
@@ -363,9 +386,7 @@ impl Controller {
                     self.scheduled = Some(Scheduled {
                         from,
                         to: deck,
-                        point_s: self.decks[deck_index(from)]
-                            .as_ref()
-                            .map_or(0.0, |song| song.transition_point),
+                        crossfade_s: self.settings.crossfade_s,
                         frames: frames_for_seconds(self.settings.crossfade_s, self.sample_rate),
                     });
                 }
@@ -429,12 +450,17 @@ impl Controller {
         if let Some(scheduled) = self.scheduled.as_ref()
             && self.active == Some(scheduled.from)
         {
-            let elapsed = self.decks[deck_index(scheduled.from)]
+            // In song time, with the point worked out again on every tick, so a
+            // speed change during the song moves it.
+            let due = self.decks[deck_index(scheduled.from)]
                 .as_ref()
-                .map_or(0.0, |snapshot| {
-                    snapshot.frames.load(Ordering::Relaxed) as f64 / f64::from(self.sample_rate)
+                .is_some_and(|song| {
+                    let point = song
+                        .end
+                        .transition_point(scheduled.crossfade_s, song.clock.speed());
+                    smart_nonstop_crossfade_due(song.clock.song_seconds(), point)
                 });
-            if smart_nonstop_crossfade_due(elapsed, scheduled.point_s) {
+            if due {
                 let scheduled = self.scheduled.take().expect("scheduled transition exists");
                 let _ = self.handle.send(EngineCommand::Crossfade {
                     to: scheduled.to,
@@ -453,14 +479,9 @@ impl Controller {
             self.active = Some(deck);
             if let Some(snapshot) = self.decks[deck_index(deck)].clone() {
                 if let Ok(mut current) = self.current.lock() {
-                    *current = Some(Current {
-                        generation: snapshot.generation,
-                        frames: snapshot.frames.clone(),
-                        finished: snapshot.finished.clone(),
-                        failed: snapshot.failed.clone(),
-                        sample_rate: self.sample_rate,
-                    });
+                    *current = Some(Current::new(&snapshot));
                 }
+
                 self.emit_switched(&snapshot);
             }
         }
@@ -725,28 +746,51 @@ mod controller_tests {
 
     const RATE: u32 = 1_000;
 
-    struct Tone(usize);
+    /// A constant tone of `left` frames that keeps song time like the synth:
+    /// each rendered frame moves the song on by `speed / RATE` seconds.
+    struct Tone {
+        left: usize,
+        clock: Arc<LiveControls>,
+        seconds: f64,
+    }
 
     impl Source for Tone {
         fn render(&mut self, out: &mut [f32], frames: usize) {
             out[..frames * 2].fill(0.1);
-            self.0 = self.0.saturating_sub(frames);
+            self.left = self.left.saturating_sub(frames);
+            self.seconds += frames as f64 / f64::from(RATE) * self.clock.speed();
+            self.clock.publish_song_seconds(self.seconds);
         }
 
         fn is_finished(&self) -> bool {
-            self.0 == 0
+            self.left == 0
         }
     }
 
-    fn snapshot(generation: u64) -> Arc<Snapshot> {
-        Arc::new(Snapshot {
+    /// The lyrics end at 0.2 s; there are no notes after them.
+    const SHORT_END: SongEnd = SongEnd {
+        final_line_end_s: 0.2,
+        last_note_end_s: 0.0,
+    };
+
+    fn song(generation: u64, length: usize, end: SongEnd) -> (Box<dyn Source>, Arc<Snapshot>) {
+        let clock = Arc::new(LiveControls::default());
+        let snapshot = Arc::new(Snapshot {
             generation,
             frames: Arc::default(),
             finished: Arc::default(),
             failed: Arc::default(),
-            transition_point: 0.2,
+            clock: clock.clone(),
+            start_offset: 0.0,
+            end,
             now_playing: Arc::new(Value::Null),
-        })
+        });
+        let tone = Tone {
+            left: length,
+            clock,
+            seconds: 0.0,
+        };
+        (Box::new(tone), snapshot)
     }
 
     struct Rig {
@@ -780,18 +824,87 @@ mod controller_tests {
             self.controller.current.lock().unwrap().as_ref().map(|c| c.generation)
         }
 
+        /// Plays a song and returns its live controls.
+        fn play_until(&mut self, generation: u64, length: usize, end: SongEnd) -> Arc<LiveControls> {
+            let (source, snapshot) = song(generation, length, end);
+            let clock = snapshot.clock.clone();
+            self.controller.play(source, snapshot).unwrap();
+            clock
+        }
+
         fn play(&mut self, generation: u64, length: usize) {
-            self.controller
-                .play(Box::new(Tone(length)), snapshot(generation))
-                .unwrap();
+            self.play_until(generation, length, SHORT_END);
         }
 
         fn prepare(&mut self, generation: u64, length: usize) {
-            self.controller
-                .prepare_next(Box::new(Tone(length)), snapshot(generation))
-                .unwrap();
+            let (source, snapshot) = song(generation, length, SHORT_END);
+            self.controller.prepare_next(source, snapshot).unwrap();
         }
     }
+
+    /// Milliseconds until a SmartNonstop crossfade starts the next song. The
+    /// first song's last note ends at 1.0 s of song time and the crossfade is
+    /// 0.1 s, so at speed `s` the crossfade point is `1.0 - 0.1 * s` song
+    /// seconds. The speed is set to `speed` once `change_at` ms have played.
+    fn crossfade_starts_after(speed: f64, change_at: usize) -> usize {
+        let mut rig = Rig::new("SmartNonstop");
+        let end = SongEnd {
+            final_line_end_s: 0.0,
+            last_note_end_s: 1.0,
+        };
+        let first = rig.play_until(1, 5_000, end);
+        rig.prepare(2, 5_000);
+        let mut elapsed = 0;
+        while !rig.controller.is_active(DeckId::B) {
+            if elapsed == change_at {
+                first.set_speed(speed);
+            }
+            rig.run(10);
+            elapsed += 10;
+            assert!(elapsed < 3_000, "the crossfade never started at {speed}");
+        }
+        elapsed
+    }
+
+    #[test]
+    fn the_crossfade_point_follows_the_speed() {
+        let near = |got: usize, want: f64| (got as f64 - want).abs() <= 20.0;
+        // 0.9 song seconds at the file's tempo.
+        let normal = crossfade_starts_after(1.0, 0);
+        assert!(near(normal, 900.0), "{normal}");
+        // 0.875 song seconds, played 1.25 times as fast.
+        let fast = crossfade_starts_after(1.25, 0);
+        assert!(near(fast, 700.0), "{fast}");
+        // 0.925 song seconds, played at 0.75.
+        let slow = crossfade_starts_after(0.75, 0);
+        assert!(near(slow, 1_233.0), "{slow}");
+        // Sped up mid-song: 0.4 s as written, then the remaining 0.47 song
+        // seconds to the new point at 1.3.
+        let changed = crossfade_starts_after(1.3, 400);
+        assert!(near(changed, 400.0 + 470.0 / 1.3), "{changed}");
+    }
+
+    #[test]
+    fn position_reports_song_time_since_the_trimmed_start() {
+        let (_, snapshot) = song(1, 100, SHORT_END);
+        let snapshot = Snapshot {
+            start_offset: 0.5,
+            clock: snapshot.clock.clone(),
+            generation: 1,
+            frames: Arc::default(),
+            finished: Arc::default(),
+            failed: Arc::default(),
+            end: SHORT_END,
+            now_playing: Arc::new(Value::Null),
+        };
+        let current = Current::new(&snapshot);
+        snapshot.clock.publish_song_seconds(2.0);
+        assert_eq!(current.song_seconds(), 1.5);
+        // Before the deck has reached the trimmed start.
+        snapshot.clock.publish_song_seconds(0.2);
+        assert_eq!(current.song_seconds(), 0.0);
+    }
+
 
     #[test]
     fn position_follows_every_automatic_transition() {

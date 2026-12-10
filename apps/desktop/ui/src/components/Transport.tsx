@@ -1,5 +1,5 @@
 import { useRef, type CSSProperties } from "react";
-import type { QueueItem } from "../useQueue";
+import { tempoLabel, type QueueItem } from "../useQueue";
 import { CoverArt, coverFor } from "./CoverArt";
 import { Icon } from "./Icon";
 
@@ -40,6 +40,52 @@ function KeyControl(props: {
         aria-label="เพิ่มคีย์เพลงที่กำลังเล่น"
         disabled={off || value >= 6}
         onClick={() => onChange(value + 1)}
+      >
+        <Icon name="plus" size={22} />
+      </button>
+    </div>
+  );
+}
+
+function TempoControl(props: {
+  /** Speed in effect, or null when nothing can change speed. */
+  tempo: number | null;
+  /** Beats per minute after the change, when the song has a tempo map. */
+  bpm: number | null;
+  disabled: boolean;
+  canSlower: boolean;
+  canFaster: boolean;
+  note?: string;
+  onStep: (direction: 1 | -1) => void;
+}) {
+  const { tempo, bpm, disabled, canSlower, canFaster, note, onStep } = props;
+  const off = disabled || tempo === null;
+  return (
+    <div className={`tp-key tp-tempo${off ? " is-off" : ""}`} role="group" aria-label="ความเร็วเพลงที่กำลังเล่น" title={note}>
+      <span className="tp-key-label">ความเร็ว</span>
+      <button
+        type="button"
+        className="tp-key-step"
+        aria-label="ลดความเร็วเพลงที่กำลังเล่น ([)"
+        title="ช้าลง ([)"
+        disabled={off || !canSlower}
+        onClick={() => onStep(-1)}
+      >
+        <Icon name="minus" size={22} />
+      </button>
+      <span className="tp-key-value" aria-live="polite">
+        <b className={tempo !== null && tempo !== 1 ? "is-changed" : undefined}>
+          {tempo === null ? "–" : tempoLabel(tempo)}
+        </b>
+        {bpm !== null && <small>{Math.round(bpm)} BPM</small>}
+      </span>
+      <button
+        type="button"
+        className="tp-key-step"
+        aria-label="เพิ่มความเร็วเพลงที่กำลังเล่น (])"
+        title="เร็วขึ้น (])"
+        disabled={off || !canFaster}
+        onClick={() => onStep(1)}
       >
         <Icon name="plus" size={22} />
       </button>
@@ -97,6 +143,12 @@ export function Transport(props: {
   keyName: string | null;
   pitchNote?: string;
   onPitch: (pitch: number) => void;
+  tempo: number | null;
+  bpm: number | null;
+  tempoNote?: string;
+  canSlower: boolean;
+  canFaster: boolean;
+  onTempoStep: (direction: 1 | -1) => void;
   guideAvailable: boolean;
   muteGuide: boolean;
   onToggleGuide: () => void;
@@ -186,13 +238,25 @@ export function Transport(props: {
         </button>
       </div>
 
-      <KeyControl
-        pitch={props.pitch}
-        keyName={props.keyName}
-        disabled={props.busy}
-        note={props.pitchNote}
-        onChange={props.onPitch}
-      />
+      <div className="tp-adjust">
+        <KeyControl
+          pitch={props.pitch}
+          keyName={props.keyName}
+          disabled={props.busy}
+          note={props.pitchNote}
+          onChange={props.onPitch}
+        />
+        <TempoControl
+          tempo={props.tempo}
+          bpm={props.bpm}
+          disabled={props.busy}
+          canSlower={props.canSlower}
+          canFaster={props.canFaster}
+          note={props.tempoNote}
+          onStep={props.onTempoStep}
+        />
+      </div>
+
 
       <div className="tp-tools">
         <button

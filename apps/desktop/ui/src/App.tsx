@@ -16,7 +16,17 @@ import {
 } from "./components/MixerPanel";
 import { QueuePanel } from "./components/QueuePanel";
 import { SongSearch } from "./components/SongSearch";
-import { midiPitch, useQueue, type QueueItem, type SongEntry } from "./useQueue";
+import {
+  midiPitch,
+  songTempo,
+  TEMPO_MAX,
+  TEMPO_MIN,
+  TEMPO_STEP,
+  tempoLabel,
+  useQueue,
+  type QueueItem,
+  type SongEntry,
+} from "./useQueue";
 import { useHostSync, type PlaybackStatus } from "./sync/useHostSync";
 import {
   onEmbedStatus,
@@ -25,6 +35,9 @@ import {
   setEmbedSink,
   setYouTubeLevel,
   YOUTUBE_AUDIO_AVAILABLE,
+  nearestRate,
+  steppedRate,
+  youtubeRates,
   type YouTubeController,
   type YouTubeEmbedStatus,
 } from "./youtube";
@@ -38,7 +51,23 @@ type PlaybackInfo = NowPlaying & {
   generation: number;
   start_offset: number;
   transition_point: number;
+  /** Beats per minute at the first note, at the file's own tempo. */
+  bpm: number;
+  /** Speed the song started at. */
+  speed: number;
+  /** Where lyrics and notes end, in song seconds. */
+  song_end?: { final_line_end_s: number; last_note_end_s: number };
 };
+
+/**
+ * Song time to start fading into the next song: after the last lyric, and
+ * `crossfadeSeconds` of real time before the last note at `speed`.
+ */
+function handoffPoint(info: PlaybackInfo, crossfadeSeconds: number, speed: number) {
+  if (!info.song_end) return info.transition_point;
+  const { final_line_end_s, last_note_end_s } = info.song_end;
+  return Math.max(final_line_end_s, Math.max(0, last_note_end_s - crossfadeSeconds * speed));
+}
 
 type ChannelInfo = {
   channel: number;
@@ -131,6 +160,10 @@ function App() {
   const message = toast.text;
   const [video, setVideo] = useState<StageVideo | null>(null);
   const [videoPitch, setVideoPitch] = useState(0);
+  // The clip's speed in effect, and the speeds it offers (null until ready).
+  const [videoTempo, setVideoTempo] = useState(1);
+  const [videoRates, setVideoRates] = useState<number[] | null>(null);
+  const videoTempoWanted = useRef(1);
   const [transitionMode, setTransitionMode] = useState<TransitionMode>("SmartNonstop");
   const [crossfadeSeconds, setCrossfadeSeconds] = useState(4);
   const [preparedNext, setPreparedNext] = useState<QueueItem | null>(null);
@@ -247,6 +280,7 @@ function App() {
     setPlaying(null);
     setCurrentMidi(null);
     setVideo(null);
+    setVideoRates(null);
     setMutedChannels([]);
   }
 
@@ -280,6 +314,9 @@ function App() {
       if (item.kind === "youtube") {
         setMutedChannels([]);
         setVideoPitch(midiPitch(item.pitch));
+        videoTempoWanted.current = songTempo(item.tempo);
+        setVideoTempo(1);
+        setVideoRates(null);
         setVideo({
           videoId: item.videoId,
           run: Date.now(),
@@ -294,6 +331,7 @@ function App() {
       }
       setMessage("กำลังโหลดเพลง...");
       const pitch = midiPitch(item.pitch);
+      const tempo = songTempo(item.tempo);
       const info = await invoke<PlaybackInfo>("play_song", {
         root,
         folder: item.folder,
@@ -302,15 +340,16 @@ function App() {
         cur: item.cur,
         soundfont,
         pitch,
+        speed: tempo,
         mutedChannels: nextManualMutes,
         muteGuide,
       });
       if (options.youtubeFade) await options.youtubeFade.catch(() => undefined);
       setNow(info.start_offset);
       setPlaying(info);
-      setCurrentMidi({ ...item, pitch });
+      setCurrentMidi({ ...item, pitch, tempo });
       setMutedChannels(nextManualMutes);
-      playingItem.current = { ...item, pitch };
+      playingItem.current = { ...item, pitch, tempo };
       if (options.keepYouTubeUntilReady) {
         youtubePlayerRef.current = null;
         setVideo(null);
@@ -348,6 +387,55 @@ function App() {
     const item = { ...currentMidi, pitch: midiPitch(pitch) };
     setCurrentMidi(item);
     playingItem.current = item;
+  }
+
+  /** Steps the playing song's speed one notch slower (-1) or faster (1). */
+  function requestPlayingTempoStep(direction: 1 | -1) {
+    if (video) {
+      const player = youtubePlayerRef.current;
+      if (!player || !videoRates || videoRates.length < 2) return;
+      applyVideoTempo(player, steppedRate(videoRates, videoTempo, direction));
+      return;
+    }
+    if (!currentMidi || busy || starting.current) return;
+    const tempo = songTempo(songTempo(currentMidi.tempo) + direction * TEMPO_STEP);
+    const item = { ...currentMidi, tempo };
+    setCurrentMidi(item);
+    playingItem.current = item;
+  }
+
+  // A clip plays only at the speeds YouTube offers for it, so the nearest one
+  // is used and the speed shown is the one the player reports.
+  function applyVideoTempo(player: YouTubeController, wanted: number, announce = false) {
+    videoTempoWanted.current = wanted;
+    const rates = youtubeRates(player);
+    setVideoRates(rates);
+    if (rates.length < 2) {
+      setVideoTempo(1);
+      if (announce && wanted !== 1) {
+        setMessage("คลิปนี้ปรับความเร็วไม่ได้ เล่นความเร็วปกติ");
+      }
+      return;
+    }
+    const rate = nearestRate(rates, wanted);
+    try {
+      player.setPlaybackRate(rate);
+    } catch {
+      // The confirmation below shows whatever speed is really in effect.
+    }
+    setVideoTempo(rate);
+    if (announce && Math.abs(rate - wanted) > 1e-9) {
+      setMessage(`YouTube ไม่มีความเร็ว ${tempoLabel(wanted)} ใช้ ${tempoLabel(rate)} แทน`);
+    }
+    window.setTimeout(() => {
+      if (youtubePlayerRef.current !== player) return;
+      try {
+        const actual = player.getPlaybackRate();
+        if (Number.isFinite(actual) && actual > 0) setVideoTempo(actual);
+      } catch {
+        // The player went away.
+      }
+    }, 400);
   }
 
   const {
@@ -432,9 +520,12 @@ function App() {
 
   useEffect(() => onEmbedStatus(handleEmbedStatus), []);
 
-  // Apply key and mute changes to the song that is already playing.
+  // Apply key, speed and mute changes to the song that is already playing.
   const liveMutes = mutedFor(playing?.channels ?? null).join(",");
   const livePitch = currentMidi ? midiPitch(currentMidi.pitch) : null;
+  const liveTempo = currentMidi ? songTempo(currentMidi.tempo) : null;
+  const liveTempoRef = useRef(1);
+  liveTempoRef.current = liveTempo ?? 1;
   useEffect(() => {
     if (!playing || livePitch === null) return;
     const { generation } = playing;
@@ -442,10 +533,11 @@ function App() {
       generation,
       pitch: livePitch,
       mutedChannels: liveMutes ? liveMutes.split(",").map(Number) : [],
+      speed: liveTempo ?? 1,
     })
       .then((key) => setLiveKey({ generation, key }))
-      .catch((error) => setMessage(`ปรับคีย์หรือช่องเสียงไม่ได้: ${error}`));
-  }, [playing, livePitch, liveMutes]);
+      .catch((error) => setMessage(`ปรับคีย์ ความเร็ว หรือช่องเสียงไม่ได้: ${error}`));
+  }, [playing, livePitch, liveMutes, liveTempo]);
 
   // Keep the backend's prepared song equal to the head of the queue. Calls are
   // chained so a slow prepare cannot overtake a later change.
@@ -472,6 +564,7 @@ function App() {
           id: prepared.item.id,
           soundfont,
           pitch: midiPitch(prepared.item.pitch),
+          speed: songTempo(prepared.item.tempo),
           mutedChannels: [],
           muteGuide,
         });
@@ -508,7 +601,7 @@ function App() {
       playingItem.current = item;
       activeRequest.current = item.requestId ?? null;
       setPlaying(info);
-      setCurrentMidi({ ...item, pitch: midiPitch(item.pitch) });
+      setCurrentMidi({ ...item, pitch: midiPitch(item.pitch), tempo: songTempo(item.tempo) });
       setMutedChannels([]);
       setPaused(false);
       setNow(info.start_offset);
@@ -540,7 +633,14 @@ function App() {
       if (!player || item?.kind !== "midi" || player.getPlayerState() !== 1) return;
       const current = player.getCurrentTime();
       const duration = player.getDuration();
-      const remaining = duration - current;
+      // Clip seconds pass faster or slower than real ones at another speed.
+      let rate = 1;
+      try {
+        rate = player.getPlaybackRate() || 1;
+      } catch {
+        rate = 1;
+      }
+      const remaining = (duration - current) / rate;
       if (
         !Number.isFinite(remaining) ||
         duration <= 0 ||
@@ -635,7 +735,8 @@ function App() {
         if (
           !transitioning.current &&
           nextItem?.kind === "youtube" &&
-          lyricSeconds >= playing.transition_point
+          lyricSeconds >= handoffPoint(playing, crossfadeSeconds, liveTempoRef.current)
+
         ) {
           transitioning.current = true;
           done = true;
@@ -767,6 +868,16 @@ function App() {
     sendEmbedCommand(player, "eq", youtubeEq);
     if (!stageOpenRef.current) connectAi();
     sendVocals();
+    applyVideoTempo(player, videoTempoWanted.current, true);
+  }
+
+  // Some clips list their speeds only once they play.
+  function recheckVideoRates(isPlaying: boolean) {
+    const player = youtubePlayerRef.current;
+    const known = !!videoRates && videoRates.length > 1;
+    if (isPlaying && player && !known && youtubeRates(player).length > 1) {
+      applyVideoTempo(player, videoTempoWanted.current, true);
+    }
   }
 
   // ───── TV stage window ─────
@@ -865,7 +976,7 @@ function App() {
       const remote = player instanceof RemoteYouTube && player.run === current.run ? player : null;
       switch (status.type) {
         case "ready":
-          youtubeReady(new RemoteYouTube(current.run));
+          youtubeReady(new RemoteYouTube(current.run, status.rates ?? [1]));
           break;
         case "ended":
           advance();
@@ -876,10 +987,12 @@ function App() {
         case "playing":
           remote?.setPlaying(status.playing);
           setPaused(!status.playing);
+          recheckVideoRates(status.playing);
           break;
         case "time":
-          remote?.update(status.current, status.duration, status.state);
+          remote?.update(status.current, status.duration, status.state, status.rate, status.rates);
           break;
+
       }
     },
   };
@@ -895,6 +1008,21 @@ function App() {
 
   const canShiftKey = video ? YOUTUBE_AUDIO_AVAILABLE : !!currentMidi;
   const shownPitch = video ? videoPitch : currentMidi ? midiPitch(currentMidi.pitch) : 0;
+  const videoCanChangeTempo = !!videoRates && videoRates.length > 1;
+  const shownTempo = video ? (videoCanChangeTempo ? videoTempo : null) : liveTempo;
+  const canSlower = video
+    ? videoCanChangeTempo && steppedRate(videoRates ?? [1], videoTempo, -1) !== videoTempo
+    : liveTempo !== null && liveTempo > TEMPO_MIN + 1e-9;
+  const canFaster = video
+    ? videoCanChangeTempo && steppedRate(videoRates ?? [1], videoTempo, 1) !== videoTempo
+    : liveTempo !== null && liveTempo < TEMPO_MAX - 1e-9;
+  const tempoNote = video
+    ? videoRates === null
+      ? "รอคลิปโหลดก่อน"
+      : videoCanChangeTempo
+        ? `YouTube มีให้เลือก ${videoRates.map(tempoLabel).join(" ")} ([ / ])`
+        : "คลิปนี้ปรับความเร็วไม่ได้ YouTube ไม่มีความเร็วอื่นให้เลือก"
+    : "ปรับความเร็วได้ระหว่างร้อง ([ / ]) เสียงสูงต่ำไม่เปลี่ยน";
 
   // Shortcuts read the latest state through this ref, so the listener is
   // registered once.
@@ -902,6 +1030,7 @@ function App() {
     togglePause: () => Promise<void>;
     next: () => void;
     pitch: (delta: number) => void;
+    tempo: (direction: 1 | -1) => void;
     toggleFull: () => void;
     toggleStage: () => void;
   } | null>(null);
@@ -913,6 +1042,9 @@ function App() {
     },
     pitch: (delta: number) => {
       if (canShiftKey && !busy) requestPlayingPitchChange(shownPitch + delta);
+    },
+    tempo: (direction: 1 | -1) => {
+      if (!busy) requestPlayingTempoStep(direction);
     },
     toggleFull: () => void toggleFull(),
   };
@@ -940,7 +1072,10 @@ function App() {
       if (typing || event.ctrlKey || event.metaKey || event.altKey) return;
       const actions = shortcuts.current;
       if (!actions) return;
-      switch (event.key) {
+      // By position too, so the brackets work with the Thai layout active.
+      const key =
+        event.code === "BracketLeft" ? "[" : event.code === "BracketRight" ? "]" : event.key;
+      switch (key) {
         case " ":
           // Space on a focused control presses that control instead.
           if (["BUTTON", "INPUT", "SUMMARY", "A"].includes(tag)) return;
@@ -958,6 +1093,12 @@ function App() {
         case "-":
         case "_":
           actions.pitch(-1);
+          break;
+        case "[":
+          actions.tempo(-1);
+          break;
+        case "]":
+          actions.tempo(1);
           break;
         case "f":
         case "F":
@@ -1078,7 +1219,10 @@ function App() {
           onYouTubeReady={youtubeReady}
           onYouTubeEnded={advance}
           onYouTubeError={skipFailed}
-          onYouTubePlaying={(isPlaying) => setPaused(!isPlaying)}
+          onYouTubePlaying={(isPlaying) => {
+            setPaused(!isPlaying);
+            recheckVideoRates(isPlaying);
+          }}
         />
 
         {message && (
@@ -1111,6 +1255,13 @@ function App() {
                 : "ปรับคีย์ได้ระหว่างร้อง (+ / −)"
           }
           onPitch={requestPlayingPitchChange}
+          tempo={shownTempo}
+          bpm={!video && shownPlaying && shownTempo !== null ? shownPlaying.bpm * shownTempo : null}
+          tempoNote={tempoNote}
+          canSlower={canSlower}
+          canFaster={canFaster}
+          onTempoStep={requestPlayingTempoStep}
+
           guideAvailable={playingSource === "midi"}
           muteGuide={muteGuide}
           onToggleGuide={() => setMuteGuide((value) => !value)}

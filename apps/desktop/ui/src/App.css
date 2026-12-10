@@ -425,6 +425,9 @@ input.range::-moz-range-thumb, .tp-volume-range::-moz-range-thumb {
 .tp-key-value b { color: var(--bark); font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; }
 .tp-key-value small { color: var(--clay); font-size: 12px; font-weight: 600; }
 .tp-key.is-off .tp-key-value b { color: var(--faint); }
+.tp-adjust { grid-area: key; justify-self: end; display: flex; align-items: center; gap: 8px; }
+.tp-tempo .tp-key-value { min-width: 66px; }
+.tp-tempo .tp-key-value b.is-changed { color: var(--amber-deep); }
 
 .tp-tools { grid-area: tools; display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
 .tp-chip {
@@ -437,8 +440,18 @@ input.range::-moz-range-thumb, .tp-volume-range::-moz-range-thumb {
 .tp-volume-range { width: 104px; }
 .tp-volume-value { width: 30px; color: var(--clay); font-size: 12.5px; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
 
-/* Compact single row for a 1366-1600 px window. */
-@container screen (max-width: 1219px) {
+/* The values say which is which (+2 A, 110% 158 BPM); the groups keep
+   their spoken labels. */
+@container screen (max-width: 1499px) {
+  .tp-key-label { display: none; }
+  .tp-key-step { width: 36px; height: 36px; }
+  .tp-key-value, .tp-tempo .tp-key-value { min-width: 50px; }
+  .tp-key-value b { font-size: 20px; }
+  .tp-adjust { gap: 4px; }
+}
+/* Compact single row for a 1366-1800 px window. */
+
+@container screen (max-width: 1439px) {
   .transport { grid-template-columns: minmax(110px, 1fr) auto auto auto; gap: 10px 10px; padding: 10px 12px; }
   .tp-chip { width: 40px; padding: 0; justify-content: center; }
   .tp-chip span { display: none; }
@@ -446,10 +459,10 @@ input.range::-moz-range-thumb, .tp-volume-range::-moz-range-thumb {
   .tp-volume-range { width: 80px; }
   .tp-icon { width: 40px; height: 40px; }
   .tp-next { padding: 0 14px; }
-  .tp-key-label { padding: 0 2px 0 8px; }
-  .tp-key-value { min-width: 52px; }
 }
-@container screen (max-width: 979px) {
+
+/* Key, speed and the TV button need about 1130 px for one row. */
+@container screen (max-width: 1139px) {
   .transport {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas: "now tools" "main key";
@@ -457,7 +470,8 @@ input.range::-moz-range-thumb, .tp-volume-range::-moz-range-thumb {
 }
 @container screen (max-width: 720px) {
   .transport { grid-template-columns: minmax(0, 1fr); grid-template-areas: "now" "main" "key" "tools"; justify-items: start; }
-  .tp-key { justify-self: start; }
+  .tp-key, .tp-adjust { justify-self: start; }
+  .tp-adjust { flex-wrap: wrap; }
   .tp-volume-range { width: 80px; }
 }
 
@@ -566,7 +580,10 @@ input.range::-moz-range-thumb, .tp-volume-range::-moz-range-thumb {
 .q-key button:hover:not(:disabled), .q-actions button:hover:not(:disabled) { transform: none; box-shadow: none; background: var(--honey); color: var(--bark); }
 .q-key b { min-width: 24px; color: var(--clay); font-size: 13px; text-align: center; font-variant-numeric: tabular-nums; }
 .q-key b.is-changed { color: var(--bark); background: var(--gold); border-radius: 999px; }
-.q-key { grid-column: 4; }
+.q-adjust { grid-column: 4; display: grid; justify-items: end; gap: 2px; }
+.q-tempo button { width: 24px; height: 24px; }
+.q-tempo b { min-width: 38px; font-size: 12px; }
+
 .q-actions { grid-column: 5; display: flex; justify-content: flex-end; gap: 2px; }
 .q-actions .q-remove:hover:not(:disabled) { background: var(--sand); color: var(--terra-deep); }
 

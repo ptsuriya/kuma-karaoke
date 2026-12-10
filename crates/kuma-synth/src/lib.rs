@@ -4,7 +4,7 @@ use std::{
     error::Error,
     fmt,
     sync::{
-        atomic::{AtomicI8, AtomicU16, Ordering},
+        atomic::{AtomicI8, AtomicU16, AtomicU64, Ordering},
         Arc,
     },
 };
@@ -53,13 +53,34 @@ pub fn load_sound_font(bytes: &[u8]) -> Result<Arc<SoundFont>, SynthError> {
 
 pub use rustysynth::SoundFont;
 
-/// Channel mute and key, changeable from any thread while a song plays.
+/// Slowest playback speed, as a fraction of the file's own tempo.
+pub const MIN_SPEED: f64 = 0.7;
+/// Fastest playback speed, as a fraction of the file's own tempo.
+pub const MAX_SPEED: f64 = 1.3;
+
+/// Channel mute, key and speed, changeable from any thread while a song plays,
+/// and the song time the renderer has reached.
 ///
-/// The audio callback only loads these atomics.
-#[derive(Debug, Default)]
+/// The audio callback only loads and stores these atomics.
+#[derive(Debug)]
 pub struct LiveControls {
     muted: AtomicU16,
     semitones: AtomicI8,
+    /// `f64` bits; 1.0 is the file's own tempo.
+    speed: AtomicU64,
+    /// `f64` bits: seconds of the song, on the file's tempo map, rendered so far.
+    song_seconds: AtomicU64,
+}
+
+impl Default for LiveControls {
+    fn default() -> Self {
+        Self {
+            muted: AtomicU16::new(0),
+            semitones: AtomicI8::new(0),
+            speed: AtomicU64::new(1.0_f64.to_bits()),
+            song_seconds: AtomicU64::new(0.0_f64.to_bits()),
+        }
+    }
 }
 
 impl LiveControls {
@@ -72,6 +93,34 @@ impl LiveControls {
         self.muted.store(mask, Ordering::Relaxed);
         self.semitones
             .store(semitones.clamp(-12, 12) as i8, Ordering::Relaxed);
+    }
+
+    /// Sets the playback speed, clamped to [`MIN_SPEED`]`..=`[`MAX_SPEED`].
+    /// Notes come sooner or later; their pitch does not change.
+    pub fn set_speed(&self, speed: f64) {
+        let speed = if speed.is_finite() {
+            speed.clamp(MIN_SPEED, MAX_SPEED)
+        } else {
+            1.0
+        };
+        self.speed.store(speed.to_bits(), Ordering::Relaxed);
+    }
+
+    /// The playback speed, 1.0 for the file's own tempo.
+    pub fn speed(&self) -> f64 {
+        f64::from_bits(self.speed.load(Ordering::Relaxed))
+    }
+
+    /// How far into the song the renderer is, in seconds of the file's own
+    /// tempo map (the time lyrics are written in), whatever the speed.
+    pub fn song_seconds(&self) -> f64 {
+        f64::from_bits(self.song_seconds.load(Ordering::Relaxed))
+    }
+
+    /// Records the song time reached. Called by the renderer once per render;
+    /// public so other sources can drive the same clock.
+    pub fn publish_song_seconds(&self, seconds: f64) {
+        self.song_seconds.store(seconds.to_bits(), Ordering::Relaxed);
     }
 }
 
@@ -100,6 +149,31 @@ fn filtered(event: Event, muted: u16, semitones: i8) -> Option<Event> {
         event.data1 = (i16::from(event.data1) + i16::from(semitones)).clamp(0, 127) as u8;
     }
     Some(event)
+}
+
+/// Walks the event list one synthesizer block at a time, at a speed that may
+/// change between blocks.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Cursor {
+    /// Index of the first event not yet played.
+    next: usize,
+    /// Song time at the start of the next block.
+    time: f64,
+}
+
+impl Cursor {
+    /// Hands `play` every event due by the start of this block, then moves
+    /// song time on by one block of `block_seconds` played at `speed`.
+    fn block(&mut self, events: &[Event], block_seconds: f64, speed: f64, mut play: impl FnMut(Event)) {
+        while let Some(event) = events.get(self.next).copied() {
+            if event.seconds > self.time {
+                break;
+            }
+            play(event);
+            self.next += 1;
+        }
+        self.time += block_seconds * speed;
+    }
 }
 
 /// Merges every track into one time-ordered list, applying tempo changes.
@@ -207,9 +281,9 @@ enum Voice {
 pub struct SoundFontSynth {
     voice: Voice,
     events: Vec<Event>,
-    next: usize,
-    /// Song time of the next render block.
-    time: f64,
+    cursor: Cursor,
+    /// Speed of the block being rendered.
+    speed: f64,
     block_wrote: usize,
     controls: Arc<LiveControls>,
     muted: u16,
@@ -268,8 +342,8 @@ impl SoundFontSynth {
         Ok(Self {
             voice,
             events,
-            next: 0,
-            time: 0.0,
+            cursor: Cursor::default(),
+            speed: 1.0,
             block_wrote,
             controls: Arc::default(),
             muted: 0,
@@ -280,7 +354,8 @@ impl SoundFontSynth {
         })
     }
 
-    /// The handle used to change mute and key during playback.
+    /// The handle used to change mute, key and speed during playback, and to
+    /// read the song time.
     pub fn controls(&self) -> Arc<LiveControls> {
         self.controls.clone()
     }
@@ -293,7 +368,7 @@ impl SoundFontSynth {
     /// Immediately stops this song and resets the synthesizer's controller
     /// state.
     pub fn all_notes_off(&mut self) {
-        self.next = self.events.len();
+        self.cursor.next = self.events.len();
         match &mut self.voice {
             Voice::Live(synthesizer) => synthesizer.reset(),
             Voice::Original(sequencer) => sequencer.stop(),
@@ -309,12 +384,18 @@ impl SoundFontSynth {
         let synthesizer = match &mut self.voice {
             Voice::Live(synthesizer) => synthesizer,
             Voice::Original(sequencer) => {
+                let speed = self.controls.speed();
+                if speed != sequencer.get_speed() {
+                    sequencer.set_speed(speed);
+                }
                 sequencer.render(&mut self.left[..frames], &mut self.right[..frames]);
+                self.controls.publish_song_seconds(sequencer.get_position());
                 interleave(&self.left, &self.right, out);
                 return;
             }
         };
         let block = synthesizer.get_block_size();
+        let block_seconds = block as f64 / f64::from(synthesizer.get_sample_rate());
         let mut wrote = 0;
         while wrote < frames {
             if self.block_wrote == block {
@@ -331,12 +412,10 @@ impl SoundFontSynth {
                 }
                 self.muted = muted;
                 self.semitones = semitones;
+                self.speed = self.controls.speed();
 
-                while let Some(event) = self.events.get(self.next).copied() {
-                    if event.seconds > self.time {
-                        break;
-                    }
-                    if let Some(event) = filtered(event, self.muted, self.semitones) {
+                self.cursor.block(&self.events, block_seconds, self.speed, |event| {
+                    if let Some(event) = filtered(event, muted, semitones) {
                         synthesizer.process_midi_message(
                             i32::from(event.channel),
                             i32::from(event.command),
@@ -344,10 +423,8 @@ impl SoundFontSynth {
                             i32::from(event.data2),
                         );
                     }
-                    self.next += 1;
-                }
+                });
                 self.block_wrote = 0;
-                self.time += block as f64 / f64::from(synthesizer.get_sample_rate());
             }
             let count = (block - self.block_wrote).min(frames - wrote);
             synthesizer.render(
@@ -357,6 +434,11 @@ impl SoundFontSynth {
             self.block_wrote += count;
             wrote += count;
         }
+        // The cursor is at the end of the current block; step back over the
+        // part of it not rendered yet.
+        let unrendered = (block - self.block_wrote) as f64 * block_seconds / block as f64;
+        self.controls
+            .publish_song_seconds(self.cursor.time - unrendered * self.speed);
         interleave(&self.left, &self.right, out);
     }
 }
@@ -382,7 +464,7 @@ impl Source for SoundFontSynth {
 
     fn is_finished(&self) -> bool {
         match &self.voice {
-            Voice::Live(_) => self.next == self.events.len(),
+            Voice::Live(_) => self.cursor.next == self.events.len(),
             Voice::Original(sequencer) => sequencer.end_of_sequence(),
         }
     }
@@ -395,7 +477,7 @@ mod tests {
     use super::*;
     use kuma_midi::load;
     use midly::{
-        num::{u15, u28, u4, u7},
+        num::{u15, u24, u28, u4, u7},
         Format, Header, MetaMessage, MidiMessage, Smf, Timing, TrackEvent, TrackEventKind,
     };
 
@@ -469,6 +551,153 @@ mod tests {
         // 120 ticks of 480 per quarter at the default 120 bpm is 0.125 s.
         let times: Vec<_> = events.iter().map(|e| (e.command, e.seconds)).collect();
         assert_eq!(times, vec![(0x90, 0.0), (0x80, 0.125), (0, 0.125)]);
+    }
+
+    /// Eight quarter notes: four at 120 bpm, then four at 150 bpm.
+    fn tempo_change_fixture() -> Vec<u8> {
+        let note = |delta: u32, on: bool| TrackEvent {
+            delta: u28::new(delta),
+            kind: TrackEventKind::Midi {
+                channel: u4::new(0),
+                message: if on {
+                    MidiMessage::NoteOn {
+                        key: u7::new(60),
+                        vel: u7::new(100),
+                    }
+                } else {
+                    MidiMessage::NoteOff {
+                        key: u7::new(60),
+                        vel: u7::new(0),
+                    }
+                },
+            },
+        };
+        let mut track = Vec::new();
+        for index in 0..8 {
+            if index == 4 {
+                track.push(TrackEvent {
+                    delta: u28::new(0),
+                    kind: TrackEventKind::Meta(MetaMessage::Tempo(u24::new(400_000))),
+                });
+            }
+            track.push(note(0, true));
+            track.push(note(480, false));
+        }
+        track.push(TrackEvent {
+            delta: u28::new(0),
+            kind: TrackEventKind::Meta(MetaMessage::EndOfTrack),
+        });
+        let smf = Smf {
+            header: Header::new(Format::SingleTrack, Timing::Metrical(u15::new(480))),
+            tracks: vec![track],
+        };
+        let mut bytes = Vec::new();
+        smf.write_std(&mut bytes).expect("fixture writes");
+        bytes
+    }
+
+    /// The song time on the tempo map of each note-on: 0.5 s per quarter,
+    /// then 0.4 s.
+    const NOTE_TIMES: [f64; 8] = [0.0, 0.5, 1.0, 1.5, 2.0, 2.4, 2.8, 3.2];
+
+    /// Plays the fixture through the cursor in 64-frame blocks at 48 kHz and
+    /// returns, for every note-on, the wall-clock time it was played and the
+    /// song time the cursor reported for that block.
+    fn play_notes(speed: f64) -> Vec<(f64, f64)> {
+        let events = schedule(&load(&tempo_change_fixture()).expect("loads")).expect("schedules");
+        let block_seconds = 64.0 / 48_000.0;
+        let mut cursor = Cursor::default();
+        let mut played = Vec::new();
+        let mut blocks = 0_u32;
+        while cursor.next < events.len() {
+            let wall = f64::from(blocks) * block_seconds;
+            let song = cursor.time;
+            cursor.block(&events, block_seconds, speed, |event| {
+                if event.command == 0x90 {
+                    played.push((wall, song));
+                }
+            });
+            blocks += 1;
+        }
+        played
+    }
+
+    #[test]
+    fn schedule_follows_a_tempo_change() {
+        let events = schedule(&load(&tempo_change_fixture()).expect("loads")).expect("schedules");
+        let notes: Vec<_> = events
+            .iter()
+            .filter(|e| e.command == 0x90)
+            .map(|e| e.seconds)
+            .collect();
+        assert_eq!(notes.len(), NOTE_TIMES.len());
+        for (got, want) in notes.iter().zip(NOTE_TIMES) {
+            assert!((got - want).abs() < 1e-9, "{got} vs {want}");
+        }
+    }
+
+    #[test]
+    fn faster_speed_plays_every_note_proportionally_earlier() {
+        let block_seconds = 64.0 / 48_000.0;
+        let normal = play_notes(1.0);
+        let fast = play_notes(1.25);
+        let slow = play_notes(0.75);
+        assert_eq!(normal.len(), 8);
+        assert_eq!(fast.len(), 8);
+        for (index, &want) in NOTE_TIMES.iter().enumerate() {
+            // Each note sounds within one block of its time on the tempo map,
+            // divided by the speed.
+            assert!((normal[index].0 - want).abs() <= block_seconds + 1e-9, "note {index}");
+            assert!((fast[index].0 - want / 1.25).abs() <= block_seconds + 1e-9, "note {index}");
+            assert!((slow[index].0 - want / 0.75).abs() <= block_seconds + 1e-9, "note {index}");
+            // The reported song time stays on the tempo map whatever the speed,
+            // within the song time one block covers.
+            for (speed, played) in [(1.0, &normal), (1.25, &fast), (0.75, &slow)] {
+                let song = played[index].1;
+                assert!(song >= want && song - want <= block_seconds * speed, "note {index} at {speed}");
+            }
+        }
+    }
+
+    #[test]
+    fn speed_is_clamped_and_starts_at_the_file_tempo() {
+        let controls = LiveControls::default();
+        assert_eq!(controls.speed(), 1.0);
+        assert_eq!(controls.song_seconds(), 0.0);
+        controls.set_speed(1.25);
+        assert_eq!(controls.speed(), 1.25);
+        controls.set_speed(3.0);
+        assert_eq!(controls.speed(), MAX_SPEED);
+        controls.set_speed(0.1);
+        assert_eq!(controls.speed(), MIN_SPEED);
+        controls.set_speed(f64::NAN);
+        assert_eq!(controls.speed(), 1.0);
+        // Key and mute changes leave the speed alone.
+        controls.set_speed(0.8);
+        controls.set(2, &[1]);
+        assert_eq!(controls.speed(), 0.8);
+    }
+
+    /// The published song time must run at the chosen speed while audio is
+    /// rendered.
+    #[test]
+    fn song_time_runs_at_the_chosen_speed_when_test_soundfont_is_provided() {
+        let Ok(path) = env::var("KUMA_TEST_SF2_PATH") else {
+            eprintln!("skipping song time test: KUMA_TEST_SF2_PATH is not set");
+            return;
+        };
+        let font = load_sound_font(&fs::read(path).expect("readable")).expect("parses");
+        let song = load(&tempo_change_fixture()).expect("fixture loads");
+        let mut synth = SoundFontSynth::with_sound_font(&font, &song, 48_000, 512).expect("builds");
+        let controls = synth.controls();
+        controls.set_speed(1.25);
+        let mut out = vec![0.0; 500 * 2];
+        // Odd chunk sizes, so blocks are left part-rendered.
+        for _ in 0..48 {
+            synth.render(&mut out, 500);
+        }
+        let wall = 48.0 * 500.0 / 48_000.0;
+        assert!((controls.song_seconds() - wall * 1.25).abs() < 1e-6);
     }
 
     #[test]

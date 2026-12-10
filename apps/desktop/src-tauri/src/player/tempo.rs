@@ -25,6 +25,10 @@ pub struct NowPlaying {
     pub(crate) lines: Vec<Line>,
     pub(crate) pitch: i32,
     pub(crate) pitch_applied: bool,
+    /// Beats per minute where the first note starts, at the file's own tempo.
+    pub(crate) bpm: f64,
+    /// Playback speed the song starts at, 1.0 for the file's own tempo.
+    pub(crate) speed: f64,
 }
 
 /// Maps SMF ticks to seconds using every tempo event in the file.
@@ -56,6 +60,17 @@ impl TempoMap {
         })
     }
 
+    /// Beats per minute in effect at `target`.
+    pub(crate) fn bpm_at(&self, target: u32) -> f64 {
+        let tempo = self
+            .changes
+            .iter()
+            .take_while(|change| change.0 <= target)
+            .last()
+            .map_or(500_000, |change| change.1);
+        60_000_000.0 / f64::from(tempo.max(1))
+    }
+
     pub(crate) fn seconds(&self, target: u32) -> f64 {
         let (mut at, mut tempo, mut micros) = (0_u32, 500_000_u32, 0.0_f64);
         for &(tick, next) in self.changes.iter().take_while(|c| c.0 < target) {
@@ -67,7 +82,12 @@ impl TempoMap {
     }
 }
 
-pub(crate) fn now_playing(ncn: &NcnSong, pitch: i32, pitch_applied: bool) -> Result<NowPlaying, String> {
+pub(crate) fn now_playing(
+    ncn: &NcnSong,
+    pitch: i32,
+    pitch_applied: bool,
+    speed: f64,
+) -> Result<NowPlaying, String> {
     let tempo = TempoMap::new(&ncn.song)?;
     let mut clusters = ncn.song.lyrics.iter();
     let lines = ncn
@@ -108,6 +128,8 @@ pub(crate) fn now_playing(ncn: &NcnSong, pitch: i32, pitch_applied: bool) -> Res
         lines,
         pitch,
         pitch_applied,
+        bpm: tempo.bpm_at(kuma_midi::first_note_tick(&ncn.song).unwrap_or(0)),
+        speed,
     })
 }
 
@@ -125,4 +147,17 @@ mod tests {
         assert!((map.seconds(100) - 0.5).abs() < 1e-9);
         assert!((map.seconds(200) - 1.5).abs() < 1e-9);
     }
+
+    #[test]
+    fn bpm_is_the_tempo_in_effect_at_a_tick() {
+        let map = TempoMap {
+            ticks_per_quarter: 100.0,
+            changes: vec![(100, 400_000)],
+        };
+
+        assert_eq!(map.bpm_at(0), 120.0);
+        assert_eq!(map.bpm_at(100), 150.0);
+        assert_eq!(map.bpm_at(500), 150.0);
+    }
+
 }

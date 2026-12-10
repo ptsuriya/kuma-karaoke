@@ -99,24 +99,42 @@ const songs = Array.from({ length: 240 }, (_, index) => {
 });
 
 let generation = 0;
-// Date.now(), not performance.now(): the stage tab has its own time origin.
-let startedAt = 0;
-let pausedAt: number | null = null;
 let duration = 0;
 let baseKey = "G";
+// Song time runs at `speed`: it is `anchorSong` seconds at wall time
+// `anchorWall`, which moves whenever the speed changes or the song pauses.
+// Date.now(), not performance.now(): the stage tab has its own time origin.
+let playingNow = false;
+let paused = false;
+let speed = 1;
+let anchorSong = 0;
+let anchorWall = 0;
 
 function seconds() {
-  const end = pausedAt ?? Date.now();
-  return (end - startedAt) / 1000;
+  if (!playingNow) return 0;
+  if (paused) return anchorSong;
+  return anchorSong + ((Date.now() - anchorWall) / 1000) * speed;
+}
+
+function reanchor() {
+  anchorSong = seconds();
+  anchorWall = Date.now();
+}
+
+function clampSpeed(value: unknown) {
+  const number = Number(value ?? 1);
+  return Number.isFinite(number) ? Math.max(0.7, Math.min(1.3, number)) : 1;
 }
 
 const clockChannel = new BroadcastChannel("kuma-mock-clock");
 function shareClock() {
-  if (!isStage) clockChannel.postMessage({ generation, startedAt, pausedAt, duration });
+  if (!isStage) {
+    clockChannel.postMessage({ generation, playingNow, paused, speed, anchorSong, anchorWall, duration });
+  }
 }
 if (isStage) {
   clockChannel.onmessage = ({ data }) => {
-    ({ generation, startedAt, pausedAt, duration } = data);
+    ({ generation, playingNow, paused, speed, anchorSong, anchorWall, duration } = data);
   };
 } else {
   // A stage tab that opens later asks by saying hello on the bus.
@@ -143,8 +161,11 @@ function load(payload: Record<string, unknown>) {
   const song = songs.find((entry) => entry.id === payload.id) ?? songs[0];
   const built = buildLines();
   generation += 1;
-  startedAt = Date.now();
-  pausedAt = null;
+  playingNow = true;
+  paused = false;
+  speed = clampSpeed(payload.speed);
+  anchorSong = 0;
+  anchorWall = Date.now();
   duration = built.duration;
   setTimeout(shareClock);
   baseKey = KEYS[Number(song.id) % 12];
@@ -157,6 +178,8 @@ function load(payload: Record<string, unknown>) {
     lines: built.lines,
     pitch,
     pitch_applied: true,
+    bpm: 96 + (Number(song.id) % 7) * 8,
+    speed,
     channels,
     generation,
     start_offset: 0,
@@ -189,7 +212,7 @@ mockIPC(
         prepared = null;
         return null;
       case "position":
-        if (!generation || !startedAt) return null;
+        if (!generation || !playingNow) return null;
         if (isStage) return { generation, seconds: seconds(), finished: seconds() > duration };
         if (prepared && seconds() > duration) {
           // Stands in for the engine starting the prepared song by itself.
@@ -199,18 +222,22 @@ mockIPC(
         }
         return { generation, seconds: seconds(), finished: seconds() > duration };
       case "set_live":
+        if (payload.speed !== undefined && payload.speed !== null) {
+          reanchor();
+          speed = clampSpeed(payload.speed);
+          shareClock();
+        }
         return keyName(Number(payload.pitch ?? 0));
       case "set_paused":
-        if (payload.paused && pausedAt === null) pausedAt = Date.now();
-        if (!payload.paused && pausedAt !== null) {
-          startedAt += Date.now() - pausedAt;
-          pausedAt = null;
+        if (Boolean(payload.paused) !== paused) {
+          reanchor();
+          paused = Boolean(payload.paused);
         }
         shareClock();
         return null;
       case "stop_song":
-        startedAt = 0;
-        pausedAt = null;
+        playingNow = false;
+        paused = false;
         shareClock();
         return null;
       case "open_stage_window":
@@ -222,6 +249,8 @@ mockIPC(
         stageTab?.close();
         stageTab = null;
         return null;
+
+
       case "plugin:window|set_fullscreen":
       case "fade_out":
       case "set_transition":

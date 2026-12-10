@@ -50,6 +50,9 @@ export function StageWindow() {
         case "volume":
           target.setVolume(command.value);
           break;
+        case "rate":
+          target.setPlaybackRate(command.rate);
+          break;
         case "embed":
           if (command.command === "vocals" && typeof command.payload.amount === "number") {
             setAiAmount(command.payload.amount);
@@ -119,6 +122,8 @@ export function StageWindow() {
         current: target.getCurrentTime(),
         duration: target.getDuration(),
         state: target.getPlayerState(),
+        rate: target.getPlaybackRate(),
+        rates: target.getAvailablePlaybackRates(),
       });
     }, 250);
     return () => {
@@ -176,7 +181,12 @@ export function StageWindow() {
           if (!video) return;
           player.current = target;
           connectAi();
-          emitStage("stage-status", { type: "ready", run: video.run });
+          emitStage("stage-status", {
+            type: "ready",
+            run: video.run,
+            rates: target.getAvailablePlaybackRates(),
+          });
+
         }}
         onYouTubeEnded={() => {
           if (video) emitStage("stage-status", { type: "ended", run: video.run });
