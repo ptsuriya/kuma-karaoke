@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for the main window",
-  "windows": ["main"],
+  "description": "Capability for the host console and the TV stage window",
+  "windows": ["main", "stage"],
   "remote": {
     "urls": ["http://localhost:1420", "http://localhost:9527"]
   },
@@ -11,6 +11,8 @@
     "core:window:allow-set-fullscreen",
     "opener:default",
     "allow-ping",
+    "allow-open-stage-window",
+    "allow-close-stage-window",
     "allow-defaults",
     "allow-list-songs",
     "allow-prepare-soundfont",

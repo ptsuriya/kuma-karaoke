@@ -6,6 +6,8 @@ fn main() {
     tauri_build::try_build(
         tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(&[
             "ping",
+            "open_stage_window",
+            "close_stage_window",
             "defaults",
             "list_songs",
             "prepare_soundfont",

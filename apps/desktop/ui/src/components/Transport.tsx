@@ -107,6 +107,8 @@ export function Transport(props: {
   full: boolean;
   onToggleFull: () => void;
   onOpenTv: () => void;
+  stageOpen: boolean;
+  onToggleStage: () => void;
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
 }) {
@@ -213,6 +215,16 @@ export function Transport(props: {
         >
           <Icon name="sliders" size={22} />
           {props.mixerActive && <span className="tp-dot" aria-hidden="true" />}
+        </button>
+        <button
+          type="button"
+          className={`tp-chip${props.stageOpen ? " is-on" : ""}`}
+          aria-pressed={props.stageOpen}
+          title={props.stageOpen ? "ปิดจอทีวี เวทีกลับมาที่จอนี้ (T)" : "เปิดเวทีบนจอทีวี (จอที่ 2) (T)"}
+          onClick={props.onToggleStage}
+        >
+          <Icon name="tv" size={20} />
+          <span>{props.stageOpen ? "ปิดจอทีวี" : "เปิดจอทีวี"}</span>
         </button>
         <button
           type="button"

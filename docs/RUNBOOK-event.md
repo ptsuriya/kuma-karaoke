@@ -37,6 +37,17 @@ or automation does these (AGENTS.md guardrail 0, ADR-0001/0005).
    QR code on the TV overlay scanned by a real phone, a real song
    request end-to-end (request -> queue -> play -> status updates),
    one MIDI->MIDI transition, one MIDI->YouTube handoff.
+   **TV as a second screen (G1):** with the venue TV plugged in as a
+   second display (extended, not mirrored), press "เปิดจอทีวี" (or `T`)
+   and check: the stage window goes fullscreen on the TV, not the
+   laptop; lyrics on the TV move in time with the music; a YouTube
+   clip shows (no error 153) and plays on the TV only, with its sound
+   once; pause, key, volume and EQ from the laptop reach the TV clip;
+   press `T` mid-clip and the clip carries on in the laptop window
+   from about the same second, then `T` again moves it back; closing
+   the TV window with Alt+F4 also brings the stage back to the laptop.
+   If the TV window opens on the laptop instead, set Windows display
+   mode to "Extend", drag it to the TV and press `F` in it.
 8. [USER] Close the Cloudflare Tunnel after the rehearsal. It is opened
    again only for the event itself (step by step in section 2), never
    left running.
@@ -59,8 +70,10 @@ the event, bug fixes only.**
 4. [USER] Create/confirm the session and host token for tonight; set
    the transition mode (SmartNonstop is the default, 4s crossfade) if
    different from rehearsal.
-5. [USER] Show the TV/QR overlay (the "Q" key) on the venue display so
-   guests can join and request songs.
+5. [USER] Press "เปิดจอทีวี" (`T`) so the stage goes fullscreen on the
+   venue TV, and check the idle screen there shows the join QR code so
+   guests can request songs (the "Q" overlay still works on the
+   laptop screen as before).
 6. Keep this runbook open during the event for the recovery steps
    below; nothing past this point needs a developer unless something
    in section 3 happens.

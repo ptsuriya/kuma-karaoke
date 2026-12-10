@@ -38,10 +38,24 @@ export type YouTubeEmbedStatus = {
   message?: string;
 };
 
+export type EmbedCommandType = "hello" | "vocals" | "eq" | "key" | "ai-port";
+export type EmbedSink = (type: EmbedCommandType, payload: Record<string, unknown>) => void;
+
+/**
+ * While the TV window holds the clip, embed commands go there instead of to
+ * this window's iframe. Message ports cannot cross windows, so "ai-port" is
+ * dropped: the TV window connects its own vocal-removal worker.
+ */
+let embedSink: EmbedSink | null = null;
+
+export function setEmbedSink(sink: EmbedSink | null) {
+  embedSink = sink;
+}
+
 /** Posts a command into the cross-origin YouTube embed iframe. */
 export function sendEmbedCommand(
   _player: YouTubeController | null,
-  type: "hello" | "vocals" | "eq" | "key" | "ai-port",
+  type: EmbedCommandType,
   payload: {
     amount?: number;
     semitones?: number;
@@ -53,6 +67,10 @@ export function sendEmbedCommand(
 ) {
   // Any command makes the embed take over the clip's audio.
   if (!YOUTUBE_AUDIO_AVAILABLE) return;
+  if (embedSink) {
+    if (type !== "ai-port") embedSink(type, payload);
+    return;
+  }
   const frame = document.querySelector("iframe");
   frame?.contentWindow?.postMessage({ source: EMBED_CMD_SOURCE, type, ...payload }, "*", transfer);
 }
@@ -153,6 +171,9 @@ export function YouTubeScreen(props: {
   onEnded: () => void;
   onError: (message: string) => void;
   rampOnReady?: boolean;
+  /** Where to resume when the clip moves between windows. */
+  startSeconds?: number;
+  startPaused?: boolean;
   onReady?: (player: YouTubeController) => void;
   onPlayingChange?: (playing: boolean) => void;
 }) {
@@ -178,6 +199,9 @@ export function YouTubeScreen(props: {
           playerVars: { autoplay: 1, rel: 0, origin: window.location.origin },
           events: {
             onReady: (event: { target: YouTubeController }) => {
+              const { startSeconds, startPaused } = handlers.current;
+              if (startSeconds && startSeconds > 0) event.target.seekTo(startSeconds, true);
+              if (startPaused) event.target.pauseVideo();
               handlers.current.onReady?.(event.target);
               if (handlers.current.rampOnReady) {
                 void rampYouTubeVolume(event.target, 0, 100).catch(() => undefined);

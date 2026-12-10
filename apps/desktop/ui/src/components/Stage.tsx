@@ -21,6 +21,9 @@ export type StageVideo = {
   run: number;
   rampOnReady: boolean;
   item: QueueItem;
+  /** Where to resume when the clip moves between windows. */
+  startAt?: number;
+  startPaused?: boolean;
 };
 
 function itemTitle(item: QueueItem) {
@@ -146,6 +149,8 @@ export function Stage(props: {
   banner: string;
   joinUrl: string;
   joinCode: string;
+  /** The clip plays in the TV window: show its cover here instead. */
+  videoElsewhere?: boolean;
   onYouTubeReady: (player: YouTubeController) => void;
   onYouTubeEnded: () => void;
   onYouTubeError: (message: string) => void;
@@ -164,11 +169,21 @@ export function Stage(props: {
         <i className="blob blob-c" />
       </div>
 
-      {video ? (
+      {video && props.videoElsewhere ? (
+        <div className="video-elsewhere" role="status">
+          <CoverArt source={coverFor(video.item)} size={120} />
+          <strong>{video.item.title}</strong>
+          <span>
+            <Icon name="tv" size={20} /> วิดีโอเล่นอยู่บนจอทีวี
+          </span>
+        </div>
+      ) : video ? (
         <YouTubeScreen
           key={video.run}
           videoId={video.videoId}
           rampOnReady={video.rampOnReady}
+          startSeconds={video.startAt}
+          startPaused={video.startPaused}
           onReady={props.onYouTubeReady}
           onEnded={props.onYouTubeEnded}
           onError={props.onYouTubeError}

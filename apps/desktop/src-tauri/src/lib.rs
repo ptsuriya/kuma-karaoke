@@ -1,12 +1,13 @@
-//! KUMA Karaoke Studio desktop host (D01 scaffold).
+//! KUMA Karaoke Studio desktop host.
 //!
-//! A single Tauri window serves both the TV Display and Host Control UI
-//! for this scaffold ticket; the frontend switches what it renders by
-//! route/flag rather than by opening two separate OS windows. Splitting
-//! into real separate windows is deferred to a later ticket once the UI
-//! has distinct TV/Host views to show.
+//! The `main` window is the host console. With a TV connected as a second
+//! screen, `open_stage_window` adds a `stage` window that shows only what
+//! the audience sees (`?view=stage`, docs/PLAN-gaps.md G1); closing it puts
+//! the stage back into the main window.
 
 mod player;
+
+use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 // Runs inside every frame, including the cross-origin YouTube embed iframe,
 // where it installs the vocal-cut / EQ Web Audio graph (docs/adr/0006).
@@ -33,6 +34,102 @@ fn ping() -> &'static str {
 #[cfg(not(debug_assertions))]
 const LOCALHOST_PORT: u16 = 9527;
 
+/// The origin the frontend is served from, the same for every window so the
+/// YouTube embed's origin check passes in the stage window too.
+fn app_url() -> String {
+    #[cfg(debug_assertions)]
+    let port = 1420;
+    #[cfg(not(debug_assertions))]
+    let port = LOCALHOST_PORT;
+    format!("http://localhost:{port}")
+}
+
+const STAGE_LABEL: &str = "stage";
+
+/// A monitor's area in physical pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Screen {
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+}
+
+impl From<&tauri::Monitor> for Screen {
+    fn from(monitor: &tauri::Monitor) -> Self {
+        Self {
+            x: monitor.position().x,
+            y: monitor.position().y,
+            width: monitor.size().width,
+            height: monitor.size().height,
+        }
+    }
+}
+
+/// The screen for the stage window: the largest one other than the host's.
+/// With an unknown host screen the first one counts as the host's. None when
+/// there is no other screen, and the stage then opens as a plain window.
+fn stage_screen(screens: &[Screen], host: Option<Screen>) -> Option<Screen> {
+    let host = host.or_else(|| screens.first().copied())?;
+    screens
+        .iter()
+        .copied()
+        .filter(|screen| (screen.x, screen.y) != (host.x, host.y))
+        .max_by_key(|screen| u64::from(screen.width) * u64::from(screen.height))
+}
+
+/// Opens (or focuses) the stage window. Returns true when it is fullscreen
+/// on a second screen, false when it opened as a plain window.
+// Async: on Windows, creating a window from a synchronous command deadlocks.
+#[tauri::command]
+async fn open_stage_window(app: tauri::AppHandle) -> Result<bool, String> {
+    if let Some(window) = app.get_webview_window(STAGE_LABEL) {
+        let _ = window.set_focus();
+        return window.is_fullscreen().map_err(|error| error.to_string());
+    }
+    let url = format!("{}/?view=stage", app_url())
+        .parse()
+        .map_err(|error| format!("{error}"))?;
+    let window = WebviewWindowBuilder::new(&app, STAGE_LABEL, WebviewUrl::External(url))
+        .title("KUMA Karaoke — จอทีวี")
+        .inner_size(1280.0, 720.0)
+        .visible(false)
+        .initialization_script_for_all_frames(INIT_SCRIPT)
+        .build()
+        .map_err(|error| error.to_string())?;
+    let handle = app.clone();
+    window.on_window_event(move |event| {
+        if matches!(event, WindowEvent::Destroyed) {
+            let _ = handle.emit("stage-closed", ());
+        }
+    });
+
+    let screens: Vec<Screen> = app
+        .available_monitors()
+        .map(|monitors| monitors.iter().map(Screen::from).collect())
+        .unwrap_or_default();
+    let host = app
+        .get_webview_window("main")
+        .and_then(|main| main.current_monitor().ok().flatten())
+        .or_else(|| app.primary_monitor().ok().flatten())
+        .map(|monitor| Screen::from(&monitor));
+    let target = stage_screen(&screens, host);
+    if let Some(screen) = target {
+        let _ = window.set_position(tauri::PhysicalPosition::new(screen.x, screen.y));
+        let _ = window.set_fullscreen(true);
+    }
+    window.show().map_err(|error| error.to_string())?;
+    Ok(target.is_some())
+}
+
+#[tauri::command]
+async fn close_stage_window(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window(STAGE_LABEL) {
+        window.destroy().map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[allow(unused_mut)]
@@ -48,22 +145,27 @@ pub fn run() {
 
     builder
         .setup(|app| {
-            #[cfg(debug_assertions)]
-            let url = "http://localhost:1420".parse().expect("valid url");
-            #[cfg(not(debug_assertions))]
-            let url = format!("http://localhost:{LOCALHOST_PORT}")
-                .parse()
-                .expect("valid url");
-
-            tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::External(url))
+            let url = app_url().parse().expect("valid url");
+            let main = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
                 .title("KUMA Karaoke")
                 .inner_size(1280.0, 800.0)
                 .initialization_script_for_all_frames(INIT_SCRIPT)
                 .build()?;
+            // The stage window must not outlive the console that drives it.
+            let handle = app.handle().clone();
+            main.on_window_event(move |event| {
+                if matches!(event, WindowEvent::Destroyed) {
+                    if let Some(stage) = handle.get_webview_window(STAGE_LABEL) {
+                        let _ = stage.destroy();
+                    }
+                }
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             ping,
+            open_stage_window,
+            close_stage_window,
             player::defaults,
             player::list_songs,
             player::prepare_soundfont,
@@ -85,7 +187,42 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::ping;
+    use super::{Screen, ping, stage_screen};
+
+    fn screen(x: i32, y: i32, width: u32, height: u32) -> Screen {
+        Screen { x, y, width, height }
+    }
+
+    #[test]
+    fn stage_goes_to_the_screen_that_is_not_the_hosts() {
+        let laptop = screen(0, 0, 1920, 1080);
+        let tv = screen(1920, 0, 3840, 2160);
+        assert_eq!(stage_screen(&[laptop, tv], Some(laptop)), Some(tv));
+        // The console was moved onto the TV: the stage takes the laptop.
+        assert_eq!(stage_screen(&[laptop, tv], Some(tv)), Some(laptop));
+        // A screen left of the primary one has a negative position.
+        let left = screen(-1280, 0, 1280, 720);
+        assert_eq!(stage_screen(&[laptop, left], Some(laptop)), Some(left));
+    }
+
+    #[test]
+    fn stage_prefers_the_largest_other_screen() {
+        let laptop = screen(0, 0, 1920, 1080);
+        let small = screen(1920, 0, 1024, 768);
+        let tv = screen(-3840, 0, 3840, 2160);
+        assert_eq!(stage_screen(&[laptop, small, tv], Some(laptop)), Some(tv));
+    }
+
+    #[test]
+    fn one_screen_means_a_plain_window() {
+        let laptop = screen(0, 0, 1920, 1080);
+        assert_eq!(stage_screen(&[laptop], Some(laptop)), None);
+        assert_eq!(stage_screen(&[laptop], None), None);
+        assert_eq!(stage_screen(&[], None), None);
+        // Unknown host screen: the first one is taken as the host's.
+        let tv = screen(1920, 0, 3840, 2160);
+        assert_eq!(stage_screen(&[laptop, tv], None), Some(tv));
+    }
 
     // A command missing from either list builds fine but is rejected at
     // runtime with "not allowed by ACL", which only shows in the packaged app.

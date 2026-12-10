@@ -3,8 +3,35 @@
 // main.tsx loads this only under `import.meta.env.DEV` and only when the
 // Tauri bridge is absent, so it never ships in a build. Song titles and lyric
 // lines below are invented placeholders, not real songs.
+//
+// The TV stage window: open `?view=stage` in a second tab (or press T, which
+// opens one). Stage messages go over a BroadcastChannel instead of Tauri
+// events, and the console tab shares its song clock so the stage tab can
+// answer `position` itself, as the real stage window does.
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
+import type { StageBus } from "../stage/bus";
+
+const isStage = new URLSearchParams(window.location.search).get("view") === "stage";
+
+const busChannel = new BroadcastChannel("kuma-mock-stage-bus");
+const busHandlers = new Map<string, Set<(payload: unknown) => void>>();
+busChannel.onmessage = ({ data }) => {
+  busHandlers.get(data.name)?.forEach((handler) => handler(data.payload));
+};
+const bus: StageBus = {
+  emit: (name, payload) => busChannel.postMessage({ name, payload }),
+  listen: (name, handler) => {
+    const handlers = busHandlers.get(name) ?? new Set();
+    busHandlers.set(name, handlers);
+    handlers.add(handler);
+    return () => handlers.delete(handler);
+  },
+};
+window.__KUMA_STAGE_BUS__ = bus;
+// Closing the stage tab stands in for closing the TV window.
+if (isStage) window.addEventListener("pagehide", () => bus.emit("stage-closed", null));
+let stageTab: Window | null = null;
 
 type Segment = { text: string; start: number };
 type Line = { segments: Segment[]; end: number };
@@ -72,14 +99,30 @@ const songs = Array.from({ length: 240 }, (_, index) => {
 });
 
 let generation = 0;
+// Date.now(), not performance.now(): the stage tab has its own time origin.
 let startedAt = 0;
 let pausedAt: number | null = null;
 let duration = 0;
 let baseKey = "G";
 
 function seconds() {
-  const end = pausedAt ?? performance.now();
+  const end = pausedAt ?? Date.now();
   return (end - startedAt) / 1000;
+}
+
+const clockChannel = new BroadcastChannel("kuma-mock-clock");
+function shareClock() {
+  if (!isStage) clockChannel.postMessage({ generation, startedAt, pausedAt, duration });
+}
+if (isStage) {
+  clockChannel.onmessage = ({ data }) => {
+    ({ generation, startedAt, pausedAt, duration } = data);
+  };
+} else {
+  // A stage tab that opens later asks by saying hello on the bus.
+  bus.listen("stage-status", (status) => {
+    if ((status as { type?: string }).type === "hello") shareClock();
+  });
 }
 
 const channels = [
@@ -100,9 +143,10 @@ function load(payload: Record<string, unknown>) {
   const song = songs.find((entry) => entry.id === payload.id) ?? songs[0];
   const built = buildLines();
   generation += 1;
-  startedAt = performance.now();
+  startedAt = Date.now();
   pausedAt = null;
   duration = built.duration;
+  setTimeout(shareClock);
   baseKey = KEYS[Number(song.id) % 12];
   const pitch = Number(payload.pitch ?? 0);
   return {
@@ -120,7 +164,7 @@ function load(payload: Record<string, unknown>) {
   };
 }
 
-mockWindows("main");
+mockWindows(isStage ? "stage" : "main", "main", "stage");
 mockIPC(
   async (cmd, args) => {
     const payload = (args ?? {}) as Record<string, unknown>;
@@ -146,6 +190,7 @@ mockIPC(
         return null;
       case "position":
         if (!generation || !startedAt) return null;
+        if (isStage) return { generation, seconds: seconds(), finished: seconds() > duration };
         if (prepared && seconds() > duration) {
           // Stands in for the engine starting the prepared song by itself.
           const now_playing = load(prepared);
@@ -156,15 +201,26 @@ mockIPC(
       case "set_live":
         return keyName(Number(payload.pitch ?? 0));
       case "set_paused":
-        if (payload.paused && pausedAt === null) pausedAt = performance.now();
+        if (payload.paused && pausedAt === null) pausedAt = Date.now();
         if (!payload.paused && pausedAt !== null) {
-          startedAt += performance.now() - pausedAt;
+          startedAt += Date.now() - pausedAt;
           pausedAt = null;
         }
+        shareClock();
         return null;
       case "stop_song":
         startedAt = 0;
         pausedAt = null;
+        shareClock();
+        return null;
+      case "open_stage_window":
+        // No second screen in a browser: report a plain window, as with one screen.
+        if (!stageTab || stageTab.closed) stageTab = window.open("/?view=stage", "kuma-stage");
+        else stageTab.focus();
+        return false;
+      case "close_stage_window":
+        stageTab?.close();
+        stageTab = null;
         return null;
       case "plugin:window|set_fullscreen":
       case "fade_out":

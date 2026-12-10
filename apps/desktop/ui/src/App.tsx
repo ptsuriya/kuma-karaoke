@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -22,11 +22,15 @@ import {
   onEmbedStatus,
   rampYouTubeVolume,
   sendEmbedCommand,
+  setEmbedSink,
   setYouTubeLevel,
   YOUTUBE_AUDIO_AVAILABLE,
   type YouTubeController,
+  type YouTubeEmbedStatus,
 } from "./youtube";
 import { connectAi, setAiAmount, startAi, watchAi, type AiState } from "./aiVocal";
+import { emitStage, listenStage, type StageState, type StageStatus } from "./stage/bus";
+import { RemoteYouTube } from "./stage/remote";
 import "./App.css";
 
 type PlaybackInfo = NowPlaying & {
@@ -131,6 +135,15 @@ function App() {
   const [crossfadeSeconds, setCrossfadeSeconds] = useState(4);
   const [preparedNext, setPreparedNext] = useState<QueueItem | null>(null);
   const [busy, setBusy] = useState(false);
+  // The TV stage window (docs/PLAN-gaps.md G1). While it is open it holds
+  // the YouTube clip; this window shows the clip's cover instead.
+  const [stageOpen, setStageOpen] = useState(false);
+  const stageOpenRef = useRef(false);
+  const [stageAi, setStageAi] = useState<AiState>("off");
+  const videoRef = useRef(video);
+  videoRef.current = video;
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
   const eqFrame = useRef<number | null>(null);
   const queuedEq = useRef<{ source: MixerSource; gains: EqGains } | null>(null);
   const confirmedEq = useRef({ midi: midiEq, youtube: youtubeEq });
@@ -201,8 +214,10 @@ function App() {
     });
   }
 
+  // The vocal-removal worker runs in the window that holds the clip.
+  const clipAiState = stageOpen ? stageAi : aiState;
   // Left-right stands in until the network is ready, and if it cannot run.
-  const vocalEngine = vocalAi && aiState === "ready" ? "ai" : "classic";
+  const vocalEngine = vocalAi && clipAiState === "ready" ? "ai" : "classic";
 
   function sendVocals() {
     sendEmbedCommand(youtubePlayerRef.current, "vocals", {
@@ -377,12 +392,13 @@ function App() {
   }, [vocalAi]);
 
   // Loading takes a GPU and 40 MB, so wait until someone asks for a cut.
+  const aiWanted = YOUTUBE_AUDIO_AVAILABLE && vocalAi && vocalCut > 0 && !!video;
   useEffect(() => {
-    if (YOUTUBE_AUDIO_AVAILABLE && vocalAi && vocalCut > 0 && video) startAi();
-  }, [vocalAi, vocalCut > 0, !!video]);
+    if (aiWanted && !stageOpen) startAi();
+  }, [aiWanted, stageOpen]);
 
   useEffect(() => {
-    if (aiState === "ready" && video) connectAi();
+    if (aiState === "ready" && video && !stageOpenRef.current) connectAi();
   }, [aiState]);
 
   useEffect(() => {
@@ -393,28 +409,28 @@ function App() {
     localStorage.setItem("mixer.muteGuide", String(muteGuide));
   }, [muteGuide]);
 
-  useEffect(() => {
-    const remove = onEmbedStatus((status) => {
-      if (status.type === "error") {
-        setMessage(`ปรับเสียงไม่ได้: ${status.message ?? "เกิดข้อผิดพลาด"}`);
-        setYoutubeEq(confirmedEq.current.youtube);
-        localStorage.setItem("mixer.eq.youtube", JSON.stringify(confirmedEq.current.youtube));
-        setVocalCut(confirmedVocalCut.current);
-      }
-      if (status.aiError) {
-        setMessage(`ใช้ AI กับคลิปนี้ไม่ได้ ตัดแบบซ้าย-ขวาแทน: ${status.aiError}`);
-      }
-      if (status.pitchError) {
-        setVideoPitch(0);
-        setMessage(`ปรับคีย์ YouTube ไม่ได้ เล่นคีย์เดิม: ${status.pitchError}`);
-      }
-      if (status.type === "status" || status.type === "ready") {
-        if (status.eq) confirmedEq.current.youtube = status.eq;
-        if (typeof status.vocalCut === "number") confirmedVocalCut.current = status.vocalCut * 100;
-      }
-    });
-    return remove;
-  }, []);
+  // Status from the clip's embed, in this window or forwarded by the TV.
+  function handleEmbedStatus(status: YouTubeEmbedStatus) {
+    if (status.type === "error") {
+      setMessage(`ปรับเสียงไม่ได้: ${status.message ?? "เกิดข้อผิดพลาด"}`);
+      setYoutubeEq(confirmedEq.current.youtube);
+      localStorage.setItem("mixer.eq.youtube", JSON.stringify(confirmedEq.current.youtube));
+      setVocalCut(confirmedVocalCut.current);
+    }
+    if (status.aiError) {
+      setMessage(`ใช้ AI กับคลิปนี้ไม่ได้ ตัดแบบซ้าย-ขวาแทน: ${status.aiError}`);
+    }
+    if (status.pitchError) {
+      setVideoPitch(0);
+      setMessage(`ปรับคีย์ YouTube ไม่ได้ เล่นคีย์เดิม: ${status.pitchError}`);
+    }
+    if (status.type === "status" || status.type === "ready") {
+      if (status.eq) confirmedEq.current.youtube = status.eq;
+      if (typeof status.vocalCut === "number") confirmedVocalCut.current = status.vocalCut * 100;
+    }
+  }
+
+  useEffect(() => onEmbedStatus(handleEmbedStatus), []);
 
   // Apply key and mute changes to the song that is already playing.
   const liveMutes = mutedFor(playing?.channels ?? null).join(",");
@@ -745,6 +761,138 @@ function App() {
     );
   }, [volume]);
 
+  function youtubeReady(player: YouTubeController) {
+    youtubePlayerRef.current = player;
+    sendEmbedCommand(player, "key", { semitones: videoPitch });
+    sendEmbedCommand(player, "eq", youtubeEq);
+    if (!stageOpenRef.current) connectAi();
+    sendVocals();
+  }
+
+  // ───── TV stage window ─────
+  const stageStateRef = useRef<StageState | null>(null);
+
+  function forwardEmbed(command: string, payload: Record<string, unknown>) {
+    const run = videoRef.current?.run;
+    if (run !== undefined) emitStage("stage-command", { type: "embed", run, command, payload });
+  }
+
+  /** Starts the clip again in the window that now shows it, where it was. */
+  function moveClip() {
+    const current = videoRef.current;
+    if (!current) return;
+    const at = youtubePlayerRef.current?.getCurrentTime() ?? current.startAt ?? 0;
+    youtubePlayerRef.current = null;
+    setVideo({
+      ...current,
+      run: Date.now(),
+      rampOnReady: false,
+      startAt: Number.isFinite(at) ? Math.max(0, at) : 0,
+      startPaused: pausedRef.current,
+    });
+  }
+
+  function enterStage() {
+    if (stageOpenRef.current) return;
+    stageOpenRef.current = true;
+    setEmbedSink(forwardEmbed);
+    setStageOpen(true);
+    moveClip();
+  }
+
+  function leaveStage() {
+    if (!stageOpenRef.current) return;
+    stageOpenRef.current = false;
+    setEmbedSink(null);
+    setStageAi("off");
+    // Stop the clip there before it starts here, so it never plays twice.
+    if (stageStateRef.current) emitStage("stage-state", { ...stageStateRef.current, video: null });
+    stageStateRef.current = null;
+    setStageOpen(false);
+    moveClip();
+  }
+
+  async function openStage() {
+    if (stageOpenRef.current) {
+      void invoke("open_stage_window").catch(() => undefined);
+      return;
+    }
+    enterStage();
+    try {
+      const fullscreen = await invoke<boolean>("open_stage_window");
+      if (!fullscreen) {
+        setMessage("ไม่พบจอที่ 2 เปิดจอทีวีเป็นหน้าต่างแทน ลากไปที่ทีวีแล้วกด F ที่หน้าต่างนั้น");
+      }
+    } catch (error) {
+      leaveStage();
+      setMessage(`เปิดจอทีวีไม่ได้: ${error}`);
+    }
+  }
+
+  function closeStage() {
+    leaveStage();
+    void invoke("close_stage_window").catch((error) => setMessage(`ปิดจอทีวีไม่ได้: ${error}`));
+  }
+
+  function toggleStage() {
+    if (stageOpenRef.current) closeStage();
+    else void openStage();
+  }
+
+  // Listeners are registered once and reach the latest state through this ref.
+  const stageEvents = useRef({ status: (_status: StageStatus) => {}, closed: () => {} });
+  stageEvents.current = {
+    closed: leaveStage,
+    status: (status) => {
+      if (status.type === "hello") {
+        // A stage window opened by hand (a second tab in development) joins too.
+        if (!stageOpenRef.current) enterStage();
+        else if (stageStateRef.current) emitStage("stage-state", stageStateRef.current);
+        return;
+      }
+      if (!stageOpenRef.current) return;
+      if (status.type === "embed") {
+        handleEmbedStatus(status.status);
+        return;
+      }
+      if (status.type === "ai") {
+        setStageAi(status.state);
+        return;
+      }
+      const current = videoRef.current;
+      if (!current || status.run !== current.run) return;
+      const player = youtubePlayerRef.current;
+      const remote = player instanceof RemoteYouTube && player.run === current.run ? player : null;
+      switch (status.type) {
+        case "ready":
+          youtubeReady(new RemoteYouTube(current.run));
+          break;
+        case "ended":
+          advance();
+          break;
+        case "error":
+          skipFailed(status.message);
+          break;
+        case "playing":
+          remote?.setPlaying(status.playing);
+          setPaused(!status.playing);
+          break;
+        case "time":
+          remote?.update(status.current, status.duration, status.state);
+          break;
+      }
+    },
+  };
+
+  useEffect(() => {
+    const removeStatus = listenStage("stage-status", (status) => stageEvents.current.status(status));
+    const removeClosed = listenStage("stage-closed", () => stageEvents.current.closed());
+    return () => {
+      removeStatus();
+      removeClosed();
+    };
+  }, []);
+
   const canShiftKey = video ? YOUTUBE_AUDIO_AVAILABLE : !!currentMidi;
   const shownPitch = video ? videoPitch : currentMidi ? midiPitch(currentMidi.pitch) : 0;
 
@@ -755,9 +903,11 @@ function App() {
     next: () => void;
     pitch: (delta: number) => void;
     toggleFull: () => void;
+    toggleStage: () => void;
   } | null>(null);
   shortcuts.current = {
     togglePause,
+    toggleStage,
     next: () => {
       if (!busy && queueRef.current.length > 0) advance();
     },
@@ -821,6 +971,10 @@ function App() {
         case "Q":
           setTv((open) => !open);
           break;
+        case "t":
+        case "T":
+          actions.toggleStage();
+          break;
         case "/":
           event.preventDefault();
           setSidebar("open");
@@ -840,10 +994,13 @@ function App() {
   const currentChannels: MixerChannel[] | null = playingSource === "midi"
     ? playing?.channels ?? null
     : null;
-  const shownPlaying =
-    playing && liveKey?.generation === playing.generation
-      ? { ...playing, key: liveKey.key }
-      : playing;
+  const shownPlaying = useMemo(
+    () =>
+      playing && liveKey?.generation === playing.generation
+        ? { ...playing, key: liveKey.key }
+        : playing,
+    [playing, liveKey],
+  );
   const nowItem: QueueItem | null = video ? video.item : currentMidi;
   const singer = nowItem?.singerName?.trim();
   const mixerActive =
@@ -865,6 +1022,40 @@ function App() {
             : "กำลังเตรียมเพลงถัดไป…"
       : null;
   const joinUrl = guestJoinUrl(sync.config);
+  const joinCode = sync.config.joinCode;
+
+  // Tell the TV window what to show whenever it changes (not per frame).
+  useEffect(() => {
+    if (!stageOpen) return;
+    const state: StageState = {
+      video,
+      playing: shownPlaying
+        ? {
+            title: shownPlaying.title,
+            artist: shownPlaying.artist,
+            key: shownPlaying.key,
+            duration: shownPlaying.duration,
+            lines: shownPlaying.lines,
+            pitch: shownPlaying.pitch,
+            pitch_applied: shownPlaying.pitch_applied,
+            generation: shownPlaying.generation,
+            startOffset: shownPlaying.start_offset,
+          }
+        : null,
+      playingItem: nowItem,
+      paused,
+      busy,
+      upNext: upNext ?? null,
+      queue: queue.slice(0, 3),
+      banner,
+      joinUrl,
+      joinCode,
+      volume,
+      aiWanted,
+    };
+    stageStateRef.current = state;
+    emitStage("stage-state", state);
+  }, [stageOpen, video, shownPlaying, nowItem, paused, busy, queue, banner, joinUrl, joinCode, volume, aiWanted]);
 
   return (
     <main
@@ -882,14 +1073,9 @@ function App() {
           queue={queue}
           banner={banner}
           joinUrl={joinUrl}
-          joinCode={sync.config.joinCode}
-          onYouTubeReady={(player) => {
-            youtubePlayerRef.current = player;
-            sendEmbedCommand(player, "key", { semitones: videoPitch });
-            sendEmbedCommand(player, "eq", youtubeEq);
-            connectAi();
-            sendVocals();
-          }}
+          joinCode={joinCode}
+          videoElsewhere={stageOpen}
+          onYouTubeReady={youtubeReady}
           onYouTubeEnded={advance}
           onYouTubeError={skipFailed}
           onYouTubePlaying={(isPlaying) => setPaused(!isPlaying)}
@@ -939,6 +1125,8 @@ function App() {
           full={full}
           onToggleFull={() => void toggleFull()}
           onOpenTv={() => setTv(true)}
+          stageOpen={stageOpen}
+          onToggleStage={toggleStage}
           sidebarOpen={sidebarOpen}
           onToggleSidebar={toggleSidebar}
         />
@@ -1023,7 +1211,7 @@ function App() {
           vocalCut={vocalCut}
           onVocalCutChange={setVocalCut}
           vocalAi={vocalAi}
-          aiState={aiState}
+          aiState={clipAiState}
           onVocalAiChange={setVocalAi}
           channels={currentChannels}
           mutedChannels={mutedChannels}
