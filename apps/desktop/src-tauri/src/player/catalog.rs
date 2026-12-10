@@ -4,6 +4,11 @@ use std::{
     collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    thread,
     time::SystemTime,
 };
 
@@ -55,7 +60,9 @@ struct CachedFolder {
 type CatalogCache = std::collections::HashMap<String, CachedFolder>;
 
 fn catalog_cache_path(root: &Path) -> PathBuf {
-    root.join(".kuma_catalog.v5.json")
+    // v6: partly timed credit lines no longer make a song unplayable, so every
+    // `playable` flag cached by v5 has to be worked out again.
+    root.join(".kuma_catalog.v6.json")
 }
 
 /// Per-song loudness measurements (see `loudness.rs`), kept beside the
@@ -237,12 +244,14 @@ pub fn list_songs_inner(root: String) -> Result<Vec<SongEntry>, String> {
     let mut changed = false;
     let mut found_a_library = false;
 
+    // Every folder in listing order; `songs` is `None` until it is scanned.
+    let mut folders: Vec<FolderScan> = Vec::new();
     for (format, dir_name) in [(FORMAT_NCN, "SONG"), (FORMAT_EMK, "EMK")] {
-        let Ok(folders) = fs::read_dir(root.join(dir_name)) else {
+        let Ok(entries) = fs::read_dir(root.join(dir_name)) else {
             continue;
         };
         found_a_library = true;
-        for folder in folders.flatten() {
+        for folder in entries.flatten() {
             let Ok(metadata) = folder.metadata() else {
                 continue;
             };
@@ -253,33 +262,38 @@ pub fn list_songs_inner(root: String) -> Result<Vec<SongEntry>, String> {
             // NCN and EMK folders are cached separately: their entries differ,
             // and a folder of one kind must not shadow the other.
             let key = format!("{format}:{name}");
-            let entries = match cache.remove(&key) {
-                Some(cached) if cached.modified == modified => cached.songs,
-                _ => {
-                    changed = true;
-                    if format == FORMAT_EMK {
-                        scan_emk_folder(&name, &folder.path())
-                    } else {
-                        scan_folder(&root, &name, &folder.path())
-                    }
-                }
+            let songs = match cache.remove(&key) {
+                Some(cached) if cached.modified == modified => Some(cached.songs),
+                _ => None,
             };
-            for entry in &entries {
-                if listed.insert((entry.folder.clone(), entry.id.clone())) {
-                    songs.push(entry.clone());
-                }
-            }
-            fresh.insert(
+            folders.push(FolderScan {
+                format,
+                name,
+                path: folder.path(),
+                modified,
                 key,
-                CachedFolder {
-                    modified,
-                    songs: entries,
-                },
-            );
+                songs,
+            });
         }
     }
     if !found_a_library {
         return Err("cannot read the SONG or EMK folder".into());
+    }
+    changed |= scan_in_parallel(&root, &mut folders);
+    for folder in folders {
+        let entries = folder.songs.unwrap_or_default();
+        for entry in &entries {
+            if listed.insert((entry.folder.clone(), entry.id.clone())) {
+                songs.push(entry.clone());
+            }
+        }
+        fresh.insert(
+            folder.key,
+            CachedFolder {
+                modified: folder.modified,
+                songs: entries,
+            },
+        );
     }
     // Any folder left in `cache` no longer exists on disk; dropping it is
     // also a change worth persisting.
@@ -288,6 +302,60 @@ pub fn list_songs_inner(root: String) -> Result<Vec<SongEntry>, String> {
     }
     songs.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(songs)
+}
+
+/// One song folder of the library, with its songs once known.
+struct FolderScan {
+    format: &'static str,
+    name: String,
+    path: PathBuf,
+    modified: SystemTime,
+    key: String,
+    songs: Option<Vec<SongEntry>>,
+}
+
+/// Scans every folder the cache could not answer for, one folder per core at
+/// a time: a first scan parses every song in the library (77,000 in the event
+/// library), which takes minutes on one core. Returns whether any folder was
+/// scanned. Folders keep their order, so the result does not depend on timing.
+fn scan_in_parallel(root: &Path, folders: &mut [FolderScan]) -> bool {
+    let pending: Vec<usize> = (0..folders.len())
+        .filter(|&index| folders[index].songs.is_none())
+        .collect();
+    if pending.is_empty() {
+        return false;
+    }
+    let workers = thread::available_parallelism()
+        .map_or(4, |count| count.get())
+        .min(pending.len());
+    let next = AtomicUsize::new(0);
+    let results: Mutex<Vec<(usize, Vec<SongEntry>)>> = Mutex::new(Vec::new());
+    let shared: &[FolderScan] = folders;
+    thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    let Some(&index) = pending.get(next.fetch_add(1, Ordering::Relaxed)) else {
+                        break;
+                    };
+                    let folder = &shared[index];
+                    let songs = if folder.format == FORMAT_EMK {
+                        scan_emk_folder(&folder.name, &folder.path)
+                    } else {
+                        scan_folder(root, &folder.name, &folder.path)
+                    };
+                    results
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .push((index, songs));
+                }
+            });
+        }
+    });
+    for (index, songs) in results.into_inner().unwrap_or_else(|poisoned| poisoned.into_inner()) {
+        folders[index].songs = Some(songs);
+    }
+    true
 }
 
 pub fn safe_name(name: &str) -> Result<&str, String> {

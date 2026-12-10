@@ -148,11 +148,17 @@ fn is_untimed_blank(line: &[u8]) -> bool {
         .all(|byte| byte.is_ascii_whitespace() || *byte == 0x1a)
 }
 
-/// Reconciles a cursor shortfall caused by untimed trailer lines. Only a
-/// trailing suffix of lines whose combined requirement exactly absorbs the
-/// shortfall (and is no longer than `MAX_UNTIMED_TAIL_LINES`) is dropped;
-/// anything else is a genuine malformation and is not guessed at. Timed
-/// lines are never shifted or have tick values invented.
+/// Reconciles a cursor shortfall caused by untimed trailer lines. The
+/// shortest trailing suffix of lines that covers the shortfall is dropped,
+/// as long as it is no longer than `MAX_UNTIMED_TAIL_LINES`; a longer one is
+/// a genuine malformation and is not guessed at, and so is a shortfall that
+/// would leave no timed line.
+///
+/// The cursor may run out part-way through the first dropped line: about
+/// 28,000 songs of the real library end in credit lines ("Convert by ...",
+/// a phone number, "members only") that a converter timed only partly. That
+/// line is dropped whole, with its stray values, rather than shown half
+/// timed. Timed lines are never shifted or have tick values invented.
 fn drop_untimed_tail(
     lines: &mut Vec<&[u8]>,
     untimed_tail: &mut Vec<String>,
@@ -178,7 +184,8 @@ fn drop_untimed_tail(
             running += line.len() + 1;
             count += 1;
         }
-        if running != shortfall || count > MAX_UNTIMED_TAIL_LINES {
+        // Dropping every line would leave a song with no timed lyrics at all.
+        if running < shortfall || count > MAX_UNTIMED_TAIL_LINES || count == lines.len() {
             return Err(shortfall_error(value_count, required));
         }
         for _ in 0..count {
@@ -501,6 +508,51 @@ K
         assert_eq!(loaded.lines.len(), 1);
         assert_eq!(loaded.lines[0].text, "ab");
         assert_eq!(loaded.untimed_tail, vec![" \u{1a}".to_owned()]);
+    }
+
+    #[test]
+    fn drops_a_partly_timed_trailing_credit_line() {
+        // "ab" needs 3 values and the credit line 5; the cursor stops two
+        // values into the credit line.
+        let loaded = load_ncn(
+            &midi(120),
+            b"T\nA\nK\n\nab\nCred",
+            &cursor(&[1, 2, 3, 4, 5]),
+        )
+        .unwrap();
+
+        assert_eq!(loaded.lines.len(), 1);
+        assert_eq!(loaded.lines[0].text, "ab");
+        assert_eq!(loaded.lines[0].end_tick, scale_tick(3, 120));
+        assert_eq!(loaded.untimed_tail, vec!["Cred".to_owned()]);
+    }
+
+    #[test]
+    fn drops_up_to_three_lines_when_the_cursor_stops_mid_line() {
+        let loaded = load_ncn(
+            &midi(120),
+            b"T\nA\nK\n\nab\nxy\nmembers\n04-1234",
+            &cursor(&[1, 2, 3, 4]),
+        )
+        .unwrap();
+
+        assert_eq!(loaded.lines.len(), 1);
+        assert_eq!(
+            loaded.untimed_tail,
+            vec!["xy".to_owned(), "members".to_owned(), "04-1234".to_owned()]
+        );
+    }
+
+    #[test]
+    fn rejects_a_mid_line_shortfall_that_reaches_a_fourth_trailing_line() {
+        let error = load_ncn(
+            &midi(120),
+            b"T\nA\nK\n\nab\nxy\nc\nd\ne",
+            &cursor(&[1, 2, 3, 4]),
+        )
+        .expect_err("more than three untimed trailing lines must not be guessed");
+
+        assert!(matches!(error, MidiError::InvalidNcn(_)));
     }
 
     #[test]

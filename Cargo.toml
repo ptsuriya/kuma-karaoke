@@ -14,3 +14,7 @@ opt-level = 3
 
 [profile.dev.package.kuma-synth]
 opt-level = 3
+
+# Scanning the song library parses every song; unoptimised it takes many minutes.
+[profile.dev.package.kuma-midi]
+opt-level = 3
