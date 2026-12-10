@@ -33,3 +33,12 @@ apps/backend-laravel/public/guest/
 # AI vocal removal runtime and weights, copied by apps/desktop/copy-ai-assets.mjs
 apps/desktop/ui/public/ai/vendor/
 *.onnx
+
+# Local song library, SoundFonts and AI runtime the user keeps in the checkout
+*.zip
+/soundfont/
+/ai-vendor/
+*.SF2
+# macOS AppleDouble files copied over from a Mac drive
+._*
+/NCN/
