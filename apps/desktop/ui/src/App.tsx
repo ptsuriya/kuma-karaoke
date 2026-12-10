@@ -88,6 +88,12 @@ function App() {
   const [soundfont, setSoundfont] = useStored("soundfont");
   const [ytKey, setYtKey] = useStored("youtubeKey");
   const [banner, setBanner] = useStored("stage.banner", "สวัสดีปีใหม่ 2570");
+  const [sidebar, setSidebar] = useStored("layout.sidebar", "open");
+  const sidebarOpen = sidebar !== "closed";
+  const toggleSidebar = useCallback(
+    () => setSidebar((value) => (value === "closed" ? "open" : "closed")),
+    [setSidebar],
+  );
   const [volume, setVolume] = useState(() => {
     const stored = Number(localStorage.getItem("volume") ?? "100");
     return Number.isFinite(stored) ? Math.max(0, Math.min(100, stored)) : 100;
@@ -761,6 +767,8 @@ function App() {
     toggleFull: () => void toggleFull(),
   };
   const toggleFullRef = useRef(toggleFull);
+  const toggleSidebarRef = useRef(toggleSidebar);
+  toggleSidebarRef.current = toggleSidebar;
   toggleFullRef.current = toggleFull;
 
   useEffect(() => {
@@ -805,12 +813,17 @@ function App() {
         case "F":
           actions.toggleFull();
           break;
+        case "m":
+        case "M":
+          toggleSidebarRef.current();
+          break;
         case "q":
         case "Q":
           setTv((open) => !open);
           break;
         case "/":
           event.preventDefault();
+          setSidebar("open");
           setTab("songs");
           window.requestAnimationFrame(() =>
             document.querySelector<HTMLInputElement>(".search-field input")?.focus(),
@@ -854,7 +867,9 @@ function App() {
   const joinUrl = guestJoinUrl(sync.config);
 
   return (
-    <main className={`app${full ? " full" : ""}${full && !awake ? " is-asleep" : ""}`}>
+    <main
+      className={`app${full ? " full" : ""}${full && !awake ? " is-asleep" : ""}${sidebarOpen ? "" : " no-console"}`}
+    >
       <section className="screen">
         <Stage
           video={video}
@@ -918,15 +933,18 @@ function App() {
           mixerActive={mixerActive}
           onOpenMixer={() => {
             setTab("mixer");
+            setSidebar("open");
             if (full) void toggleFull(false);
           }}
           full={full}
           onToggleFull={() => void toggleFull()}
           onOpenTv={() => setTv(true)}
+          sidebarOpen={sidebarOpen}
+          onToggleSidebar={toggleSidebar}
         />
       </section>
 
-      <aside className="console">
+      <aside id="console" className="console" inert={!sidebarOpen || full} aria-label="เมนูด้านข้าง">
         <header className="console-head">
           <span className="brand">
             <b>KUMA</b> Karaoke
@@ -946,6 +964,15 @@ function App() {
                 </span>
               ))}
           </span>
+          <button
+            type="button"
+            className="tp-icon console-hide"
+            aria-label="ซ่อนเมนูด้านข้าง (M)"
+            title="ซ่อนเมนูด้านข้าง (M)"
+            onClick={toggleSidebar}
+          >
+            <Icon name="sidebar" size={20} />
+          </button>
         </header>
 
         <QueuePanel queue={queue} updateQueue={updateQueue} transitionStatus={transitionStatus} />

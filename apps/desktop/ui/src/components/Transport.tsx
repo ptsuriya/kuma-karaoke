@@ -107,6 +107,8 @@ export function Transport(props: {
   full: boolean;
   onToggleFull: () => void;
   onOpenTv: () => void;
+  sidebarOpen: boolean;
+  onToggleSidebar: () => void;
 }) {
   const active = props.source !== null;
   const progress =
@@ -230,6 +232,19 @@ export function Transport(props: {
         >
           <Icon name={props.full ? "exitFullscreen" : "fullscreen"} size={22} />
         </button>
+        {!props.full && (
+          <button
+            type="button"
+            className="tp-icon"
+            aria-label={props.sidebarOpen ? "ซ่อนเมนูด้านข้าง (M)" : "แสดงเมนูด้านข้าง (M)"}
+            aria-pressed={props.sidebarOpen}
+            aria-controls="console"
+            title={props.sidebarOpen ? "ซ่อนเมนูด้านข้าง (M)" : "แสดงเมนูด้านข้าง (M)"}
+            onClick={props.onToggleSidebar}
+          >
+            <Icon name="sidebar" size={22} />
+          </button>
+        )}
       </div>
     </footer>
   );

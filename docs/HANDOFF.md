@@ -75,6 +75,7 @@ KUMA_NCN_ROOT="/path/to/NCN" KUMA_SOUNDFONT="/path/to/font.sf2" cargo test -p ku
 - เปิดหน้าเว็บด้วย `npm run dev` ในเบราว์เซอร์ธรรมดาได้ ใช้ข้อมูลจำลอง
   (`apps/desktop/ui/src/dev/mockTauri.ts` ชื่อเพลงและเนื้อร้องแต่งขึ้นเอง
   ไม่ติดไปกับ build)
+- สีและรูปทรงใช้ design token ชุดเดียวกับ watch_together และ wrostlineever (ธีมหมี KUMA: ครีม, ขอบน้ำตาลเข้ม, เงาแข็ง) ค่าอยู่บนสุดของ `apps/desktop/ui/src/App.css` ถ้าฝั่งนั้นเปลี่ยน ให้แก้ตามกัน
 - ยังไม่ได้ทำ: ความเร็ว, จอที่ 2 แยกหน้าต่าง, ปรับขนาด/สีเนื้อร้อง
 
 ## Prompt สำหรับ session ใหม่บน Mac
