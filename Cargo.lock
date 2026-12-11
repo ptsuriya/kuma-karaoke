@@ -2201,6 +2201,7 @@ dependencies = [
  "kuma-audio",
  "kuma-midi",
  "kuma-synth",
+ "memchr",
  "midly",
  "serde",
  "serde_json",

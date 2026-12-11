@@ -26,6 +26,7 @@ fn main() {
             "set_synth_fx",
             "list_drum_kits",
             "list_soundfonts",
+            "search_lyrics",
         ])),
     )
     .expect("failed to run tauri-build");

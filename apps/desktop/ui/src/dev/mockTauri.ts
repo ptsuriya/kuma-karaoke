@@ -197,6 +197,9 @@ mockIPC(
       case "list_songs":
         await new Promise((resolve) => setTimeout(resolve, 200));
         return songs;
+      case "search_lyrics":
+        // Pretend the lyrics of every fifth song contain the query.
+        return { ready: true, songs: songs.filter((_, index) => index % 5 === 0).slice(0, 8) };
       case "prepare_soundfont":
         await new Promise((resolve) => setTimeout(resolve, 300));
         return null;

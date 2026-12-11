@@ -31,6 +31,7 @@
     "allow-set-synth-fx",
     "allow-list-drum-kits",
     "allow-list-soundfonts",
+    "allow-search-lyrics",
     {
       "identifier": "http:default",
       "allow": [

@@ -3,6 +3,7 @@
 mod audio;
 mod catalog;
 mod loudness;
+mod lyrics;
 mod tempo;
 mod transition;
 
@@ -125,8 +126,22 @@ where
 }
 
 #[tauri::command(async)]
-pub fn list_songs(root: String) -> Result<Vec<SongEntry>, String> {
-    list_songs_inner(root)
+pub fn list_songs(player: tauri::State<'_, Player>, root: String) -> Result<Vec<SongEntry>, String> {
+    let songs = list_songs_inner(root.clone())?;
+    // Lyric search follows the library just listed; built in the background.
+    lyrics::refresh(&player.lyrics, Path::new(&root), songs.clone());
+    Ok(songs)
+}
+
+/// Songs whose lyrics contain `query` (tone marks, spaces and case ignored),
+/// in library order. `ready` is false while the index is still being built.
+#[tauri::command(async)]
+pub fn search_lyrics(
+    player: tauri::State<'_, Player>,
+    query: String,
+    limit: usize,
+) -> lyrics::LyricsSearch {
+    lyrics::search(&player.lyrics, &query, limit)
 }
 
 /// Optional start-up paths, so the host does not have to type them.

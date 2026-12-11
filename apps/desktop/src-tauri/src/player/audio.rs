@@ -119,6 +119,8 @@ pub struct Player {
     pub(crate) loudness: Arc<Mutex<LoudnessCache>>,
     /// Reverb %, chorus % and drum kit, applied to every song as it loads.
     pub(crate) fx: Mutex<SynthFx>,
+    /// Lyric search over the library last listed (G4).
+    pub(crate) lyrics: Arc<Mutex<super::lyrics::LyricsState>>,
 }
 
 /// The listener's MIDI sound settings (G6).
@@ -236,6 +238,7 @@ impl Default for Player {
             device_failed,
             loudness: Arc::default(),
             fx: Mutex::default(),
+            lyrics: Arc::default(),
         }
     }
 }

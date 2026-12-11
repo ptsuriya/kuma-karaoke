@@ -182,6 +182,7 @@ pub fn run() {
             player::set_synth_fx,
             player::list_drum_kits,
             player::list_soundfonts,
+            player::search_lyrics,
             player::cancel_next,
             player::set_paused,
             player::set_volume,

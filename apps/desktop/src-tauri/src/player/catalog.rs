@@ -15,9 +15,9 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 /// A song stored as a `.mid` plus its companion `.lyr` and `.cur` files.
-const FORMAT_NCN: &str = "ncn";
+pub(crate) const FORMAT_NCN: &str = "ncn";
 /// A song stored as a single `.emk` container file.
-const FORMAT_EMK: &str = "emk";
+pub(crate) const FORMAT_EMK: &str = "emk";
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct SongEntry {

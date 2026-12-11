@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import type { QueueItem, SongEntry } from "../useQueue";
 import { youtubeId } from "../youtube";
 import { CoverArt, type CoverSource } from "./CoverArt";
@@ -21,7 +22,22 @@ const YT_TTL_MS = 10 * 60 * 1000;
 const HOST_SEARCH_SOFT_LIMIT = 15;
 const QUOTA_BLOCK_KEY = "ytQuotaBlockedDate";
 
-const normalize = (text: string) => text.toLowerCase().trim().replace(/[\s._-]+/g, "");
+/**
+ * Folds text for matching: lower case, no spaces or dots, and no Thai tone
+ * marks or signs (U+0E47–U+0E4E), so "เบอร์โทร" is found by typing "เบอรโทร".
+ * The backend folds lyrics the same way (player/lyrics.rs).
+ */
+export const normalize = (text: string) =>
+  text
+    .normalize("NFC")
+    .toLowerCase()
+    .replace(/\u0E4D\u0E32/g, "\u0E33")
+    .replace(/[\u0E47-\u0E4E]/g, "")
+    .replace(/[\s._-]+/g, "");
+
+/** A lyric search needs this many letters, so one or two letters do not match everything. */
+const LYRIC_MIN_LETTERS = 3;
+type LyricsSearch = { ready: boolean; songs: { folder: string; id: string }[] };
 
 // The API returns titles with HTML entities.
 const decode = (text: string) =>
@@ -123,12 +139,14 @@ type SongRowProps = {
   cover: CoverSource;
   title: string;
   subtitle: string;
+  /** A short tag after the subtitle, e.g. why the song matched. */
+  badge?: string;
   onReserve: () => void;
   onPlay?: () => void;
   playDisabled?: boolean;
 };
 
-function SongRow({ kind, cover, title, subtitle, onReserve, onPlay, playDisabled }: SongRowProps) {
+function SongRow({ kind, cover, title, subtitle, badge, onReserve, onPlay, playDisabled }: SongRowProps) {
   const [reserved, setReserved] = useState(false);
   const timer = useRef<number | undefined>(undefined);
 
@@ -146,7 +164,10 @@ function SongRow({ kind, cover, title, subtitle, onReserve, onPlay, playDisabled
       <CoverArt source={cover} size={kind === "youtube" ? 64 : 40} />
       <span className="song-main">
         <strong title={title}>{title}</strong>
-        <small>{subtitle}</small>
+        <small>
+          {badge && <span className="match-badge">{badge}</span>}
+          {subtitle}
+        </small>
       </span>
       {onPlay && (
         <button
@@ -382,6 +403,59 @@ function SongSearchImpl(props: SongSearchProps) {
   }, [linkVideoId, needle, playableSongs, searchKeys]);
   const hiddenCount = songs.length - playableSongs.length;
 
+  // Songs whose lyrics contain the query (G4), playable ones only, after the
+  // title and artist matches and without repeating them.
+  const songByKey = useMemo(
+    () => new Map(playableSongs.map((song) => [`${song.folder}/${song.id}`, song])),
+    [playableSongs],
+  );
+  const [lyricHits, setLyricHits] = useState<{ needle: string; keys: string[] }>({ needle: "", keys: [] });
+  const [lyricsPending, setLyricsPending] = useState(false);
+  const lyricNeedle =
+    !linkVideoId && !props.libraryLoading && Array.from(needle).length >= LYRIC_MIN_LETTERS ? needle : "";
+  useEffect(() => {
+    if (!lyricNeedle) {
+      setLyricsPending(false);
+      return;
+    }
+    let cancelled = false;
+    let retry: number | undefined;
+    const run = () => {
+      invoke<LyricsSearch>("search_lyrics", { query: deferredQuery, limit: 100 })
+        .then((result) => {
+          if (cancelled) return;
+          setLyricsPending(!result.ready);
+          if (!result.ready) {
+            // The index is still being built; ask again shortly.
+            retry = window.setTimeout(run, 2000);
+            return;
+          }
+          setLyricHits({ needle: lyricNeedle, keys: result.songs.map((song) => `${song.folder}/${song.id}`) });
+        })
+        .catch(() => {
+          if (!cancelled) setLyricsPending(false);
+        });
+    };
+    const timer = window.setTimeout(run, 250);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      window.clearTimeout(retry);
+    };
+    // deferredQuery only changes the request when lyricNeedle does.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lyricNeedle]);
+  const lyricRows = useMemo(() => {
+    if (!lyricNeedle || lyricHits.needle !== lyricNeedle) return [];
+    const already = new Set(shown.map((song) => `${song.folder}/${song.id}`));
+    const out: SongEntry[] = [];
+    for (const key of lyricHits.keys) {
+      const song = songByKey.get(key);
+      if (song && !already.has(key)) out.push(song);
+    }
+    return out;
+  }, [lyricHits, lyricNeedle, shown, songByKey]);
+
   const [ytResults, setYtResults] = useState<YtResult[]>([]);
   const [ytState, setYtState] = useState<YtState>("idle");
   const [ytQuery, setYtQuery] = useState("");
@@ -400,7 +474,7 @@ function SongSearchImpl(props: SongSearchProps) {
   const cacheValid = !!currentCache && Date.now() - currentCache.at < YT_TTL_MS;
   const currentResult = ytQuery === query && query !== "";
   const quotaActive = quotaBlocked && isQuotaBlocked();
-  const localCount = shown.length;
+  const localCount = shown.length + lyricRows.length;
   const autoArmed =
     !linkVideoId &&
     localCount === 0 &&
@@ -577,7 +651,9 @@ function SongSearchImpl(props: SongSearchProps) {
                 กำลังอ่านคลังเพลง… ครั้งแรกหรือหลังอัปเดตโปรแกรมอาจใช้เวลาหลายนาที
               </p>
             ) : localCount === 0 && !showEmptyCard ? (
-              <p className="search-empty-line">ไม่พบ “{query}” ในเครื่อง</p>
+              <p className="search-empty-line">
+                {lyricsPending ? `ยังไม่พบ “${query}” ในชื่อเพลง กำลังค้นในเนื้อร้อง…` : `ไม่พบ “${query}” ในเครื่อง`}
+              </p>
             ) : (
               <ul className="songs">
                 {localRows.map((song) => (
@@ -593,6 +669,29 @@ function SongSearchImpl(props: SongSearchProps) {
                   />
                 ))}
               </ul>
+            )}
+            {!props.libraryLoading && lyricRows.length > 0 && (
+              <>
+                <h3 className="local-head lyric-head">เจอในเนื้อร้อง · {lyricRows.length} เพลง</h3>
+                <ul className="songs">
+                  {(localExpanded || ytResults.length === 0 ? lyricRows : lyricRows.slice(0, 3)).map((song) => (
+                    <SongRow
+                      key={`lyric/${song.folder}/${song.id}`}
+                      kind="midi"
+                      cover={{ kind: "midi", seed: `${song.folder}/${song.id}`, title: song.title }}
+                      title={song.title}
+                      subtitle={`${song.artist} · ${song.id}`}
+                      badge="เนื้อร้อง"
+                      playDisabled={busy}
+                      onPlay={() => requestPlay(song)}
+                      onReserve={() => onReserve({ kind: "midi", pitch: 0, ...song })}
+                    />
+                  ))}
+                </ul>
+              </>
+            )}
+            {lyricsPending && localCount > 0 && (
+              <p className="hint" role="status">กำลังเตรียมค้นจากเนื้อร้อง ครั้งแรกใช้เวลาไม่กี่วินาที…</p>
             )}
             {shown.length >= 200 && (
               <p className="hint cap-hint">แสดง 200 เพลงแรก พิมพ์เพิ่มเพื่อให้แคบลง</p>

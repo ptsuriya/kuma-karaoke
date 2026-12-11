@@ -934,3 +934,7 @@ kbd {
 .fx-value { min-height: 36px; padding: 0; border: 0; background: transparent; box-shadow: none; color: var(--clay); font-size: 14px; font-variant-numeric: tabular-nums; justify-content: flex-end; }
 .fx-value:hover:not(:disabled) { transform: none; box-shadow: none; color: var(--bark); }
 .fx-value.changed { color: var(--amber-deep); font-weight: 700; }
+
+/* Search by lyrics (G4). */
+.lyric-head { margin-top: 14px; }
+.match-badge { display: inline-block; margin-right: 6px; padding: 0 7px; border-radius: 999px; background: var(--honey); color: var(--amber-deep); font-size: 11px; font-weight: 700; line-height: 18px; vertical-align: 1px; }
