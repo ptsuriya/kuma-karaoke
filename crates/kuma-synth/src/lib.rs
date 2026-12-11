@@ -4,7 +4,7 @@ use std::{
     error::Error,
     fmt,
     sync::{
-        atomic::{AtomicI8, AtomicU16, AtomicU64, Ordering},
+        atomic::{AtomicI16, AtomicI8, AtomicU16, AtomicU64, AtomicU8, Ordering},
         Arc,
     },
 };
@@ -14,6 +14,31 @@ use midly::{MetaMessage, MidiMessage, Timing, TrackEventKind};
 use rustysynth::{MidiFile, MidiFileSequencer, Synthesizer, SynthesizerSettings};
 
 const DRUM_CHANNEL: u8 = 9;
+/// MIDI controllers for the reverb and chorus send of a channel.
+const CC_REVERB: u8 = 91;
+const CC_CHORUS: u8 = 93;
+/// What a channel sends before the song says otherwise (rustysynth's reset).
+const DEFAULT_REVERB_SEND: u8 = 40;
+const DEFAULT_CHORUS_SEND: u8 = 0;
+/// Largest reverb / chorus amount, in percent of what the song asks for.
+pub const MAX_FX_PERCENT: u8 = 200;
+
+/// The drum kits (bank 128 presets) a SoundFont offers, as `(program, name)`,
+/// sorted by program.
+pub fn drum_kits(sound_font: &SoundFont) -> Vec<(u8, String)> {
+    let mut kits: Vec<(u8, String)> = sound_font
+        .get_presets()
+        .iter()
+        .filter(|preset| preset.get_bank_number() == 128)
+        .filter_map(|preset| {
+            let program = u8::try_from(preset.get_patch_number()).ok()?;
+            (program < 128).then(|| (program, preset.get_name().trim().to_owned()))
+        })
+        .collect();
+    kits.sort_by_key(|(program, _)| *program);
+    kits.dedup_by_key(|(program, _)| *program);
+    kits
+}
 
 /// Errors raised while preparing a SoundFont-backed MIDI source.
 #[derive(Debug)]
@@ -70,6 +95,11 @@ pub struct LiveControls {
     speed: AtomicU64,
     /// `f64` bits: seconds of the song, on the file's tempo map, rendered so far.
     song_seconds: AtomicU64,
+    /// Reverb and chorus as a percent of what the song sends (100 = as written).
+    reverb: AtomicU8,
+    chorus: AtomicU8,
+    /// Drum-kit program for channel 10, or -1 for the song's own.
+    drum_kit: AtomicI16,
 }
 
 impl Default for LiveControls {
@@ -79,6 +109,9 @@ impl Default for LiveControls {
             semitones: AtomicI8::new(0),
             speed: AtomicU64::new(1.0_f64.to_bits()),
             song_seconds: AtomicU64::new(0.0_f64.to_bits()),
+            reverb: AtomicU8::new(100),
+            chorus: AtomicU8::new(100),
+            drum_kit: AtomicI16::new(-1),
         }
     }
 }
@@ -93,6 +126,17 @@ impl LiveControls {
         self.muted.store(mask, Ordering::Relaxed);
         self.semitones
             .store(semitones.clamp(-12, 12) as i8, Ordering::Relaxed);
+    }
+
+    /// Sets the reverb and chorus amounts (percent of what the song sends,
+    /// clamped to [`MAX_FX_PERCENT`]) and the drum kit (`None` for the song's).
+    pub fn set_fx(&self, reverb_percent: u8, chorus_percent: u8, drum_kit: Option<u8>) {
+        self.reverb
+            .store(reverb_percent.min(MAX_FX_PERCENT), Ordering::Relaxed);
+        self.chorus
+            .store(chorus_percent.min(MAX_FX_PERCENT), Ordering::Relaxed);
+        let kit = drum_kit.filter(|kit| *kit < 128).map_or(-1, i16::from);
+        self.drum_kit.store(kit, Ordering::Relaxed);
     }
 
     /// Sets the playback speed, clamped to [`MIN_SPEED`]`..=`[`MAX_SPEED`].
@@ -149,6 +193,82 @@ fn filtered(event: Event, muted: u16, semitones: i8) -> Option<Event> {
         event.data1 = (i16::from(event.data1) + i16::from(semitones)).clamp(0, 127) as u8;
     }
     Some(event)
+}
+
+/// Reverb, chorus and drum-kit state of one song: what the song asked for
+/// and what the listener set on top.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Fx {
+    reverb_percent: u8,
+    chorus_percent: u8,
+    /// -1 for the song's own kit.
+    drum_kit: i16,
+    song_reverb: [u8; 16],
+    song_chorus: [u8; 16],
+    song_drum_program: u8,
+}
+
+impl Default for Fx {
+    fn default() -> Self {
+        Self {
+            reverb_percent: 100,
+            chorus_percent: 100,
+            drum_kit: -1,
+            song_reverb: [DEFAULT_REVERB_SEND; 16],
+            song_chorus: [DEFAULT_CHORUS_SEND; 16],
+            song_drum_program: 0,
+        }
+    }
+}
+
+fn scaled(value: u8, percent: u8) -> u8 {
+    (u16::from(value) * u16::from(percent) / 100).min(127) as u8
+}
+
+impl Fx {
+    /// Records what the song sends and rewrites it with the listener's settings.
+    fn apply(&mut self, mut event: Event) -> Event {
+        let channel = usize::from(event.channel & 0x0F);
+        match event.command {
+            0xB0 if event.data1 == CC_REVERB => {
+                self.song_reverb[channel] = event.data2;
+                event.data2 = scaled(event.data2, self.reverb_percent);
+            }
+            0xB0 if event.data1 == CC_CHORUS => {
+                self.song_chorus[channel] = event.data2;
+                event.data2 = scaled(event.data2, self.chorus_percent);
+            }
+            0xC0 if event.channel == DRUM_CHANNEL => {
+                self.song_drum_program = event.data1;
+                if let Ok(kit) = u8::try_from(self.drum_kit) {
+                    event.data1 = kit;
+                }
+            }
+            _ => {}
+        }
+        event
+    }
+
+    /// The messages that bring every channel to new settings, without allocating.
+    fn changes(&mut self, reverb: u8, chorus: u8, kit: i16, mut send: impl FnMut(u8, u8, u8, u8)) {
+        if reverb != self.reverb_percent {
+            self.reverb_percent = reverb;
+            for channel in 0..16_u8 {
+                send(channel, 0xB0, CC_REVERB, scaled(self.song_reverb[usize::from(channel)], reverb));
+            }
+        }
+        if chorus != self.chorus_percent {
+            self.chorus_percent = chorus;
+            for channel in 0..16_u8 {
+                send(channel, 0xB0, CC_CHORUS, scaled(self.song_chorus[usize::from(channel)], chorus));
+            }
+        }
+        if kit != self.drum_kit {
+            self.drum_kit = kit;
+            let program = u8::try_from(kit).unwrap_or(self.song_drum_program);
+            send(DRUM_CHANNEL, 0xC0, program, 0);
+        }
+    }
 }
 
 /// Walks the event list one synthesizer block at a time, at a speed that may
@@ -288,6 +408,7 @@ pub struct SoundFontSynth {
     controls: Arc<LiveControls>,
     muted: u16,
     semitones: i8,
+    fx: Fx,
     left: Vec<f32>,
     right: Vec<f32>,
     max_block_frames: usize,
@@ -348,6 +469,7 @@ impl SoundFontSynth {
             controls: Arc::default(),
             muted: 0,
             semitones: 0,
+            fx: Fx::default(),
             left: vec![0.0; max_block_frames],
             right: vec![0.0; max_block_frames],
             max_block_frames,
@@ -413,9 +535,23 @@ impl SoundFontSynth {
                 self.muted = muted;
                 self.semitones = semitones;
                 self.speed = self.controls.speed();
+                self.fx.changes(
+                    self.controls.reverb.load(Ordering::Relaxed),
+                    self.controls.chorus.load(Ordering::Relaxed),
+                    self.controls.drum_kit.load(Ordering::Relaxed),
+                    |channel, command, data1, data2| {
+                        synthesizer.process_midi_message(
+                            i32::from(channel),
+                            i32::from(command),
+                            i32::from(data1),
+                            i32::from(data2),
+                        );
+                    },
+                );
 
+                let fx = &mut self.fx;
                 self.cursor.block(&self.events, block_seconds, self.speed, |event| {
-                    if let Some(event) = filtered(event, muted, semitones) {
+                    if let Some(event) = filtered(event, muted, semitones).map(|event| fx.apply(event)) {
                         synthesizer.process_midi_message(
                             i32::from(event.channel),
                             i32::from(event.command),
@@ -533,6 +669,48 @@ mod tests {
         assert!(filtered(event(8, 0x80, 60, 0), muted, 0).is_some());
         assert!(filtered(event(8, 0xB0, 7, 90), muted, 0).is_some());
         assert!(filtered(event(7, 0x90, 60, 100), muted, 0).is_some());
+    }
+
+    #[test]
+    fn reverb_and_chorus_sends_are_scaled_and_remembered() {
+        let mut fx = Fx {
+            reverb_percent: 150,
+            chorus_percent: 0,
+            ..Fx::default()
+        };
+        assert_eq!(fx.apply(event(2, 0xB0, CC_REVERB, 60)).data2, 90);
+        assert_eq!(fx.apply(event(2, 0xB0, CC_CHORUS, 50)).data2, 0);
+        assert_eq!(fx.apply(event(3, 0xB0, CC_REVERB, 120)).data2, 127);
+        assert_eq!(fx.apply(event(2, 0xB0, 7, 90)).data2, 90, "volume untouched");
+        assert_eq!(fx.song_reverb[2], 60);
+        assert_eq!(fx.song_chorus[2], 50);
+    }
+
+    #[test]
+    fn the_chosen_drum_kit_replaces_the_songs_and_falls_back_to_it() {
+        let mut fx = Fx {
+            drum_kit: 25,
+            ..Fx::default()
+        };
+        assert_eq!(fx.apply(event(9, 0xC0, 0, 0)).data1, 25);
+        assert_eq!(fx.apply(event(3, 0xC0, 5, 0)).data1, 5, "other channels keep their program");
+        let mut sent = Vec::new();
+        fx.changes(100, 100, -1, |channel, command, data1, _| sent.push((channel, command, data1)));
+        assert_eq!(sent, vec![(9, 0xC0, 0)], "back to the song kit");
+    }
+
+    #[test]
+    fn changing_an_amount_resends_every_channel_from_the_song_value() {
+        let mut fx = Fx::default();
+        fx.apply(event(4, 0xB0, CC_REVERB, 80));
+        let mut sent = Vec::new();
+        fx.changes(50, 100, -1, |channel, command, data1, data2| sent.push((channel, command, data1, data2)));
+        assert_eq!(sent.len(), 16);
+        assert!(sent.contains(&(4, 0xB0, CC_REVERB, 40)));
+        assert!(sent.contains(&(0, 0xB0, CC_REVERB, DEFAULT_REVERB_SEND / 2)));
+        let mut again = 0;
+        fx.changes(50, 100, -1, |_, _, _, _| again += 1);
+        assert_eq!(again, 0, "nothing to resend when nothing changed");
     }
 
     #[test]
@@ -895,5 +1073,31 @@ mod tests {
         assert!(plain.iter().any(|sample| *sample != 0.0));
         assert_ne!(render(5, &[]), plain);
         assert!(render(0, &[0]).iter().all(|sample| sample.abs() < 1e-4));
+    }
+
+    #[test]
+    fn reverb_amount_changes_the_sound_when_test_soundfont_is_provided() {
+        let Ok(path) = env::var("KUMA_TEST_SF2_PATH") else {
+            eprintln!("skipping reverb test: KUMA_TEST_SF2_PATH is not set");
+            return;
+        };
+        let font = load_sound_font(&fs::read(path).expect("readable")).expect("parses");
+        let song = load(&fixture()).expect("fixture loads");
+        let render = |reverb: u8| {
+            let mut synth = SoundFontSynth::with_sound_font(&font, &song, 48_000, 512)
+                .expect("synth builds");
+            synth.controls().set_fx(reverb, 100, None);
+            let mut out = vec![0.0; 512 * 2];
+            let mut energy = 0.0_f64;
+            for _ in 0..200 {
+                synth.render(&mut out, 512);
+                energy += out.iter().map(|s| f64::from(*s) * f64::from(*s)).sum::<f64>();
+            }
+            energy
+        };
+        let dry = render(0);
+        let wet = render(200);
+        assert!(dry > 0.0);
+        assert!((wet - dry).abs() / dry > 0.01, "reverb 0% and 200% sounded the same ({dry} vs {wet})");
     }
 }

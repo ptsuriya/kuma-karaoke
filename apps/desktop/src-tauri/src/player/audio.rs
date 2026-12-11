@@ -117,6 +117,26 @@ pub struct Player {
     pub(crate) device_failed: Arc<AtomicBool>,
     /// Per-song loudness measurements, shared with the measuring threads.
     pub(crate) loudness: Arc<Mutex<LoudnessCache>>,
+    /// Reverb %, chorus % and drum kit, applied to every song as it loads.
+    pub(crate) fx: Mutex<SynthFx>,
+}
+
+/// The listener's MIDI sound settings (G6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SynthFx {
+    pub(crate) reverb: u8,
+    pub(crate) chorus: u8,
+    pub(crate) drum_kit: Option<u8>,
+}
+
+impl Default for SynthFx {
+    fn default() -> Self {
+        Self {
+            reverb: 100,
+            chorus: 100,
+            drum_kit: None,
+        }
+    }
 }
 
 impl Player {
@@ -156,6 +176,9 @@ impl Player {
         controls: Arc<LiveControls>,
         key: String,
     ) {
+        if let Ok(fx) = self.fx.lock() {
+            controls.set_fx(fx.reverb, fx.chorus, fx.drum_kit);
+        }
         if let Ok(mut live) = self.live.lock() {
             live.push_back((generation, controls, key));
             // Far more than the two decks, so re-preparing the next song many
@@ -212,6 +235,7 @@ impl Default for Player {
             app,
             device_failed,
             loudness: Arc::default(),
+            fx: Mutex::default(),
         }
     }
 }

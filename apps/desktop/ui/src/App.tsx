@@ -9,9 +9,12 @@ import { TvOverlay } from "./components/TvOverlay";
 import { Icon } from "./components/Icon";
 import { guestJoinUrl } from "./sync/config";
 import {
+  DEFAULT_SYNTH_FX,
   MixerPanel,
+  type DrumKit,
   type MixerChannel,
   type MixerSource,
+  type SynthFx,
 } from "./components/MixerPanel";
 import { FLAT_EQ, isFlat, readEqGains, type EqGains } from "./eq";
 import { QueuePanel } from "./components/QueuePanel";
@@ -86,6 +89,24 @@ type PlayOptions = {
 };
 type DeckSwitched = { generation: number; now_playing: PlaybackInfo };
 
+function readSynthFx(): SynthFx {
+  try {
+    const value = JSON.parse(localStorage.getItem("mixer.synthFx") ?? "null") as Partial<SynthFx> | null;
+    const percent = (candidate: unknown) =>
+      typeof candidate === "number" && Number.isFinite(candidate)
+        ? Math.max(0, Math.min(200, Math.round(candidate)))
+        : 100;
+    const kit = value?.drumKit;
+    return {
+      reverb: percent(value?.reverb),
+      chorus: percent(value?.chorus),
+      drumKit: typeof kit === "number" && kit >= 0 && kit < 128 ? kit : null,
+    };
+  } catch {
+    return DEFAULT_SYNTH_FX;
+  }
+}
+
 function readEq(name: string): EqGains {
   try {
     return readEqGains(JSON.parse(localStorage.getItem(name) ?? "null"));
@@ -104,6 +125,32 @@ function useStored(name: string, fallback = "") {
 function App() {
   const [root, setRoot] = useStored("ncnRoot");
   const [soundfont, setSoundfont] = useStored("soundfont");
+  const [soundfontChoices, setSoundfontChoices] = useState<string[]>([]);
+  const [drumKits, setDrumKits] = useState<DrumKit[]>([]);
+  const [synthFx, setSynthFx] = useState<SynthFx>(readSynthFx);
+  // Reading a SoundFont takes a moment, so wait until the path stops changing.
+  useEffect(() => {
+    if (!/\.sf2$/i.test(soundfont.trim())) {
+      setSoundfontChoices([]);
+      setDrumKits([]);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void invoke<string[]>("list_soundfonts", { soundfont })
+        .then(setSoundfontChoices)
+        .catch(() => setSoundfontChoices([]));
+      void invoke<DrumKit[]>("list_drum_kits", { soundfont })
+        .then(setDrumKits)
+        .catch(() => setDrumKits([]));
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [soundfont]);
+  useEffect(() => {
+    localStorage.setItem("mixer.synthFx", JSON.stringify(synthFx));
+    void invoke("set_synth_fx", { reverb: synthFx.reverb, chorus: synthFx.chorus, drumKit: synthFx.drumKit }).catch(
+      (error) => setMessage(`ตั้งค่าเสียงดนตรีไม่ได้: ${error}`),
+    );
+  }, [synthFx]);
   const [ytKey, setYtKey] = useStored("youtubeKey");
   const [banner, setBanner] = useStored("stage.banner", "สวัสดีปีใหม่ 2570");
   const [sidebar, setSidebar] = useStored("layout.sidebar", "open");
@@ -1190,6 +1237,9 @@ function App() {
     !isFlat(midiEq) ||
     !isFlat(youtubeEq) ||
     vocalCut > 0 ||
+    synthFx.reverb !== 100 ||
+    synthFx.chorus !== 100 ||
+    synthFx.drumKit !== null ||
     muteGuide ||
     mutedChannels.length > 0;
   const transitionStatus =
@@ -1418,6 +1468,9 @@ function App() {
           onMuteGuideChange={setMuteGuide}
           loudness={loudness}
           onLoudnessChange={setLoudness}
+          synthFx={synthFx}
+          drumKits={drumKits}
+          onSynthFxChange={setSynthFx}
         />
 
         <SettingsPanel
@@ -1426,6 +1479,14 @@ function App() {
           setRoot={setRoot}
           soundfont={soundfont}
           setSoundfont={setSoundfont}
+          soundfontChoices={soundfontChoices}
+          onPickSoundfont={(path) => {
+            setSoundfont(path);
+            setMessage("กำลังเตรียม SoundFont...");
+            void invoke("prepare_soundfont", { soundfont: path })
+              .then(() => setMessage("เปลี่ยนชุดเสียงแล้ว เพลงถัดไปจะใช้ชุดนี้"))
+              .catch((error) => setMessage(`โหลด SoundFont ไม่ได้: ${error}`));
+          }}
           songCount={songs.length}
           onLoad={() => void load()}
           ytKey={ytKey}

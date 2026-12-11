@@ -23,6 +23,9 @@ fn main() {
             "set_paused",
             "set_volume",
             "set_loudness",
+            "set_synth_fx",
+            "list_drum_kits",
+            "list_soundfonts",
         ])),
     )
     .expect("failed to run tauri-build");

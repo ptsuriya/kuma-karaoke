@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-list-drum-kits"
+description = "Enables the list_drum_kits command without any pre-configured scope."
+commands.allow = ["list_drum_kits"]
+
+[[permission]]
+identifier = "deny-list-drum-kits"
+description = "Denies the list_drum_kits command without any pre-configured scope."
+commands.deny = ["list_drum_kits"]

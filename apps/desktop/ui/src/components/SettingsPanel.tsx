@@ -23,12 +23,20 @@ const SHORTCUTS: Array<[string, string]> = [
   ["/", "ไปที่ช่องค้นหา"],
 ];
 
+/** A SoundFont's file name without its folder or extension. */
+function fontName(path: string) {
+  return (path.split(/[\\/]/).pop() ?? path).replace(/\.sf2$/i, "");
+}
+
 export function SettingsPanel(props: {
   hidden: boolean;
   root: string;
   setRoot: (value: string) => void;
   soundfont: string;
   setSoundfont: (value: string) => void;
+  /** The other `.sf2` files in the SoundFont's folder. */
+  soundfontChoices: string[];
+  onPickSoundfont: (path: string) => void;
   songCount: number;
   onLoad: () => void;
   ytKey: string;
@@ -60,6 +68,20 @@ export function SettingsPanel(props: {
           โฟลเดอร์ NCN
           <input value={props.root} onChange={(event) => props.setRoot(event.target.value)} spellCheck={false} />
         </label>
+        {props.soundfontChoices.length > 1 && (
+          <label>
+            เสียงดนตรี (SoundFont)
+            <select value={props.soundfont} onChange={(event) => props.onPickSoundfont(event.target.value)}>
+              {!props.soundfontChoices.includes(props.soundfont) && <option value={props.soundfont}>{fontName(props.soundfont)}</option>}
+              {props.soundfontChoices.map((path) => (
+                <option key={path} value={path}>
+                  {fontName(path)}
+                </option>
+              ))}
+            </select>
+            <small className="set-note">เพลงถัดไปจะใช้ชุดเสียงที่เลือก เพลงที่เล่นอยู่ใช้ชุดเดิมจนจบ</small>
+          </label>
+        )}
         <label>
           ไฟล์ SoundFont (.sf2)
           <input

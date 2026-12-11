@@ -922,3 +922,15 @@ kbd {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* MIDI reverb, chorus and drum kit (G6). */
+.fx-section { display: grid; gap: 6px; margin-bottom: 14px; padding: 10px 12px; border: var(--edge); border-radius: 22px; background: var(--white); box-shadow: var(--shadow); }
+.fx-row { display: grid; grid-template-columns: minmax(96px, 0.9fr) minmax(90px, 1.4fr) 56px; align-items: center; gap: 8px; min-height: 48px; }
+.fx-kit { grid-template-columns: minmax(96px, 0.9fr) minmax(0, 1.4fr); }
+.fx-kit select { min-height: 40px; }
+.fx-label { display: grid; min-width: 0; }
+.fx-label strong { color: var(--bark); font-size: 15px; font-weight: 700; line-height: 1.3; }
+.fx-label small { color: var(--clay); font-size: 12px; line-height: 1.3; }
+.fx-value { min-height: 36px; padding: 0; border: 0; background: transparent; box-shadow: none; color: var(--clay); font-size: 14px; font-variant-numeric: tabular-nums; justify-content: flex-end; }
+.fx-value:hover:not(:disabled) { transform: none; box-shadow: none; color: var(--bark); }
+.fx-value.changed { color: var(--amber-deep); font-weight: 700; }

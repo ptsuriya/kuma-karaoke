@@ -476,3 +476,172 @@ pub fn position(player: tauri::State<'_, Player>) -> Option<Position> {
         finished: current.finished.load(Ordering::Relaxed),
     })
 }
+
+/// Sets the MIDI reverb and chorus (percent of what each song sends) and the
+/// drum kit (`None` for the song's own), for the songs playing and every
+/// song after them.
+#[tauri::command]
+pub fn set_synth_fx(
+    player: tauri::State<'_, Player>,
+    reverb: u8,
+    chorus: u8,
+    drum_kit: Option<u8>,
+) -> Result<(), String> {
+    let fx = audio::SynthFx {
+        reverb: reverb.min(kuma_synth::MAX_FX_PERCENT),
+        chorus: chorus.min(kuma_synth::MAX_FX_PERCENT),
+        drum_kit: drum_kit.filter(|kit| *kit < 128),
+    };
+    *player.fx.lock().map_err(|e| e.to_string())? = fx;
+    for (_, controls, _) in player.live.lock().map_err(|e| e.to_string())?.iter() {
+        controls.set_fx(fx.reverb, fx.chorus, fx.drum_kit);
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct DrumKit {
+    pub program: u8,
+    pub name: String,
+}
+
+/// The drum kits the SoundFont offers (its bank 128 presets).
+#[tauri::command(async)]
+pub fn list_drum_kits(
+    player: tauri::State<'_, Player>,
+    soundfont: String,
+) -> Result<Vec<DrumKit>, String> {
+    let font = player.sound_font(&soundfont)?;
+    // rustysynth reads preset names as ASCII; Thai SoundFonts name kits in
+    // Windows-874, so read the raw names from the file when we can.
+    let thai = raw_drum_kit_names(Path::new(&soundfont)).unwrap_or_default();
+    Ok(kuma_synth::drum_kits(&font)
+        .into_iter()
+        .map(|(program, name)| DrumKit {
+            program,
+            name: thai.get(&program).cloned().unwrap_or(name),
+        })
+        .collect())
+}
+
+/// Bank 128 preset names from an SF2 file's `phdr` chunk, decoded as
+/// Windows-874. Seeks past the sample data, so only the headers are read.
+fn raw_drum_kit_names(path: &Path) -> std::io::Result<std::collections::HashMap<u8, String>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path)?;
+    let mut header = [0_u8; 12];
+    file.read_exact(&mut header)?;
+    if &header[0..4] != b"RIFF" || &header[8..12] != b"sfbk" {
+        return Ok(Default::default());
+    }
+    let mut names = std::collections::HashMap::new();
+    let mut chunk = [0_u8; 8];
+    // Top-level LIST chunks: INFO, sdta, pdta.
+    while file.read_exact(&mut chunk).is_ok() {
+        let size = u64::from(u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]));
+        let mut kind = [0_u8; 4];
+        if &chunk[0..4] != b"LIST" || file.read_exact(&mut kind).is_err() {
+            file.seek(SeekFrom::Current(((size + 1) & !1) as i64))?;
+            continue;
+        }
+        if &kind != b"pdta" {
+            file.seek(SeekFrom::Current(((size - 4 + 1) & !1) as i64))?;
+            continue;
+        }
+        let end = file.stream_position()? + size - 4;
+        while file.stream_position()? + 8 <= end {
+            file.read_exact(&mut chunk)?;
+            let sub = u64::from(u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]));
+            if &chunk[0..4] != b"phdr" {
+                file.seek(SeekFrom::Current(((sub + 1) & !1) as i64))?;
+                continue;
+            }
+            let mut records = vec![0_u8; usize::try_from(sub).unwrap_or(0).min(1 << 20)];
+            file.read_exact(&mut records)?;
+            for record in records.chunks_exact(38) {
+                let program = u16::from_le_bytes([record[20], record[21]]);
+                let bank = u16::from_le_bytes([record[22], record[23]]);
+                let Ok(program) = u8::try_from(program) else { continue };
+                if bank != 128 || program >= 128 {
+                    continue;
+                }
+                let raw = &record[..20];
+                let raw = &raw[..raw.iter().position(|b| *b == 0).unwrap_or(raw.len())];
+                let name = encoding_rs::WINDOWS_874.decode_without_bom_handling(raw).0.trim().to_owned();
+                if !name.is_empty() {
+                    names.entry(program).or_insert(name);
+                }
+            }
+            return Ok(names);
+        }
+        break;
+    }
+    Ok(names)
+}
+
+/// The `.sf2` files next to `soundfont`, so the settings can offer them.
+#[tauri::command]
+pub fn list_soundfonts(soundfont: String) -> Result<Vec<String>, String> {
+    let path = PathBuf::from(soundfont);
+    let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) else {
+        return Ok(Vec::new());
+    };
+    let mut fonts: Vec<String> = std::fs::read_dir(dir)
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|file| {
+            file.extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("sf2"))
+                && !file
+                    .file_name()
+                    .is_some_and(|name| name.to_string_lossy().starts_with("._"))
+        })
+        .map(|file| file.to_string_lossy().into_owned())
+        .collect();
+    fonts.sort();
+    Ok(fonts)
+}
+
+#[cfg(test)]
+mod drum_kit_name_tests {
+    use super::raw_drum_kit_names;
+
+    fn record(name: &[u8], program: u16, bank: u16) -> Vec<u8> {
+        let mut record = vec![0_u8; 38];
+        record[..name.len()].copy_from_slice(name);
+        record[20..22].copy_from_slice(&program.to_le_bytes());
+        record[22..24].copy_from_slice(&bank.to_le_bytes());
+        record
+    }
+
+    fn list(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut chunk = b"LIST".to_vec();
+        chunk.extend_from_slice(&u32::try_from(body.len() + 4).unwrap().to_le_bytes());
+        chunk.extend_from_slice(kind);
+        chunk.extend_from_slice(body);
+        chunk
+    }
+
+    #[test]
+    fn thai_kit_names_are_decoded_and_melodic_presets_skipped() {
+        // "กลอง" in Windows-874.
+        let thai = [0xA1, 0xC5, 0xCD, 0xA7];
+        let mut phdr = b"phdr".to_vec();
+        let records = [record(b"Piano", 0, 0), record(&thai, 40, 128), record(b"Jazz", 32, 128)].concat();
+        phdr.extend_from_slice(&u32::try_from(records.len()).unwrap().to_le_bytes());
+        phdr.extend_from_slice(&records);
+        let body = [list(b"INFO", &[]), list(b"sdta", &[0; 6]), list(b"pdta", &phdr)].concat();
+        let mut file = b"RIFF".to_vec();
+        file.extend_from_slice(&u32::try_from(body.len() + 4).unwrap().to_le_bytes());
+        file.extend_from_slice(b"sfbk");
+        file.extend_from_slice(&body);
+        let path = std::env::temp_dir().join(format!("kuma-kits-{}.sf2", std::process::id()));
+        std::fs::write(&path, file).unwrap();
+        let names = raw_drum_kit_names(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_eq!(names.get(&40).map(String::as_str), Some("กลอง"));
+        assert_eq!(names.get(&32).map(String::as_str), Some("Jazz"));
+        assert!(!names.contains_key(&0));
+    }
+}

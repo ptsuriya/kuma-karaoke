@@ -17,6 +17,11 @@ export type { EqGains } from "../eq";
 
 export type MixerSource = "midi" | "youtube";
 
+/** MIDI reverb and chorus in percent of what the song sends, and the drum kit (`null` = the song's). */
+export type SynthFx = { reverb: number; chorus: number; drumKit: number | null };
+export const DEFAULT_SYNTH_FX: SynthFx = { reverb: 100, chorus: 100, drumKit: null };
+export type DrumKit = { program: number; name: string };
+
 export type MixerChannel = {
   channel: number;
   note_count: number;
@@ -214,6 +219,75 @@ function EqFaders(props: {
   );
 }
 
+/** Reverb, chorus and drum kit of the MIDI synth (G6). */
+function SynthFxSection(props: { value: SynthFx; kits: DrumKit[]; onChange: (value: SynthFx) => void }) {
+  const { value, kits, onChange } = props;
+  const amount = (label: string, hint: string, key: "reverb" | "chorus") => (
+    <label className="fx-row" title={hint}>
+      <span className="fx-label">
+        <strong>{label}</strong>
+        <small>{hint}</small>
+      </span>
+      <input
+        className="mixer-range vocal-range"
+        type="range"
+        min={0}
+        max={200}
+        step={10}
+        value={value[key]}
+        aria-valuetext={`${value[key]} เปอร์เซ็นต์`}
+        style={{ "--mixer-value": `${value[key] / 2}%` } as CSSProperties}
+        onChange={(event) => onChange({ ...value, [key]: Number(event.target.value) })}
+        onDoubleClick={() => onChange({ ...value, [key]: 100 })}
+      />
+      <button
+        type="button"
+        className={`fx-value${value[key] === 100 ? "" : " changed"}`}
+        title="แตะเพื่อกลับเป็นตามเพลง (100%)"
+        onClick={() => onChange({ ...value, [key]: 100 })}
+      >
+        {value[key]}%
+      </button>
+    </label>
+  );
+  return (
+    <div className="fx-section">
+      <div className="mixer-section-heading">
+        <strong>เสียงดนตรี MIDI</strong>
+        <button
+          type="button"
+          disabled={value.reverb === 100 && value.chorus === 100 && value.drumKit === null}
+          onClick={() => onChange(DEFAULT_SYNTH_FX)}
+        >
+          ตามเพลง
+        </button>
+      </div>
+      {amount("เสียงก้อง", "ความก้องเหมือนเล่นในห้องโถง", "reverb")}
+      {amount("คอรัส", "ความกว้าง ความฉ่ำของเครื่องดนตรี", "chorus")}
+      <label className="fx-row fx-kit">
+        <span className="fx-label">
+          <strong>ชุดกลอง</strong>
+          <small>{kits.length > 0 ? `มี ${kits.length} ชุดใน SoundFont นี้` : "SoundFont นี้ไม่มีชุดกลองให้เลือก"}</small>
+        </span>
+        <select
+          value={value.drumKit === null ? "" : String(value.drumKit)}
+          disabled={kits.length === 0}
+          onChange={(event) =>
+            onChange({ ...value, drumKit: event.target.value === "" ? null : Number(event.target.value) })
+          }
+        >
+          <option value="">ตามเพลง</option>
+          {kits.map((kit) => (
+            <option key={kit.program} value={kit.program}>
+              {kit.name || `ชุดที่ ${kit.program + 1}`}
+            </option>
+          ))}
+        </select>
+      </label>
+    </div>
+  );
+}
+
 function PresetChips(props: { value: EqGains; onApply: (value: EqGains) => void }) {
   return (
     <div className="mixer-presets" aria-label="พรีเซ็ตอีควอไลเซอร์">
@@ -403,6 +477,9 @@ export type MixerPanelProps = {
   onMuteGuideChange: (value: boolean) => void;
   loudness: boolean;
   onLoudnessChange: (value: boolean) => void;
+  synthFx: SynthFx;
+  drumKits: DrumKit[];
+  onSynthFxChange: (value: SynthFx) => void;
 };
 
 function MixerPanelImpl(props: MixerPanelProps) {
@@ -518,6 +595,7 @@ function MixerPanelImpl(props: MixerPanelProps) {
         </div>
       ) : (
         <div className="mixer-divider mixer-channel-section">
+          <SynthFxSection value={props.synthFx} kits={props.drumKits} onChange={props.onSynthFxChange} />
           <h2>ช่องเสียง MIDI</h2>
           {(props.channels === null || hasMelody) && (
             <button
@@ -560,5 +638,7 @@ export const MixerPanel = memo(MixerPanelImpl, (prev, next) =>
   prev.channels === next.channels &&
   prev.mutedChannels === next.mutedChannels &&
   prev.muteGuide === next.muteGuide &&
-  prev.loudness === next.loudness,
+  prev.loudness === next.loudness &&
+  prev.synthFx === next.synthFx &&
+  prev.drumKits === next.drumKits,
 );

@@ -28,6 +28,9 @@
     "allow-set-paused",
     "allow-set-volume",
     "allow-set-loudness",
+    "allow-set-synth-fx",
+    "allow-list-drum-kits",
+    "allow-list-soundfonts",
     {
       "identifier": "http:default",
       "allow": [

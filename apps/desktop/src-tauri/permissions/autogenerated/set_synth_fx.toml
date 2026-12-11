@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-synth-fx"
+description = "Enables the set_synth_fx command without any pre-configured scope."
+commands.allow = ["set_synth_fx"]
+
+[[permission]]
+identifier = "deny-set-synth-fx"
+description = "Denies the set_synth_fx command without any pre-configured scope."
+commands.deny = ["set_synth_fx"]

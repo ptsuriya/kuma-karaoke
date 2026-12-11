@@ -259,7 +259,18 @@ mockIPC(
       case "set_transition":
       case "set_eq":
       case "set_volume":
+      case "set_synth_fx":
         return null;
+      case "list_drum_kits":
+        return [
+          { program: 0, name: "Standard" },
+          { program: 8, name: "Room" },
+          { program: 16, name: "Power" },
+          { program: 25, name: "TR-808" },
+          { program: 32, name: "Jazz" },
+        ];
+      case "list_soundfonts":
+        return ["C:/sf/LIVE.sf2", "C:/sf/BES-ROOM.sf2"];
       default:
         console.debug("[mock-tauri] unhandled", cmd, payload);
         return null;
