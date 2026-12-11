@@ -8,13 +8,13 @@
   const SOURCE_IN = "kuma-yt-embed-cmd";
   const SOURCE_OUT = "kuma-yt-embed-status";
   const LOW_HZ = 180, HIGH_HZ = 5500;
-  const EQ_BANDS = [
-    { key: "low", type: "lowshelf", hz: 90 },
-    { key: "lowMid", type: "peaking", hz: 250, q: 1 },
-    { key: "mid", type: "peaking", hz: 1000, q: 0.9 },
-    { key: "highMid", type: "peaking", hz: 3000, q: 1 },
-    { key: "high", type: "highshelf", hz: 8000 },
-  ];
+  // The same 10 octave bands as the MIDI engine (crates/kuma-audio/src/eq.rs, ui/src/eq.ts).
+  const EQ_MAX_DB = 12;
+  const EQ_BANDS = [31.5, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000].map((hz, index, all) => ({
+    hz,
+    type: index === 0 ? "lowshelf" : index === all.length - 1 ? "highshelf" : "peaking",
+    q: 1.41,
+  }));
   let ctx = null, source = null, sourceEl = null, killer = null, eq = null, limiter = null;
   let semitones = 0, stretch = null, stretchRequest = null;
   // AI vocal removal. The network runs in the app's page; this frame only cuts the audio into chunks and plays what
@@ -251,7 +251,7 @@
     else releaseVideo();
   }
 
-  let vocalCut = 0, eqGains = { low: 0, lowMid: 0, mid: 0, highMid: 0, high: 0 }, adPlaying = false;
+  let vocalCut = 0, eqGains = EQ_BANDS.map(() => 0), adPlaying = false;
 
   function post(type, extra = {}) {
     window.parent.postMessage({ source: SOURCE_OUT, type, ...extra }, "*");
@@ -312,24 +312,25 @@
   function buildEq() {
     const trim = ctx.createGain();
     let previous = trim;
-    const filters = {};
+    const filters = [];
     for (const band of EQ_BANDS) {
       const filter = ctx.createBiquadFilter();
       filter.type = band.type; filter.frequency.value = band.hz;
-      if (band.q) filter.Q.value = band.q;
-      previous.connect(filter); filters[band.key] = filter; previous = filter;
+      // Web Audio shelves ignore Q; peaking bands are one octave wide.
+      if (band.type === "peaking") filter.Q.value = band.q;
+      previous.connect(filter); filters.push(filter); previous = filter;
     }
     return { trim, filters, input: trim, out: previous };
   }
 
   function applyEq() {
-    for (const band of EQ_BANDS) eq.filters[band.key].gain.value = eqGains[band.key];
-    const boost = Math.max(0, ...EQ_BANDS.map((b) => eqGains[b.key]));
+    eqGains.forEach((gain, index) => { eq.filters[index].gain.value = gain; });
+    const boost = Math.max(0, ...eqGains);
     eq.trim.gain.value = 10 ** (-Math.max(0, boost - 4) / 20);
   }
 
   function toning() {
-    return EQ_BANDS.some((b) => eqGains[b.key] !== 0);
+    return eqGains.some((gain) => gain !== 0);
   }
 
   function buildLimiter() {
@@ -440,8 +441,9 @@
       return apply();
     }
     if (data.type === "eq") {
-      const clamp = (v) => Math.max(-8, Math.min(8, Number.isFinite(v) ? v : 0));
-      eqGains = { low: clamp(data.low), lowMid: clamp(data.lowMid), mid: clamp(data.mid), highMid: clamp(data.highMid), high: clamp(data.high) };
+      const clamp = (v) => Math.max(-EQ_MAX_DB, Math.min(EQ_MAX_DB, Number.isFinite(v) ? v : 0));
+      const gains = Array.isArray(data.gains) ? data.gains : [];
+      eqGains = EQ_BANDS.map((_, index) => clamp(gains[index]));
       return apply();
     }
   });

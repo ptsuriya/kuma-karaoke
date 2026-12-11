@@ -10,14 +10,15 @@ import { Icon } from "./components/Icon";
 import { guestJoinUrl } from "./sync/config";
 import {
   MixerPanel,
-  type EqGains,
   type MixerChannel,
   type MixerSource,
 } from "./components/MixerPanel";
+import { FLAT_EQ, isFlat, readEqGains, type EqGains } from "./eq";
 import { QueuePanel } from "./components/QueuePanel";
 import { SongSearch } from "./components/SongSearch";
 import {
   midiPitch,
+  sameQueueSong,
   songTempo,
   TEMPO_MAX,
   TEMPO_MIN,
@@ -85,29 +86,12 @@ type PlayOptions = {
 };
 type DeckSwitched = { generation: number; now_playing: PlaybackInfo };
 
-const EMPTY_EQ: EqGains = { low: 0, lowMid: 0, mid: 0, highMid: 0, high: 0 };
-
 function readEq(name: string): EqGains {
   try {
-    const value = JSON.parse(localStorage.getItem(name) ?? "null") as Partial<EqGains> | null;
-    const gain = (candidate: number | undefined) =>
-      typeof candidate === "number" && Number.isFinite(candidate)
-        ? Math.max(-8, Math.min(8, candidate))
-        : 0;
-    return {
-      low: gain(value?.low),
-      lowMid: gain(value?.lowMid),
-      mid: gain(value?.mid),
-      highMid: gain(value?.highMid),
-      high: gain(value?.high),
-    };
+    return readEqGains(JSON.parse(localStorage.getItem(name) ?? "null"));
   } catch {
-    return EMPTY_EQ;
+    return [...FLAT_EQ];
   }
-}
-
-function eqBands(gains: EqGains): [number, number, number, number, number] {
-  return [gains.low, gains.lowMid, gains.mid, gains.highMid, gains.high];
 }
 
 
@@ -135,7 +119,14 @@ function App() {
   const [paused, setPaused] = useState(false);
   const [midiEq, setMidiEq] = useState<EqGains>(() => readEq("mixer.eq.midi"));
   const [youtubeEq, setYoutubeEq] = useState<EqGains>(() => readEq("mixer.eq.youtube"));
+  // A/B: while on, both outputs play flat but the settings stay as they are.
+  const [eqBypass, setEqBypass] = useState(false);
+  const eqBypassRef = useRef(eqBypass);
+  eqBypassRef.current = eqBypass;
   const [vocalCut, setVocalCut] = useState(0);
+  // The cut the singer button brings back; the mixer slider sets it.
+  const lastVocalCut = useRef(100);
+  if (vocalCut > 0) lastVocalCut.current = vocalCut;
   const [vocalAi, setVocalAi] = useState(
     () => localStorage.getItem("mixer.vocalAi") !== "false",
   );
@@ -155,6 +146,8 @@ function App() {
   const [libraryLoading, setLibraryLoading] = useState(false);
   const [filter, setFilter] = useState("");
   const [playing, setPlaying] = useState<PlaybackInfo | null>(null);
+  const playingRef = useRef(playing);
+  playingRef.current = playing;
   const [currentMidi, setCurrentMidi] = useState<
     (QueueItem & { kind: "midi" }) | null
   >(null);
@@ -218,10 +211,11 @@ function App() {
   }
 
   async function sendEqNow(source: MixerSource, gains: EqGains) {
+    const heard = eqBypassRef.current ? FLAT_EQ : gains;
     if (source === "midi") {
-      await invoke("set_eq", { bands: eqBands(gains) });
+      await invoke("set_eq", { bands: heard });
     } else {
-      sendEmbedCommand(youtubePlayerRef.current, "eq", gains);
+      sendEmbedCommand(youtubePlayerRef.current, "eq", { gains: heard });
     }
     confirmedEq.current[source] = gains;
   }
@@ -476,10 +470,20 @@ function App() {
   }, [transitionMode, crossfadeSeconds]);
 
   useEffect(() => {
-    void invoke("set_eq", { bands: eqBands(midiEq) }).catch((error) =>
+    void invoke("set_eq", { bands: midiEq }).catch((error) =>
       setMessage(`ตั้งค่า EQ ไม่ได้: ${error}`),
     );
   }, []);
+
+  const firstBypass = useRef(true);
+  useEffect(() => {
+    if (firstBypass.current) {
+      firstBypass.current = false;
+      return;
+    }
+    void sendEqNow("midi", midiEq).catch((error) => setMessage(`ตั้งค่า EQ ไม่ได้: ${error}`));
+    void sendEqNow("youtube", youtubeEq);
+  }, [eqBypass]);
 
   useEffect(() => watchAi(setAiState), []);
 
@@ -529,7 +533,7 @@ function App() {
       setMessage(`ปรับคีย์ YouTube ไม่ได้ เล่นคีย์เดิม: ${status.pitchError}`);
     }
     if (status.type === "status" || status.type === "ready") {
-      if (status.eq) confirmedEq.current.youtube = status.eq;
+      if (status.eq && !eqBypassRef.current) confirmedEq.current.youtube = status.eq;
       if (typeof status.vocalCut === "number") confirmedVocalCut.current = status.vocalCut * 100;
     }
   }
@@ -598,31 +602,32 @@ function App() {
     let unlisten: (() => void) | undefined;
     void listen<DeckSwitched>("deck-switched", (event) => {
       const prepared = preparedNextRef.current;
-      const item = queueRef.current[0];
       const info = event.payload.now_playing;
-      if (
-        disposed ||
-        !prepared ||
-        !item ||
-        item !== prepared.item ||
-        item.kind !== "midi" ||
-        event.payload.generation === prepared.sourceGeneration ||
-        !info
-      ) {
-        return;
-      }
+      if (disposed || !info) return;
+      if (playingRef.current?.generation === event.payload.generation) return;
+      // The backend has already moved to the new song. Always follow it, even
+      // when the queue changed meanwhile: otherwise key, speed and channel
+      // mutes would keep going to the song that just ended (issue 12).
+      const item =
+        prepared && prepared.item.kind === "midi" ? prepared.item : null;
       preparedNextRef.current = null;
       setPreparedNext(null);
-      updateQueue((items) => (items[0] === item ? items.slice(1) : items));
-      playingItem.current = item;
-      activeRequest.current = item.requestId ?? null;
+      if (item) {
+        updateQueue((items) =>
+          items[0] === item || (items[0] && sameQueueSong(items[0], item)) ? items.slice(1) : items,
+        );
+        playingItem.current = item;
+        activeRequest.current = item.requestId ?? null;
+        setCurrentMidi({ ...item, pitch: midiPitch(item.pitch), tempo: songTempo(item.tempo) });
+      } else {
+        setCurrentMidi((current) => (current ? { ...current, pitch: 0, tempo: 1 } : current));
+      }
       setPlaying(info);
-      setCurrentMidi({ ...item, pitch: midiPitch(item.pitch), tempo: songTempo(item.tempo) });
       setMutedChannels([]);
       setPaused(false);
       setNow(info.start_offset);
       transitioning.current = false;
-      if (item.requestId) {
+      if (item?.requestId) {
         notifyPlaybackRef.current("Ready", item.requestId);
         notifyPlaybackRef.current("Playing", item.requestId);
       }
@@ -888,7 +893,7 @@ function App() {
   function youtubeReady(player: YouTubeController) {
     youtubePlayerRef.current = player;
     sendEmbedCommand(player, "key", { semitones: videoPitch });
-    sendEmbedCommand(player, "eq", youtubeEq);
+    sendEmbedCommand(player, "eq", { gains: eqBypassRef.current ? FLAT_EQ : youtubeEq });
     if (!stageOpenRef.current) connectAi();
     sendVocals();
     applyVideoTempo(player, videoTempoWanted.current, true);
@@ -1030,6 +1035,15 @@ function App() {
   }, []);
 
   const canShiftKey = video ? YOUTUBE_AUDIO_AVAILABLE : !!currentMidi;
+  // The singer button: guide melody on MIDI, vocal cut on YouTube.
+  const vocalTool: "guide" | "vocals" | null = video
+    ? YOUTUBE_AUDIO_AVAILABLE ? "vocals" : null
+    : "guide";
+  const vocalOff = vocalTool === "vocals" ? vocalCut > 0 : muteGuide;
+  function toggleVocal() {
+    if (vocalTool === "vocals") setVocalCut((cut) => (cut > 0 ? 0 : lastVocalCut.current));
+    else if (vocalTool === "guide") setMuteGuide((value) => !value);
+  }
   const shownPitch = video ? videoPitch : currentMidi ? midiPitch(currentMidi.pitch) : 0;
   const videoCanChangeTempo = !!videoRates && videoRates.length > 1;
   const shownTempo = video ? (videoCanChangeTempo ? videoTempo : null) : liveTempo;
@@ -1056,10 +1070,12 @@ function App() {
     tempo: (direction: 1 | -1) => void;
     toggleFull: () => void;
     toggleStage: () => void;
+    toggleVocal: () => void;
   } | null>(null);
   shortcuts.current = {
     togglePause,
     toggleStage,
+    toggleVocal,
     next: () => {
       if (!busy && queueRef.current.length > 0) advance();
     },
@@ -1097,7 +1113,7 @@ function App() {
       if (!actions) return;
       // By position too, so the brackets work with the Thai layout active.
       const key =
-        event.code === "BracketLeft" ? "[" : event.code === "BracketRight" ? "]" : event.key;
+        event.code === "BracketLeft" ? "[" : event.code === "BracketRight" ? "]" : event.code === "KeyV" ? "v" : event.key;
       switch (key) {
         case " ":
           // Space on a focused control presses that control instead.
@@ -1135,6 +1151,9 @@ function App() {
         case "Q":
           setTv((open) => !open);
           break;
+        case "v":
+          actions.toggleVocal();
+          break;
         case "t":
         case "T":
           actions.toggleStage();
@@ -1168,8 +1187,8 @@ function App() {
   const nowItem: QueueItem | null = video ? video.item : currentMidi;
   const singer = nowItem?.singerName?.trim();
   const mixerActive =
-    Object.values(midiEq).some((value) => value !== 0) ||
-    Object.values(youtubeEq).some((value) => value !== 0) ||
+    !isFlat(midiEq) ||
+    !isFlat(youtubeEq) ||
     vocalCut > 0 ||
     muteGuide ||
     mutedChannels.length > 0;
@@ -1286,9 +1305,9 @@ function App() {
           canFaster={canFaster}
           onTempoStep={requestPlayingTempoStep}
 
-          guideAvailable={playingSource === "midi"}
-          muteGuide={muteGuide}
-          onToggleGuide={() => setMuteGuide((value) => !value)}
+          vocalTool={vocalTool}
+          vocalOff={vocalOff}
+          onToggleVocal={toggleVocal}
           volume={volume}
           onVolume={setVolume}
           mixerActive={mixerActive}
@@ -1384,6 +1403,8 @@ function App() {
           playingSource={playingSource}
           midiEq={midiEq}
           youtubeEq={youtubeEq}
+          eqBypass={eqBypass}
+          onEqBypassChange={setEqBypass}
           onEqChange={onEqChange}
           vocalCut={vocalCut}
           onVocalCutChange={setVocalCut}

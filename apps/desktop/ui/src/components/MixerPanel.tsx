@@ -1,14 +1,19 @@
 import type { AiState } from "../aiVocal";
+import {
+  EQ_BANDS,
+  EQ_MAX_DB,
+  EQ_PRESETS,
+  FLAT_EQ,
+  clampGain,
+  isFlat,
+  responseDb,
+  sameEq,
+  type EqGains,
+} from "../eq";
 import { Icon } from "./Icon";
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 
-export type EqGains = {
-  low: number;
-  lowMid: number;
-  mid: number;
-  highMid: number;
-  high: number;
-};
+export type { EqGains } from "../eq";
 
 export type MixerSource = "midi" | "youtube";
 
@@ -19,31 +24,15 @@ export type MixerChannel = {
   is_likely_melody: boolean;
 };
 
-const BANDS: Array<{ key: keyof EqGains; label: string; frequency: string }> = [
-  { key: "low", label: "ทุ้ม", frequency: "90 Hz" },
-  { key: "lowMid", label: "กลางต่ำ", frequency: "250 Hz" },
-  { key: "mid", label: "กลาง", frequency: "1 kHz" },
-  { key: "highMid", label: "กลางสูง", frequency: "3 kHz" },
-  { key: "high", label: "แหลม", frequency: "8 kHz" },
-];
-
-const PRESETS: Array<{ label: string; gains: EqGains }> = [
-  { label: "ปกติ", gains: { low: 0, lowMid: 0, mid: 0, highMid: 0, high: 0 } },
-  { label: "เบสแน่น", gains: { low: 5, lowMid: 2, mid: 0, highMid: 0, high: 1 } },
-  { label: "ร้องชัด", gains: { low: -2, lowMid: 0, mid: 3, highMid: 3, high: 1 } },
-  { label: "ลดแหลม", gains: { low: 0, lowMid: 0, mid: 0, highMid: -3, high: -5 } },
-];
-
-const emptyEq: EqGains = { low: 0, lowMid: 0, mid: 0, highMid: 0, high: 0 };
-
-function equalEq(a: EqGains, b: EqGains) {
-  return BANDS.every(({ key }) => a[key] === b[key]);
+function formatGain(value: number) {
+  const text = Number.isInteger(value) ? String(Math.abs(value)) : Math.abs(value).toFixed(1);
+  if (value > 0) return `+${text}`;
+  if (value < 0) return `−${text}`;
+  return "0";
 }
 
-function formatGain(value: number) {
-  if (value > 0) return `+${value} dB`;
-  if (value < 0) return `−${Math.abs(value)} dB`;
-  return "0 dB";
+function formatHz(hz: number) {
+  return hz >= 1000 ? `${hz / 1000} kHz` : `${hz} Hz`;
 }
 
 function SourceSwitch(props: {
@@ -69,69 +58,158 @@ function SourceSwitch(props: {
   );
 }
 
-function EqBandRow(props: {
-  band: (typeof BANDS)[number];
-  value: number;
-  onChange: (value: number) => void;
-  onReset: () => void;
+// Graph geometry, in SVG units.
+const GRAPH_W = 400;
+const GRAPH_H = 150;
+const GRAPH_PAD = 14;
+const F_MIN = 20;
+const F_MAX = 20_000;
+const DB_SPAN = EQ_MAX_DB + 3;
+
+const xOf = (hz: number) =>
+  (Math.log10(hz / F_MIN) / Math.log10(F_MAX / F_MIN)) * GRAPH_W;
+const yOf = (db: number) =>
+  GRAPH_PAD + ((DB_SPAN - Math.max(-DB_SPAN, Math.min(DB_SPAN, db))) / (2 * DB_SPAN)) * (GRAPH_H - 2 * GRAPH_PAD);
+const dbOfY = (y: number) =>
+  DB_SPAN - ((y - GRAPH_PAD) / (GRAPH_H - 2 * GRAPH_PAD)) * 2 * DB_SPAN;
+
+/** Log-spaced frequencies the curve is drawn through. */
+const CURVE_FREQS = Array.from({ length: 160 }, (_, index) => F_MIN * (F_MAX / F_MIN) ** (index / 159));
+
+/**
+ * The response curve of the whole EQ, with a handle per band. Dragging
+ * anywhere moves the band nearest the pointer; double-click resets it.
+ */
+function EqGraph(props: {
+  gains: EqGains;
+  bypass: boolean;
+  onBand: (index: number, value: number) => void;
   onDragStart: () => void;
   onDragEnd: () => void;
 }) {
-  const { band, value, onChange, onReset, onDragStart, onDragEnd } = props;
-  const rangeStyle = {
-    "--mixer-value": `${((value + 8) / 16) * 100}%`,
-  } as CSSProperties;
+  const { gains, bypass } = props;
+  const svg = useRef<SVGSVGElement>(null);
+  const [active, setActiveState] = useState<number | null>(null);
+  // The band being dragged, readable before the next render.
+  const activeRef = useRef<number | null>(null);
+  const setActive = (index: number | null) => {
+    activeRef.current = index;
+    setActiveState(index);
+  };
+  const curve = useMemo(() => {
+    const points = CURVE_FREQS.map((hz) => `${xOf(hz).toFixed(1)},${yOf(responseDb(gains, hz)).toFixed(1)}`);
+    return {
+      line: `M${points.join("L")}`,
+      area: `M0,${yOf(0)}L${points.join("L")}L${GRAPH_W},${yOf(0)}Z`,
+    };
+  }, [gains]);
+
+  function locate(event: ReactPointerEvent<SVGSVGElement>) {
+    const box = svg.current!.getBoundingClientRect();
+    const x = ((event.clientX - box.left) / box.width) * GRAPH_W;
+    const y = ((event.clientY - box.top) / box.height) * GRAPH_H;
+    return { x, y };
+  }
+  function nearest(x: number) {
+    let best = 0;
+    EQ_BANDS.forEach((band, index) => {
+      if (Math.abs(xOf(band.hz) - x) < Math.abs(xOf(EQ_BANDS[best].hz) - x)) best = index;
+    });
+    return best;
+  }
+
   return (
-    <div className="mixer-band-row">
-      <span className="mixer-band-label">
-        <strong>{band.label}</strong>
-        <small>{band.frequency}</small>
-      </span>
-      <button
-        type="button"
-        className="mixer-step"
-        aria-label={`ลด${band.label} 1 dB`}
-        disabled={value <= -8}
-        onClick={() => onChange(value - 1)}
-      >
-        <Icon name="minus" size={20} />
-      </button>
-      <input
-        className={`mixer-range ${value === 0 ? "centered" : value > 0 ? "boost" : "cut"}`}
-        type="range"
-        min={-8}
-        max={8}
-        step={1}
-        value={value}
-        aria-label={band.label}
-        aria-valuetext={`${band.label} ${formatGain(value)}`}
-        style={rangeStyle}
-        onChange={(event) => onChange(Number(event.target.value))}
-        onDoubleClick={onReset}
-        onPointerDown={onDragStart}
-        onPointerUp={() => {
-          onChange(value);
-          onDragEnd();
-        }}
-        onPointerCancel={onDragEnd}
-      />
-      <button
-        type="button"
-        className="mixer-step"
-        aria-label={`เพิ่ม${band.label} 1 dB`}
-        disabled={value >= 8}
-        onClick={() => onChange(value + 1)}
-      >
-        <Icon name="plus" size={20} />
-      </button>
-      <button
-        type="button"
-        className={`mixer-value ${value === 0 ? "" : "changed"}`}
-        title="แตะเพื่อกลับเป็น 0"
-        onClick={onReset}
-      >
-        {formatGain(value)}
-      </button>
+    <svg
+      ref={svg}
+      className={`eq-graph${bypass ? " is-bypassed" : ""}`}
+      viewBox={`0 0 ${GRAPH_W} ${GRAPH_H}`}
+      role="img"
+      aria-label={`กราฟอีควอไลเซอร์ ${EQ_BANDS.map((band, index) => `${band.label} ${formatGain(gains[index])} dB`).join(", ")}`}
+      onPointerDown={(event) => {
+        const { x, y } = locate(event);
+        const index = nearest(x);
+        setActive(index);
+        props.onDragStart();
+        try {
+          event.currentTarget.setPointerCapture(event.pointerId);
+        } catch {
+          // Not a live pointer (a synthetic event): dragging still works inside the graph.
+        }
+        props.onBand(index, clampGain(dbOfY(y)));
+      }}
+      onPointerMove={(event) => {
+        if (activeRef.current === null) return;
+        props.onBand(activeRef.current, clampGain(dbOfY(locate(event).y)));
+      }}
+      onPointerUp={() => {
+        setActive(null);
+        props.onDragEnd();
+      }}
+      onPointerCancel={() => {
+        setActive(null);
+        props.onDragEnd();
+      }}
+      onDoubleClick={(event) => props.onBand(nearest(locate(event as unknown as ReactPointerEvent<SVGSVGElement>).x), 0)}
+    >
+      {[-12, -6, 6, 12].map((db) => (
+        <g key={db} className="eq-grid">
+          <line x1={0} x2={GRAPH_W} y1={yOf(db)} y2={yOf(db)} />
+          <text x={4} y={yOf(db) - 3}>{db > 0 ? `+${db}` : db}</text>
+        </g>
+      ))}
+      {[100, 1000, 10_000].map((hz) => (
+        <line key={hz} className="eq-grid eq-decade" x1={xOf(hz)} x2={xOf(hz)} y1={0} y2={GRAPH_H} />
+      ))}
+      <line className="eq-zero" x1={0} x2={GRAPH_W} y1={yOf(0)} y2={yOf(0)} />
+      <path className="eq-area" d={curve.area} />
+      <path className="eq-curve" d={curve.line} />
+      {EQ_BANDS.map((band, index) => (
+        <circle
+          key={band.hz}
+          className={`eq-handle${active === index ? " is-active" : ""}${gains[index] !== 0 ? " is-set" : ""}`}
+          cx={xOf(band.hz)}
+          cy={yOf(gains[index])}
+          r={active === index ? 7 : 5}
+        />
+      ))}
+    </svg>
+  );
+}
+
+/** A vertical fader per band, under the graph; the keyboard route to every band. */
+function EqFaders(props: {
+  gains: EqGains;
+  onBand: (index: number, value: number) => void;
+  onDragStart: () => void;
+  onDragEnd: () => void;
+}) {
+  return (
+    <div className="eq-faders">
+      {EQ_BANDS.map((band, index) => {
+        const value = props.gains[index];
+        return (
+          <label key={band.hz} className="eq-fader" title={`${formatHz(band.hz)} · ${band.hint} · ดับเบิลคลิกเพื่อกลับเป็น 0`}>
+            <span className={`eq-fader-value${value === 0 ? "" : value > 0 ? " boost" : " cut"}`}>{formatGain(value)}</span>
+            <input
+              className={value === 0 ? "" : value > 0 ? "boost" : "cut"}
+              type="range"
+              min={-EQ_MAX_DB}
+              max={EQ_MAX_DB}
+              step={0.5}
+              value={value}
+              aria-label={`${formatHz(band.hz)} ${band.hint}`}
+              aria-valuetext={`${formatGain(value)} dB`}
+              style={{ "--eq-fill": `${((value + EQ_MAX_DB) / (2 * EQ_MAX_DB)) * 100}%` } as CSSProperties}
+              onChange={(event) => props.onBand(index, Number(event.target.value))}
+              onDoubleClick={() => props.onBand(index, 0)}
+              onPointerDown={props.onDragStart}
+              onPointerUp={props.onDragEnd}
+              onPointerCancel={props.onDragEnd}
+            />
+            <span className="eq-fader-hz">{band.label}</span>
+          </label>
+        );
+      })}
     </div>
   );
 }
@@ -139,12 +217,13 @@ function EqBandRow(props: {
 function PresetChips(props: { value: EqGains; onApply: (value: EqGains) => void }) {
   return (
     <div className="mixer-presets" aria-label="พรีเซ็ตอีควอไลเซอร์">
-      {PRESETS.map((preset) => (
+      {EQ_PRESETS.map((preset) => (
         <button
           key={preset.label}
           type="button"
-          aria-pressed={equalEq(props.value, preset.gains)}
-          onClick={() => props.onApply(preset.gains)}
+          title={preset.hint}
+          aria-pressed={sameEq(props.value, preset.gains)}
+          onClick={() => props.onApply([...preset.gains])}
         >
           {preset.label}
         </button>
@@ -309,6 +388,9 @@ export type MixerPanelProps = {
   midiEq: EqGains;
   youtubeEq: EqGains;
   onEqChange: (source: MixerSource, gains: EqGains) => void;
+  /** A/B: both outputs play flat while on; the settings are kept. */
+  eqBypass: boolean;
+  onEqBypassChange: (value: boolean) => void;
   vocalCut: number;
   onVocalCutChange: (value: number) => void;
   vocalAi: boolean;
@@ -344,18 +426,15 @@ function MixerPanelImpl(props: MixerPanelProps) {
     if (!draggingVocal.current) setDraftVocalCut(props.vocalCut);
   }, [props.vocalCut]);
 
-  const selectedValues = useMemo(() => BANDS.map(({ key }) => draftEq[key]), [draftEq]);
   const hasMelody = props.channels?.some((channel) => channel.is_likely_melody) ?? false;
   const selectedSourceLabel = source === "midi" ? "เพลง MIDI" : "YouTube";
 
-  function updateBand(key: keyof EqGains, value: number) {
-    const next = { ...draftEq, [key]: Math.max(-8, Math.min(8, value)) };
+  function updateBand(index: number, value: number) {
+    const gain = clampGain(value);
+    if (draftEq[index] === gain) return;
+    const next = draftEq.map((current, at) => (at === index ? gain : current));
     setDraftEq(next);
     props.onEqChange(source, next);
-  }
-
-  function resetBand(key: keyof EqGains) {
-    updateBand(key, 0);
   }
 
   function applyPreset(gains: EqGains) {
@@ -389,21 +468,36 @@ function MixerPanelImpl(props: MixerPanelProps) {
 
       <div className="mixer-heading">
         <h2>{props.youtubeAudioAvailable ? "อีควอไลเซอร์" : "อีควอไลเซอร์ · เพลง MIDI"}</h2>
-        <button type="button" onClick={() => applyPreset(emptyEq)}>รีเซ็ตทั้งหมด</button>
+        <span className="eq-actions">
+          <button
+            type="button"
+            className={`eq-bypass${props.eqBypass ? " is-on" : ""}`}
+            aria-pressed={props.eqBypass}
+            title="ปิด EQ ชั่วคราวเพื่อเทียบกับเสียงเดิม ค่าที่ปรับไว้ยังอยู่"
+            onClick={() => props.onEqBypassChange(!props.eqBypass)}
+          >
+            {props.eqBypass ? "ฟังเสียงเดิมอยู่" : "เทียบเสียงเดิม"}
+          </button>
+          <button type="button" disabled={isFlat(draftEq)} onClick={() => applyPreset([...FLAT_EQ])}>
+            รีเซ็ต
+          </button>
+        </span>
       </div>
       <PresetChips value={draftEq} onApply={applyPreset} />
-      <div className="mixer-bands" data-values={selectedValues.join(",")}>
-        {BANDS.map((band) => (
-          <EqBandRow
-            key={band.key}
-            band={band}
-            value={draftEq[band.key]}
-            onChange={(value) => updateBand(band.key, value)}
-            onReset={() => resetBand(band.key)}
-            onDragStart={() => { draggingEq.current = true; }}
-            onDragEnd={() => { draggingEq.current = false; }}
-          />
-        ))}
+      <div className="eq-panel">
+        <EqGraph
+          gains={draftEq}
+          bypass={props.eqBypass}
+          onBand={updateBand}
+          onDragStart={() => { draggingEq.current = true; }}
+          onDragEnd={() => { draggingEq.current = false; }}
+        />
+        <EqFaders
+          gains={draftEq}
+          onBand={updateBand}
+          onDragStart={() => { draggingEq.current = true; }}
+          onDragEnd={() => { draggingEq.current = false; }}
+        />
       </div>
 
       {!props.youtubeAudioAvailable && props.playingSource === "youtube" && (
@@ -457,8 +551,9 @@ export const MixerPanel = memo(MixerPanelImpl, (prev, next) =>
   prev.hidden === next.hidden &&
   prev.youtubeAudioAvailable === next.youtubeAudioAvailable &&
   prev.playingSource === next.playingSource &&
-  equalEq(prev.midiEq, next.midiEq) &&
-  equalEq(prev.youtubeEq, next.youtubeEq) &&
+  sameEq(prev.midiEq, next.midiEq) &&
+  sameEq(prev.youtubeEq, next.youtubeEq) &&
+  prev.eqBypass === next.eqBypass &&
   prev.vocalCut === next.vocalCut &&
   prev.vocalAi === next.vocalAi &&
   prev.aiState === next.aiState &&

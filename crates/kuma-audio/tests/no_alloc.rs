@@ -190,7 +190,7 @@ fn engine_set_eq_recomputes_coefficients_without_allocating() {
 
     assert_no_alloc(|| {
         handle
-            .send(Command::SetEq([4.0, -3.0, 0.0, 2.0, 8.0]))
+            .send(Command::SetEq([4.0, -3.0, 0.0, 2.0, 8.0, -6.0, 12.0, 1.0, -12.0, 3.0]))
             .unwrap();
         core.process(&mut output);
     });

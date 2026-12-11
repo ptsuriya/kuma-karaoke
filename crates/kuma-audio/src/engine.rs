@@ -101,7 +101,7 @@ pub enum Command {
     /// Bands, low to high: 90 Hz low-shelf, 250 Hz peak (Q 1), 1000 Hz peak
     /// (Q 0.9), 3000 Hz peak (Q 1), 8000 Hz high-shelf. Coefficients are
     /// recomputed once when this command is applied, never per frame.
-    SetEq([f32; 5]),
+    SetEq([f32; crate::eq::BAND_COUNT]),
     /// Ramps a deck's trim, the loudness-matching gain applied on top of its
     /// fader. [`Command::Load`] resets the trim to 1.0, so send this after the
     /// load and before the start.

@@ -23,6 +23,14 @@ export type QueueItem =
   | ({ kind: "midi"; pitch: number; tempo?: number } & SongEntry & RequestMeta)
   | ({ kind: "youtube"; videoId: string; title: string; pitch?: number; tempo?: number } & RequestMeta);
 
+/** Whether two queue items are the same request for the same song, even as different objects. */
+export function sameQueueSong(a: QueueItem, b: QueueItem) {
+  if (a.kind !== b.kind || a.requestId !== b.requestId) return false;
+  return a.kind === "midi" && b.kind === "midi"
+    ? a.folder === b.folder && a.id === b.id
+    : a.kind === "youtube" && b.kind === "youtube" && a.videoId === b.videoId;
+}
+
 export function label(item: QueueItem) {
   return item.kind === "midi"
     ? `${item.title} - ${item.artist}`

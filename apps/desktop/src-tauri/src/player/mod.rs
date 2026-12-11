@@ -394,10 +394,13 @@ pub fn set_transition(
 /// (Q 0.9), 3000 Hz peak (Q 1), 8000 Hz high-shelf. Changes apply immediately
 /// to the currently playing deck.
 #[tauri::command]
-pub fn set_eq(player: tauri::State<'_, Player>, bands: [f32; 5]) -> Result<(), String> {
+pub fn set_eq(
+    player: tauri::State<'_, Player>,
+    bands: [f32; kuma_audio::EQ_BANDS],
+) -> Result<(), String> {
     let bands = bands.map(|gain| {
         if gain.is_finite() {
-            gain.clamp(-8.0, 8.0)
+            gain.clamp(-kuma_audio::EQ_MAX_GAIN_DB, kuma_audio::EQ_MAX_GAIN_DB)
         } else {
             0.0
         }

@@ -1,4 +1,4 @@
-//! Real-time-safe 5-band post-mix equalizer.
+//! Real-time-safe 10-band (octave, ISO centres) post-mix graphic equalizer.
 //!
 //! Each band is a biquad built from the RBJ Audio EQ Cookbook formulas. All
 //! coefficient math uses `f64`; coefficients are stored as `f32` and applied
@@ -10,10 +10,20 @@
 use std::f64::consts::{SQRT_2, TAU};
 
 /// Number of bands in the fixed chain.
-pub const BAND_COUNT: usize = 5;
+pub const BAND_COUNT: usize = 10;
 
-/// Center/corner frequency (Hz) of each band, low to high.
-const BAND_FREQ: [f64; BAND_COUNT] = [90.0, 250.0, 1000.0, 3000.0, 8000.0];
+/// Largest cut or boost of one band, in dB.
+pub const MAX_GAIN_DB: f32 = 12.0;
+
+/// Center/corner frequency (Hz) of each band, low to high: the ISO octave
+/// centres. The UI draws its response curve from the same numbers
+/// (`apps/desktop/ui/src/eq.ts`), so keep the two in step.
+const BAND_FREQ: [f64; BAND_COUNT] = [
+    31.5, 63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0,
+];
+
+/// One octave wide.
+const OCTAVE_Q: f64 = 1.41;
 
 #[derive(Clone, Copy)]
 enum BandKind {
@@ -24,9 +34,14 @@ enum BandKind {
 
 const BAND_KIND: [BandKind; BAND_COUNT] = [
     BandKind::LowShelf,
-    BandKind::Peaking(1.0),
-    BandKind::Peaking(0.9),
-    BandKind::Peaking(1.0),
+    BandKind::Peaking(OCTAVE_Q),
+    BandKind::Peaking(OCTAVE_Q),
+    BandKind::Peaking(OCTAVE_Q),
+    BandKind::Peaking(OCTAVE_Q),
+    BandKind::Peaking(OCTAVE_Q),
+    BandKind::Peaking(OCTAVE_Q),
+    BandKind::Peaking(OCTAVE_Q),
+    BandKind::Peaking(OCTAVE_Q),
     BandKind::HighShelf,
 ];
 
@@ -105,7 +120,7 @@ impl Biquad {
     }
 }
 
-/// A fixed 5-band stereo EQ stage.
+/// A fixed 10-band stereo EQ stage.
 pub struct Eq {
     sample_rate: f64,
     bands: [Biquad; BAND_COUNT],
@@ -132,11 +147,11 @@ impl Eq {
     }
 
     /// Recomputes every band's coefficients from `gains_db` (clamped to
-    /// `-8..=8`). Filter delay state is kept, so a live change does not click.
+    /// `±MAX_GAIN_DB`). Filter delay state is kept, so a live change does not click.
     pub fn set_gains(&mut self, gains_db: [f32; BAND_COUNT]) {
         for (index, &gain) in gains_db.iter().enumerate() {
             let gain_db = if gain.is_finite() {
-                f64::from(gain.clamp(-8.0, 8.0))
+                f64::from(gain.clamp(-MAX_GAIN_DB, MAX_GAIN_DB))
             } else {
                 0.0
             };
@@ -192,7 +207,9 @@ mod tests {
     #[test]
     fn low_shelf_boost_raises_dc_gain_by_the_requested_db() {
         let mut eq = Eq::new(48_000);
-        eq.set_gains([8.0, 0.0, 0.0, 0.0, 0.0]);
+        let mut gains = [0.0; BAND_COUNT];
+        gains[0] = 8.0;
+        eq.set_gains(gains);
 
         // A +8 dB shelf has a DC gain of 10^(8/20) ~= 2.5119.
         let gain = dc_response(eq, 48_000);
@@ -202,12 +219,48 @@ mod tests {
     #[test]
     fn gains_are_clamped_to_the_documented_range() {
         let mut clamped = Eq::new(48_000);
-        clamped.set_gains([20.0, -20.0, 0.0, 0.0, 0.0]);
+        let mut wild = [0.0; BAND_COUNT];
+        wild[0] = 40.0;
+        wild[1] = -40.0;
+        clamped.set_gains(wild);
+        let mut edge = [0.0; BAND_COUNT];
+        edge[0] = MAX_GAIN_DB;
+        edge[1] = -MAX_GAIN_DB;
         let mut bounded = Eq::new(48_000);
-        bounded.set_gains([8.0, -8.0, 0.0, 0.0, 0.0]);
+        bounded.set_gains(edge);
 
         let a = dc_response(clamped, 4_800);
         let b = dc_response(bounded, 4_800);
         assert!((a - b).abs() < 1e-4);
+    }
+
+    /// RMS gain, in dB, of a sine at `freq` through `eq` once it has settled.
+    fn tone_gain_db(mut eq: Eq, freq: f64) -> f64 {
+        let rate = 48_000.0;
+        let (mut sum_in, mut sum_out) = (0.0_f64, 0.0_f64);
+        for n in 0..96_000 {
+            let x = (TAU * freq * f64::from(n) / rate).sin() as f32 * 0.25;
+            let mut frame = [x, x];
+            eq.process(&mut frame);
+            if n >= 48_000 {
+                sum_in += f64::from(x) * f64::from(x);
+                sum_out += f64::from(frame[0]) * f64::from(frame[0]);
+            }
+        }
+        10.0 * (sum_out / sum_in).log10()
+    }
+
+    #[test]
+    fn a_middle_band_boosts_its_own_octave_and_leaves_far_ones_alone() {
+        let mut gains = [0.0; BAND_COUNT];
+        gains[5] = 9.0; // 1 kHz
+        let mut eq = Eq::new(48_000);
+        eq.set_gains(gains);
+        let at_centre = tone_gain_db(eq, 1000.0);
+        assert!((at_centre - 9.0).abs() < 0.3, "1 kHz gain was {at_centre} dB");
+        let mut eq = Eq::new(48_000);
+        eq.set_gains(gains);
+        let far = tone_gain_db(eq, 63.0);
+        assert!(far.abs() < 0.3, "63 Hz moved by {far} dB");
     }
 }

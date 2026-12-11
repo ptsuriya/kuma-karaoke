@@ -65,7 +65,7 @@ pub(crate) enum Command {
     CancelNext,
     FadeOut { seconds: f64 },
     SetTransition(TransitionSettings),
-    SetEq([f32; 5]),
+    SetEq([f32; kuma_audio::EQ_BANDS]),
     SetPaused(bool),
     /// Master output gain, `0.0..=1.0`.
     SetVolume(f32),

@@ -149,9 +149,13 @@ export function Transport(props: {
   canSlower: boolean;
   canFaster: boolean;
   onTempoStep: (direction: 1 | -1) => void;
-  guideAvailable: boolean;
-  muteGuide: boolean;
-  onToggleGuide: () => void;
+  /**
+   * The one-tap singer button: on a MIDI song it mutes the guide melody, on a
+   * YouTube clip it cuts the vocals. `null` when the current source has neither.
+   */
+  vocalTool: "guide" | "vocals" | null;
+  vocalOff: boolean;
+  onToggleVocal: () => void;
   volume: number;
   onVolume: (volume: number) => void;
   mixerActive: boolean;
@@ -261,13 +265,31 @@ export function Transport(props: {
       <div className="tp-tools">
         <button
           type="button"
-          className={`tp-chip${props.muteGuide ? " is-on" : ""}`}
-          aria-pressed={props.muteGuide}
-          title={props.guideAvailable ? "ทำนองนำของเพลง MIDI" : "ใช้กับเพลง MIDI"}
-          onClick={props.onToggleGuide}
+          className={`tp-chip tp-vocal${props.vocalOff ? " is-on" : ""}`}
+          aria-pressed={props.vocalOff}
+          disabled={!props.vocalTool}
+          aria-label={
+            props.vocalTool === "vocals"
+              ? "ตัดเสียงร้องของคลิป (V)"
+              : props.vocalTool === "guide"
+                ? "ปิดทำนองนำ (V)"
+                : "ตัดเสียงร้อง (ใช้ไม่ได้กับเพลงนี้)"
+          }
+          title={
+            props.vocalTool === "vocals"
+              ? "ตัดเสียงร้องของคลิป YouTube (V) · ปรับระดับได้ในแผงเสียง"
+              : props.vocalTool === "guide"
+                ? "ปิดทำนองนำของเพลง MIDI (V)"
+                : "ยังไม่มีเพลงที่ตัดเสียงร้องได้"
+          }
+          onClick={props.onToggleVocal}
         >
-          <Icon name="guide" size={20} />
-          <span>{props.muteGuide ? "ปิดทำนองนำ" : "ทำนองนำ"}</span>
+          <Icon name={props.vocalOff ? "micOff" : "mic"} size={20} />
+          <span>
+            {props.vocalTool === "vocals"
+              ? props.vocalOff ? "ตัดเสียงร้องอยู่" : "ตัดเสียงร้อง"
+              : props.vocalOff ? "ปิดทำนองนำอยู่" : "ทำนองนำ"}
+          </span>
         </button>
         <VolumeControl volume={props.volume} onChange={props.onVolume} />
         <button

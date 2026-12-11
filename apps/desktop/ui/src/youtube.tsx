@@ -28,7 +28,7 @@ const EMBED_STATUS_SOURCE = "kuma-yt-embed-status";
  */
 export const YOUTUBE_AUDIO_AVAILABLE = navigator.userAgent.includes("Chrome/");
 
-type EqGains = { low: number; lowMid: number; mid: number; highMid: number; high: number };
+type EqGains = number[];
 
 export type YouTubeEmbedStatus = {
   type: "ready" | "status" | "error";
@@ -65,7 +65,8 @@ export function sendEmbedCommand(
     engine?: "ai" | "classic";
     chunk?: number;
     shift?: number;
-  } & Partial<EqGains> = {},
+    gains?: EqGains;
+  } = {},
   transfer: Transferable[] = [],
 ) {
   // Any command makes the embed take over the clip's audio.
