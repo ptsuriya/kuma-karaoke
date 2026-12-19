@@ -1,96 +1,129 @@
-# ส่งต่องานไป Mac (2026-12-05)
+# ส่งต่องานไป Mac (2026-12-19)
 
-งานจัดวันที่ **2026-12-25** ใช้เพลง MIDI (NCN) และ YouTube
+งานจัดวันที่ **2026-12-25** เครื่องวันงานเป็น **Windows** (เลือกเมื่อ 2026-12-10)
+Mac ใช้ทำงานต่อ ทดสอบ และสำรองได้ แต่ YouTube บน Mac ปรับคีย์และตัดเสียงร้องไม่ได้
+(ดูตารางใน [MAC.md](MAC.md))
+
+ฉบับก่อนหน้า (2026-12-05, branch `feat/ncn-loader`) ดูได้จาก git history ของไฟล์นี้
 
 ## สถานะ
 
-Branch: `feat/ncn-loader`
+ทุกอย่างอยู่บน `main` และ push แล้ว (ล่าสุด `c1ed4df`) ไม่มี branch ค้าง
 
-ทำได้แล้ว
-- อ่านเพลง NCN (`crates/kuma-midi/src/ncn.rs`): `.mid` + `.lyr` (TIS-620) + `.cur`
-- เล่นผ่าน SoundFont และ cpal (`apps/desktop/src-tauri/src/player.rs`)
-- ค้นเพลง จองคิว เล่นต่อเนื่อง คิวอยู่ต่อหลังปิดแอป
-- YouTube: IFrame API ทางการ, วางลิงก์ หรือค้นด้วย Data API key ของผู้ใช้
-- หน้าจอคาราโอเกะ จอเนื้อร้อง แถบควบคุม คิว และปุ่มเต็มจอ
+ทำเสร็จแล้ว (รายละเอียดแต่ละข้ออยู่ใน [PLAN-gaps.md](PLAN-gaps.md))
+- เพลง MIDI: NCN และ EMK, เนื้อร้องไทย, คีย์ -6 ถึง +6, ความเร็ว 70–130%,
+  ทำนองนำ, ปิดช่องเสียง, ความดังเท่ากันทุกเพลง, เฟดเปลี่ยนเพลง
+- เสียง: EQ 10 ย่าน, เสียงก้อง, คอรัส, ชุดกลอง, สลับ SoundFont
+- YouTube: IFrame API ทางการ, ค้นและวางลิงก์, ปรับคีย์/EQ/ตัดเสียงร้องด้วย AI
+  (Windows เท่านั้น)
+- ค้นเพลงไม่ต้องใส่วรรณยุกต์ และค้นจากเนื้อร้อง (G4)
+- จอที่ 2 สำหรับทีวี (G1), จอรอมีแอนิเมชันและ QR
+- แขกจองจากมือถือด้วย QR, จำกัดเพลงต่อคน, แขกยกเลิก/คุมเพลงตัวเอง,
+  PIN แอดมิน (G5)
+- **G7 (ใหม่):** ธีม 8 แบบ (KUMA, คริสต์มาส, ปีใหม่, ทะเล, ซากุระ, นีออน,
+  ตามโลโก้, กำหนดเอง), โหมดจอเดียว (ซ่อนเมนูแล้วพิมพ์ค้นบนจอ มี QR ข้างๆ),
+  ตั้งค่าเครื่องจากแท็บเล็ตผ่านหน้าแอดมิน
+- Mac: workflow `Build desktop app` สร้าง `.dmg` universal และตัวติดตั้ง Windows,
+  สคริปต์ `scripts/run-kuma-mac.sh`
 
-ตรวจแล้วบน Windows
-- เทสต์ Rust ผ่าน, หน้าเว็บ build ผ่าน
-- เพลงจริง 50 เพลงโหลดและสังเคราะห์เสียงได้ ส่งออกอุปกรณ์เสียงได้
-- คิวและหน้าตาตรวจในเบราว์เซอร์โดยจำลองฝั่ง Rust
+ตรวจแล้ว (บน Windows)
+- เทสต์ Rust (`cargo test --workspace`), backend 57 ข้อ, หน้ามือถือ 45 ข้อ ผ่านหมด
+- หน้าเว็บ build ผ่าน, `cargo build -p kuma-desktop` ผ่านพร้อมค่า bundle ของ macOS
+- G7 ลองกับแอปจริงแล้ว: แท็บเล็ตส่งค่า → แอปเปลี่ยนตามภายใน 2–5 วินาที
+  (ใช้ backend ในเครื่องเท่านั้น)
 
 ยังไม่ได้ตรวจ
-- ทุกอย่างบน Mac
-- เนื้อร้องตรงกับเสียงไหม (ค่าเวลาตัวสุดท้ายของแต่ละบรรทัดใน `.cur` ถือเป็นเวลาจบบรรทัด เป็นข้อสันนิษฐาน)
-- YouTube เล่นจริงในแอป และการค้นด้วย key จริง
-- ปุ่มเต็มจอในแอปจริง
+- **ทุกอย่างบน Mac** ยังไม่เคยเปิดแอปบน Mac เลย และยังไม่เคยรัน workflow
+  `Build desktop app`
+- ฟังกับลำโพงจริงในห้องงาน (รายการใน [ISSUES.md](ISSUES.md) หัวข้อ
+  "ยังไม่ได้ลองกับเสียงจริง")
+- ซ้อมงานเต็มรูปแบบตาม [RUNBOOK-event.md](RUNBOOK-event.md)
 
-ยังไม่ได้ทำ
-- จองเพลงจากมือถือผ่าน LAN, จอที่ 2, ปรับคีย์/ความเร็วจากหน้าจอ
-- ไฟล์ติดตั้ง: ตอนนี้รันแบบ `tauri dev` (YouTube ใน build จริงอาจต้องแก้เรื่อง origin)
-- ออกแบบหน้าจอรอบจริงจัง
+## สิ่งที่ต้องทำก่อนวันงาน
+
+1. **[ผู้ใช้]** deploy backend ล่าสุดขึ้นเซิร์ฟเวอร์งาน แล้วรัน
+   `php artisan migrate` (มีคอลัมน์ใหม่ `host_commands.payload` สำหรับ G7)
+   เซิร์ฟเวอร์และ Cloudflare Tunnel ผู้ใช้เปิด/ปิดเอง ดู AGENTS.md ข้อ 0
+2. **[ผู้ใช้]** ในแอปกด **ตั้งค่า > สร้างรอบ** ใหม่ รหัสห้องเดิมในเครื่อง Windows
+   ถูกล้างไปตอนทดสอบ G7 เมื่อ 2026-12-19
+3. ซ้อมตาม checklist ใน RUNBOOK-event.md (มีข้อของธีม จอเดียว และแท็บเล็ตแล้ว)
+4. ถ้าจะใช้ Mac สำรอง: ทำตาม [MAC.md](MAC.md) แล้วเช็กรายการท้ายไฟล์นั้น
 
 ## เตรียม Mac
 
-ไฟล์ที่ **ไม่อยู่ใน git** ต้องคัดลอกเอง (USB หรือ LAN) และเก็บไว้นอก repo
-- โฟลเดอร์ `NCN` (มี `SONG`, `LYRICS`, `CURSOR`)
-- SoundFont `.sf2` (ใช้ SOMSAK2009 บน Windows)
+ต้องมี Xcode Command Line Tools (`xcode-select --install`), Rust (rustup) และ Node LTS
+ถ้าจะรันเทสต์ backend ต้องมี PHP 8.3+ และ Composer ด้วย (`brew install php composer`)
 
-ต้องมี Xcode Command Line Tools, Rust (rustup) และ Node
-
-```sh
-git fetch origin
-git switch feat/ncn-loader
-cd apps/desktop/ui && npm ci && cd ..
-KUMA_NCN_ROOT="/path/to/NCN" KUMA_SOUNDFONT="/path/to/font.sf2" ui/node_modules/.bin/tauri dev
-```
-
-ทดสอบกับไฟล์จริง (มีเสียงออกราว 2 วินาที):
+ไฟล์ที่ **ไม่อยู่ใน git** ต้องคัดลอกเอง (USB หรือ LAN) ห้าม commit
+- โฟลเดอร์ `NCN` (มี `SONG`, `LYRICS`, `CURSOR` และ `EMK`) บน Windows อยู่ที่
+  `F:\MIDI-2026-01\2026-01\NCN` และใน repo มี `NCN.zip` (แตกแล้ว 3.35 GB)
+- SoundFont SOMSAK2009 2026 สี่ไฟล์ (LIVE, BES-ROOM, BES-PA-V2, BES-YAMAHA)
+  ในโฟลเดอร์ `soundfont/` ของ repo บน Windows
+- `ai-vendor/` (โมเดลตัดเสียงร้อง) ไม่ต้องใช้บน Mac เพราะปุ่ม AI ปิดอยู่
 
 ```sh
-KUMA_NCN_ROOT="/path/to/NCN" KUMA_SOUNDFONT="/path/to/font.sf2" cargo test -p kuma-desktop -- --ignored --nocapture
+git clone https://github.com/ptsuriya/kuma-karaoke.git   # หรือ git pull ถ้ามีแล้ว
+cd kuma-karaoke
+KUMA_NCN_ROOT="/path/to/NCN" KUMA_SOUNDFONT="/path/to/font.sf2" scripts/run-kuma-mac.sh
 ```
 
-## แนวทางหน้าจอ
+ครั้งแรกแอปอ่านคลังเพลงราวหนึ่งนาที แล้วเก็บแคช (`.kuma_*`) ไว้ในโฟลเดอร์ NCN
 
-สรุปจากคู่มือของโปรแกรมคาราโอเกะที่ใช้เป็นตัวอย่างด้านการใช้งาน (อ่านคู่มืออย่างเดียว
-ไม่ได้ดูโค้ด ไม่ใช้ asset และไม่ commit ไฟล์คู่มือของเขา) ออกแบบและเขียนของเราเอง
+เทสต์ทั้งหมด (รันจากรากของ repo):
 
-- แถบควบคุมล่างจอ: เล่น/พัก, ถัดไป, เริ่มใหม่, ความดัง, ความเร็ว, คีย์ (-6 ถึง +6), เปิดปิดทำนองนำ
-- เนื้อร้อง 2 บรรทัดสลับกัน ปรับขนาด สี และตำแหน่งได้
-- ค้นหาภาษาไทยแบบไม่ต้องใส่วรรณยุกต์ และค้นจากเนื้อร้องได้
-- จอที่ 2 สำหรับผู้ชม และมือถือสแกน QR เพื่อจอง
-- จำกัดจำนวนเพลงต่อคน, ปรับความดังเพลงให้เท่ากัน
+```sh
+cargo test --workspace
+npm ci --prefix apps/desktop/ui && npm run build --prefix apps/desktop/ui
+npm ci --prefix apps/user-panel && npx --prefix apps/user-panel vitest run
+cd apps/backend-laravel && composer install && php artisan test
+```
 
-ลำดับที่แนะนำก่อนงาน: เนื้อร้องตรงเสียง → ปุ่มคีย์/พัก/ความดัง → จอที่ 2 →
-จองจากมือถือ → ความสวยงาม
+เทสต์ `GuestSpaTest` ของ backend ต้อง build หน้ามือถือก่อน
+(`npm run build --prefix apps/user-panel` เขียนลง `apps/backend-laravel/public/guest`)
 
-### อัปเดต 2026-12-10
+## จุดที่ควรรู้ในโค้ด
 
-- รีดีไซน์หน้าจอทั้งหมด: จอเวที (การ์ดเพลง, ขึ้นชื่อเพลงตอนอินโทร, จุดนับถอยหลัง,
-  เนื้อร้องไล่สีทอง, เพลงถัดไป, จอรอพร้อม QR), แถบควบคุม และแผงด้านขวา
-- แถบควบคุมมีครบ ยกเว้นความเร็ว: เล่น/พัก, ถัดไป, เริ่มใหม่, หยุด, ความดัง,
-  คีย์ -6 ถึง +6, ทำนองนำ คีย์ลัดอยู่ใน [SHORTCUTS.md](SHORTCUTS.md)
-- พักเพลง MIDI ทำในเอนจินเสียง (เฟดออก 80ms แล้วหยุดนาฬิกา) ผ่านเทสต์แล้ว
-  แต่ยังไม่ได้ฟังกับลำโพงจริง ดูรายการเช็กใน RUNBOOK-event.md
-- เปิดหน้าเว็บด้วย `npm run dev` ในเบราว์เซอร์ธรรมดาได้ ใช้ข้อมูลจำลอง
-  (`apps/desktop/ui/src/dev/mockTauri.ts` ชื่อเพลงและเนื้อร้องแต่งขึ้นเอง
-  ไม่ติดไปกับ build)
-- สีและรูปทรงใช้ design token ชุดเดียวกับ watch_together และ wrostlineever (ธีมหมี KUMA: ครีม, ขอบน้ำตาลเข้ม, เงาแข็ง) ค่าอยู่บนสุดของ `apps/desktop/ui/src/App.css` ถ้าฝั่งนั้นเปลี่ยน ให้แก้ตามกัน
-- ยังไม่ได้ทำ: ความเร็ว, จอที่ 2 แยกหน้าต่าง, ปรับขนาด/สีเนื้อร้อง
+- ธีม: สีทั้งแอปมาจากตัวแปร CSS บนสุดของ `apps/desktop/ui/src/App.css`
+  `src/theme.ts` เขียนทับตัวแปรเหล่านั้นบน `:root` จอทีวีตามผ่าน `localStorage`
+  เพิ่มธีมใหม่ได้ที่ `THEME_PRESETS` (และรายการใน
+  `apps/user-panel/src/admin/SettingsPanel.tsx` ถ้าจะให้แท็บเล็ตเลือกได้)
+- ตั้งค่าจากแท็บเล็ต: คีย์และช่วงค่าที่รับต้องตรงกันสองที่
+  `apps/backend-laravel/app/Support/HostSettings.php` และ
+  `apps/desktop/ui/src/sync/settings.ts`
+- คีย์ลัดอยู่สามที่: `App.tsx`, `SHORTCUTS` ใน `SettingsPanel.tsx` และ
+  [SHORTCUTS.md](SHORTCUTS.md)
+- ไฟล์ `apps/desktop/src-tauri/permissions/autogenerated/*.toml` บน Windows
+  ขึ้นว่าแก้ไขเพราะ line ending เท่านั้น ไม่ต้อง commit
+- เครื่องเรียก backend ได้เฉพาะ URL ใน `apps/desktop/src-tauri/capabilities`
+  (`localhost:8000`, `mhee-dev.rbru.ac.th`, `*.trycloudflare.com`)
+
+## ฟีเจอร์ที่แนะนำทำต่อ
+
+จากการเทียบกับ KaraFun, PCDJ Karaoki, Siglos และ VirtualDJ เมื่อ 2026-12-19
+เรียงตามความคุ้มสำหรับงาน
+
+1. วนคิวตามคน (ร้องคนละเพลงต่อรอบ)
+2. ปุ่มเสียงปรบมือ / เอฟเฟกต์
+3. ปรับขนาดและสีตัวเนื้อร้อง
+4. ประวัติผู้ร้องและคีย์ประจำตัว
+5. โหมดให้คะแนน, ร้องคู่, เพลงยอดฮิตบนมือถือ (หลังงานได้)
+
+ที่ยังไม่ทำตามแผนเดิมอยู่ใน PLAN-gaps.md หัวข้อ "ยังไม่ทำ"
 
 ## Prompt สำหรับ session ใหม่บน Mac
 
 ```text
-อ่าน AGENTS.md และ docs/HANDOFF.md ก่อน ทำงานบน branch feat/ncn-loader
-โปรเจกต์ KUMA Karaoke ใช้ในงานวันที่ 2026-12-25
+อ่าน AGENTS.md และ docs/HANDOFF.md ก่อน ทำงานบน main
+โปรเจกต์ KUMA Karaoke ใช้ในงานวันที่ 2026-12-25 เครื่องวันงานเป็น Windows
 
 เพลง NCN อยู่ที่ <ใส่ path> และ SoundFont อยู่ที่ <ใส่ path>
 
-งานแรก: เปิดแอปบน Mac ตาม HANDOFF.md ให้เล่น MIDI และ YouTube ได้จริง
-แล้วตรวจกับผมว่าเนื้อร้องตรงกับเสียงไหม
-งานถัดไป: ออกแบบหน้าจอให้สวยแบบโปรแกรมคาราโอเกะ (ออกแบบเอง ไม่คัดลอกของใคร)
-เสนอแบบให้ผมดูก่อนลงมือ
+งานแรก: เปิดแอปบน Mac ตาม docs/MAC.md (scripts/run-kuma-mac.sh)
+เช็กรายการท้าย MAC.md: เล่น MIDI 2-3 เพลง เนื้อร้องตรง YouTube เล่นได้
+ปุ่มคีย์/ตัดเสียงร้องของ YouTube ถูกซ่อน ลองธีมและโหมดจอเดียว
+รันเทสต์ทั้งหมดตาม HANDOFF.md แล้วรายงานสิ่งที่ใช้ไม่ได้บน Mac
 
-ห้าม commit เพลง SoundFont หรือ key และห้ามถอดรหัสไฟล์เพลงที่ถูกเข้ารหัส
+ห้าม commit เพลง SoundFont โมเดล AI หรือ key ห้ามแตะเซิร์ฟเวอร์ mhee-dev
+และ Cloudflare Tunnel เว้นแต่ผมสั่ง commit/push เมื่อผมสั่งเท่านั้น
 อธิบายเป็นภาษาไทย
 ```
