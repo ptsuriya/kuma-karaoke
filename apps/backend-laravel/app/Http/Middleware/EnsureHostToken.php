@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\AdminToken;
 use App\Models\Session;
 use Closure;
 use Illuminate\Http\Request;
@@ -9,7 +10,12 @@ use Symfony\Component\HttpFoundation\Response;
 
 class EnsureHostToken
 {
-    public function handle(Request $request, Closure $next): Response
+    /**
+     * `host.token` accepts only the desktop's host token. `host.token:admin`
+     * also accepts an unexpired admin token a phone got for the admin PIN,
+     * with the admin role only (G5).
+     */
+    public function handle(Request $request, Closure $next, string $allow = 'host'): Response
     {
         $header = $request->header('Authorization');
         if (! is_string($header) || ! str_starts_with($header, 'Bearer ')) {
@@ -44,22 +50,27 @@ class EnsureHostToken
             ], 401);
         }
 
-        $stored = $session->host_token_hash;
-        if (! is_string($stored) || $stored === '') {
-            return response()->json([
-                'message' => 'Unauthenticated.',
-            ], 401);
-        }
-
         $hash = hash('sha256', $token);
-        if (! hash_equals($stored, $hash)) {
-            return response()->json([
-                'message' => 'Unauthenticated.',
-            ], 401);
+        $stored = $session->host_token_hash;
+        if (is_string($stored) && $stored !== '' && hash_equals($stored, $hash)) {
+            $request->attributes->set('roles', ['host', 'admin']);
+
+            return $next($request);
         }
 
-        $request->attributes->set('roles', ['host', 'admin']);
+        if ($allow === 'admin'
+            && AdminToken::query()
+                ->where('session_id', $session->getKey())
+                ->where('token_hash', $hash)
+                ->where('expires_at', '>', now())
+                ->exists()) {
+            $request->attributes->set('roles', ['admin']);
 
-        return $next($request);
+            return $next($request);
+        }
+
+        return response()->json([
+            'message' => 'Unauthenticated.',
+        ], 401);
     }
 }

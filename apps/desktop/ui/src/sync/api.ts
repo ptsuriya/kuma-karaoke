@@ -15,9 +15,12 @@ export type PatchResult = {
   ok: boolean;
 };
 
+/** What a guest may do to their own song while it plays (G5). */
+export type GuestControl = "pause" | "resume" | "guide_off" | "guide_on" | "end";
+
 export type HostCommand = {
   id: number;
-  type: "skip" | "remove" | "move";
+  type: "skip" | "remove" | "move" | `guest_${GuestControl}`;
   request_id: string | null;
   to_index: number | null;
   expected_queue_version: number;
@@ -104,6 +107,27 @@ export function patchRequestStatus(
       expected_queue_version: expectedQueueVersion,
       ...(reason ? { reason } : {}),
     },
+  });
+}
+
+export type GuestRules = { request_limit: number; admin_pin_set: boolean };
+
+/**
+ * Sets how many songs each guest may have waiting and the 4-digit admin PIN
+ * for phones (G5). `admin_pin: null` removes the PIN; leaving it out keeps it.
+ */
+export function putGuestRules(
+  baseUrl: string,
+  token: string,
+  code: string,
+  rules: { request_limit?: number; admin_pin?: string | null },
+): Promise<HttpResult<GuestRules>> {
+  return httpRequest<GuestRules>({
+    baseUrl,
+    token,
+    method: "PUT",
+    path: `${sessionPath(code)}/guest-rules`,
+    body: rules,
   });
 }
 

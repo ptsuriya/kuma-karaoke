@@ -17,7 +17,9 @@ import {
   runPendingSync,
   uploadCatalog,
 } from "./loop";
+import { putGuestRules, type GuestControl } from "./api";
 import {
+  clampLimit,
   hasSession,
   loadSyncConfig,
   saveSyncConfig,
@@ -37,6 +39,8 @@ type Accessors = {
   enqueue: (items: QueueItem[]) => void;
   updateQueue: (change: (items: QueueItem[]) => QueueItem[]) => void;
   advance: () => void;
+  /** A guest paused, resumed or toggled the guide melody of their own song. */
+  guestControl: (action: Exclude<GuestControl, "end">) => void;
 };
 
 export function useHostSync(songs: SongEntry[], accessors: Accessors) {
@@ -105,6 +109,7 @@ export function useHostSync(songs: SongEntry[], accessors: Accessors) {
             if (applied.queue !== current.getQueue()) {
               current.updateQueue(() => applied.queue);
             }
+            if (applied.guest) current.guestControl(applied.guest);
             if (applied.advance) current.advance();
           },
         );
@@ -190,7 +195,11 @@ export function useHostSync(songs: SongEntry[], accessors: Accessors) {
     setStatus("กำลังสร้างรอบ...");
     const result = await createHostSession(cfg.backendUrl, "");
     if (result.ok && result.joinCode && result.hostToken) {
-      updateConfig({ joinCode: result.joinCode, hostToken: result.hostToken });
+      // A new room starts with the default limit and no admin PIN.
+      updateConfig({ joinCode: result.joinCode, hostToken: result.hostToken, adminPinSet: false });
+      void putGuestRules(cfg.backendUrl, result.hostToken, result.joinCode, {
+        request_limit: configRef.current.guestLimit,
+      }).catch(() => undefined);
       setOnlineState(true);
       setStatus(`สร้างรอบแล้ว รหัสเข้าร่วม: ${result.joinCode}`);
       return true;
@@ -218,6 +227,45 @@ export function useHostSync(songs: SongEntry[], accessors: Accessors) {
     return result.ok;
   }, [setOnlineState]);
 
+  /**
+   * Sends the guest request limit and, when `pin` is given, the admin PIN
+   * (`null` removes it). Only whether a PIN is set is remembered locally.
+   */
+  const saveGuestRules = useCallback(
+    async (limit: number, pin?: string | null) => {
+      const cfg = configRef.current;
+      const requestLimit = clampLimit(limit);
+      if (!hasSession(cfg)) {
+        updateConfig({ guestLimit: requestLimit });
+        setStatus("บันทึกแล้ว จะส่งให้ระบบขอเพลงเมื่อสร้างรอบ");
+        return false;
+      }
+      const rules: { request_limit: number; admin_pin?: string | null } = { request_limit: requestLimit };
+      if (pin !== undefined) rules.admin_pin = pin;
+      try {
+        const result = await putGuestRules(cfg.backendUrl, cfg.hostToken, cfg.joinCode, rules);
+        if (result.ok && result.data) {
+          updateConfig({ guestLimit: result.data.request_limit, adminPinSet: result.data.admin_pin_set });
+          setOnlineState(true);
+          setStatus(
+            pin === undefined
+              ? `แขกขอค้างได้คนละ ${result.data.request_limit} เพลง`
+              : pin === null
+                ? "ลบ PIN ผู้ดูแลแล้ว มือถือที่เข้าไว้ถูกออกจากระบบ"
+                : "ตั้ง PIN ผู้ดูแลแล้ว มือถือที่เข้าไว้ก่อนหน้าต้องใส่ PIN ใหม่",
+          );
+          return true;
+        }
+        setStatus(`บันทึกกติกาไม่สำเร็จ (${result.status})`);
+      } catch {
+        setStatus("บันทึกกติกาไม่สำเร็จ เชื่อมต่อระบบขอเพลงไม่ได้");
+      }
+      setOnlineState(false);
+      return false;
+    },
+    [updateConfig, setOnlineState],
+  );
+
   return {
     config,
     online,
@@ -227,5 +275,6 @@ export function useHostSync(songs: SongEntry[], accessors: Accessors) {
     createSession,
     uploadLibrary,
     notifyPlayback,
+    saveGuestRules,
   };
 }

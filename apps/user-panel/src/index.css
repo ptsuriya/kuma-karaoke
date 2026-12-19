@@ -503,3 +503,7 @@ h1 {
 .status-pill.status-completed { background: rgba(142, 228, 168, 0.2); color: #b8f0c8; }
 .status-pill.status-cancelled,
 .status-pill.status-failed { background: rgba(255,154,154,0.14); color: #ffd3d3; }
+
+/* G5: admin PIN login */
+.pin-login { display: grid; gap: 10px; }
+.pin-login .input { font-size: 24px; letter-spacing: 0.4em; text-align: center; }

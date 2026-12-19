@@ -1,5 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { fetchLibrary, submitRequest, type LibraryItem } from './api'
+import {
+  ApiError,
+  cancelMyRequest,
+  controlMySong,
+  fetchLibrary,
+  submitRequest,
+  type LibraryItem,
+} from './api'
 import { coverArt, youtubeThumbnail } from './coverArt'
 import { createIdempotencyKey } from './idempotency'
 import {
@@ -13,7 +20,7 @@ import {
 } from './requestStore'
 import { AdminApp, parseAdminHash, type AdminRoute } from './admin'
 import { currentJoinCode } from './route'
-import type { QueueItem, SessionRequest } from './types'
+import type { MyRequest, MyRequests, QueueItem, SongControl } from './types'
 import { useMyRequests } from './useRequests'
 import { useSnapshot } from './useSnapshot'
 import { youtubeId } from './youtube'
@@ -116,23 +123,68 @@ function statusLabel(status: string): string {
   return map[status] ?? status
 }
 
-function RequestRow({ req }: { req: SessionRequest }) {
+/** A request the guest may still take back: the host has not started it. */
+const CANCELLABLE = new Set(['Pending', 'Accepted', 'Queued'])
+
+function RequestRow({
+  req,
+  playing,
+  busy,
+  guideOff,
+  paused,
+  onCancel,
+  onControl,
+}: {
+  req: MyRequest
+  playing: boolean
+  busy: boolean
+  guideOff: boolean
+  paused: boolean
+  onCancel: () => void
+  onControl: (action: SongControl) => void
+}) {
+  const status = playing ? 'Playing' : req.status
   return (
     <li className="my-request-row">
       <div className="my-request-main">
         <div className="queue-title">{req.title}</div>
         {req.artist ? <div className="queue-artist">{req.artist}</div> : null}
+        {playing ? (
+          <div className="admin-actions" aria-label="ควบคุมเพลงของฉัน">
+            <button type="button" className="btn-secondary" disabled={busy} onClick={() => onControl(paused ? 'resume' : 'pause')}>
+              {paused ? 'เล่นต่อ' : 'พัก'}
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={busy}
+              onClick={() => onControl(guideOff ? 'guide_on' : 'guide_off')}
+            >
+              {guideOff ? 'เปิดทำนองนำ' : 'ปิดทำนองนำ'}
+            </button>
+            <button type="button" className="btn-secondary" disabled={busy} onClick={() => onControl('end')}>
+              จบเพลง
+            </button>
+          </div>
+        ) : null}
       </div>
-      <span className={`status-pill status-${req.status.toLowerCase()}`}>{statusLabel(req.status)}</span>
+      <span className={`status-pill status-${status.toLowerCase()}`}>{statusLabel(status)}</span>
+      {!playing && CANCELLABLE.has(req.status) ? (
+        <button type="button" className="btn-secondary" disabled={busy} onClick={onCancel}>
+          ยกเลิก
+        </button>
+      ) : null}
     </li>
   )
 }
 
 function RequestSection({
   code,
+  guestId,
   onSubmitted,
 }: {
   code: string
+  guestId: string
   onSubmitted: () => Promise<void>
 }) {
   const [singerName, setSingerName] = useState<string>(() => loadSingerName())
@@ -215,6 +267,7 @@ function RequestSection({
       await submitRequest({
         code,
         idempotencyKey: attempt.idempotencyKey,
+        guestId,
         singerName: attempt.singerName,
         mediaSource: attempt.mediaSource,
         songId: attempt.songId,
@@ -232,7 +285,14 @@ function RequestSection({
       setPitchAdj(0)
       setNotice('ส่งคำขอแล้ว')
       await onSubmitted()
-    } catch {
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 429 && err.serverMessage) {
+        // Over this guest's request limit: retrying will not help yet.
+        clearPendingAttempt()
+        setPendingAttempt(null)
+        setError(err.serverMessage)
+        return
+      }
       // Keep pending attempt so a retry reuses the same idempotency key.
       setError('ส่งไม่สำเร็จ กดลองใหม่ได้ (จะไม่ส่งซ้ำ)')
     } finally {
@@ -395,19 +455,75 @@ function RequestSection({
   )
 }
 
-function MyRequests({ requests }: { requests: SessionRequest[] }) {
+function MyRequestsPanel({
+  code,
+  guestId,
+  mine,
+  refresh,
+}: {
+  code: string
+  guestId: string
+  mine: MyRequests | null
+  refresh: () => Promise<void>
+}) {
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState<string | null>(null)
+  // What this phone last asked for, so the buttons show the opposite action.
+  const [paused, setPaused] = useState(false)
+  const [guideOff, setGuideOff] = useState(false)
+  const playingId = mine?.nowPlayingRequestId ?? null
+  const ownPlaying = !!mine && mine.requests.some((req) => req.id === playingId)
+  useEffect(() => {
+    setPaused(false)
+    setGuideOff(false)
+  }, [playingId])
+
+  async function act(run: () => Promise<void>, done: string) {
+    setBusy(true)
+    setMessage(null)
+    try {
+      await run()
+      setMessage(done)
+      await refresh()
+    } catch (err) {
+      setMessage(err instanceof ApiError && err.serverMessage ? err.serverMessage : 'ทำไม่สำเร็จ ลองใหม่อีกครั้ง')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const requests = mine?.requests ?? []
+  const left = mine ? Math.max(0, mine.limit - mine.waiting) : null
   return (
     <section className="panel">
       <div className="panel-head">
-        <p className="panel-label">คำขอของฉัน</p>
-        <span className="queue-count">{requests.length} รายการ</span>
+        <p className="panel-label">เพลงของฉัน</p>
+        {left !== null ? (
+          <span className="queue-count">{left > 0 ? `ขอได้อีก ${left} เพลง` : 'รอเพลงของคุณก่อน'}</span>
+        ) : null}
       </div>
+      {message ? <div className="form-notice" role="status">{message}</div> : null}
       {requests.length === 0 ? (
         <div className="empty-state">ยังไม่มีคำขอจากเครื่องนี้</div>
       ) : (
         <ul className="my-requests">
           {requests.map((req) => (
-            <RequestRow key={req.idempotency_key} req={req} />
+            <RequestRow
+              key={req.id}
+              req={req}
+              playing={ownPlaying && req.id === playingId}
+              busy={busy}
+              paused={paused}
+              guideOff={guideOff}
+              onCancel={() => void act(() => cancelMyRequest(code, req.id, guestId), 'ยกเลิกแล้ว')}
+              onControl={(action) =>
+                void act(async () => {
+                  await controlMySong(code, req.id, guestId, action)
+                  if (action === 'pause' || action === 'resume') setPaused(action === 'pause')
+                  if (action === 'guide_off' || action === 'guide_on') setGuideOff(action === 'guide_off')
+                }, 'ส่งคำสั่งแล้ว')
+              }
+            />
           ))}
         </ul>
       )}
@@ -429,7 +545,7 @@ function App() {
   }, [])
 
   const { snapshot, offline, loading, error } = useSnapshot(admin ? null : code)
-  const { mine, refresh } = useMyRequests(admin ? null : code)
+  const { mine, guestId, refresh } = useMyRequests(admin ? null : code)
 
   if (admin) {
     return <AdminApp code={admin.code} token={admin.token} />
@@ -451,8 +567,8 @@ function App() {
         </section>
       ) : null}
 
-      {code ? <RequestSection code={code} onSubmitted={refresh} /> : null}
-      {code ? <MyRequests requests={mine} /> : null}
+      {code ? <RequestSection code={code} guestId={guestId} onSubmitted={refresh} /> : null}
+      {code ? <MyRequestsPanel code={code} guestId={guestId} mine={mine} refresh={refresh} /> : null}
 
       {code && loading && !snapshot ? (
         <section className="panel">

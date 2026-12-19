@@ -1,33 +1,30 @@
 import { useCallback, useEffect, useState } from 'react'
-import { fetchRequests } from './api'
-import { loadSubmittedKeys } from './requestStore'
-import type { SessionRequest } from './types'
+import { fetchMyRequests } from './api'
+import { loadGuestId } from './requestStore'
+import type { MyRequests } from './types'
 
-const POLL_MS = 5000
+const POLL_MS = 4000
 
+/** Polls this phone's own requests (G5): limit, songs waiting, what is playing. */
 export function useMyRequests(code: string | null): {
-  mine: SessionRequest[]
+  mine: MyRequests | null
+  guestId: string
   refresh: () => Promise<void>
 } {
-  const [mine, setMine] = useState<SessionRequest[]>([])
+  const [guestId] = useState(loadGuestId)
+  const [mine, setMine] = useState<MyRequests | null>(null)
 
   const refresh = useCallback(async () => {
     if (!code) {
-      setMine([])
-      return
-    }
-    const keys = new Set(loadSubmittedKeys())
-    if (keys.size === 0) {
-      setMine([])
+      setMine(null)
       return
     }
     try {
-      const all = await fetchRequests(code)
-      setMine(all.filter((r) => keys.has(r.idempotency_key)))
+      setMine(await fetchMyRequests(code, guestId))
     } catch {
       // keep previous list on transient error
     }
-  }, [code])
+  }, [code, guestId])
 
   useEffect(() => {
     void refresh()
@@ -38,5 +35,5 @@ export function useMyRequests(code: string | null): {
     return () => window.clearInterval(timer)
   }, [code, refresh])
 
-  return { mine, refresh }
+  return { mine, guestId, refresh }
 }

@@ -2,7 +2,7 @@
 // React, or localStorage, so it can be unit-tested independently once the
 // desktop UI package gets a test runner.
 import { midiPitch, songTempo, type QueueItem, type SongEntry } from "../useQueue";
-import type { HostCommand } from "./api";
+import type { GuestControl, HostCommand } from "./api";
 
 export type RequestMeta = {
   requestId?: string;
@@ -44,7 +44,18 @@ export type Resolution =
 export type CommandApplication = {
   queue: QueueItem[];
   advance: boolean;
+  /** A guest's pause/resume/guide request for the song playing now. */
+  guest?: Exclude<GuestControl, "end">;
 };
+
+const GUEST_CONTROLS: readonly GuestControl[] = ["pause", "resume", "guide_off", "guide_on", "end"];
+
+/** `guest_pause` → `pause`, or null when `type` is not a guest command. */
+export function guestControl(type: unknown): GuestControl | null {
+  if (typeof type !== "string" || !type.startsWith("guest_")) return null;
+  const action = type.slice(6) as GuestControl;
+  return GUEST_CONTROLS.includes(action) ? action : null;
+}
 
 /** Reject malformed command payloads before they can reach queue/playback code. */
 export function parseHostCommand(value: unknown): HostCommand | null {
@@ -57,7 +68,7 @@ export function parseHostCommand(value: unknown): HostCommand | null {
     typeof id !== "number" ||
     !Number.isSafeInteger(id) ||
     id < 1 ||
-    (type !== "skip" && type !== "remove" && type !== "move") ||
+    (type !== "skip" && type !== "remove" && type !== "move" && guestControl(type) === null) ||
     typeof expectedVersion !== "number" ||
     !Number.isSafeInteger(expectedVersion) ||
     expectedVersion < 0
@@ -80,6 +91,17 @@ export function parseHostCommand(value: unknown): HostCommand | null {
   }
 
   if (typeof requestId !== "string" || requestId.length === 0) return null;
+  const guest = guestControl(type);
+  if (guest) {
+    if (toIndex !== null && toIndex !== undefined) return null;
+    return {
+      id,
+      type: `guest_${guest}`,
+      request_id: requestId,
+      to_index: null,
+      expected_queue_version: expectedVersion,
+    };
+  }
   if (type === "remove") {
     if (toIndex !== null && toIndex !== undefined) return null;
     return {
@@ -100,7 +122,7 @@ export function parseHostCommand(value: unknown): HostCommand | null {
   }
   return {
     id,
-    type,
+    type: "move",
     request_id: requestId,
     to_index: toIndex,
     expected_queue_version: expectedVersion,
@@ -118,6 +140,15 @@ export function applyHostCommand(
   }
 
   if (!command.request_id) return { queue, advance: false };
+
+  // A guest controls only their own song, and only while it is playing.
+  const guest = guestControl(command.type);
+  if (guest) {
+    if (nowPlaying?.requestId !== command.request_id) return { queue, advance: false };
+    if (guest === "end") return { queue, advance: true };
+    return { queue, advance: false, guest };
+  }
+
   const index = queue.findIndex((item) => item.requestId === command.request_id);
   if (index < 0) return { queue, advance: false };
 

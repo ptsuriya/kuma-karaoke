@@ -182,6 +182,18 @@ build release ถ้าช้าเกิน ลดเป็น 30 วินา�
 **เทสต์:** Feature test ของ Laravel: เกินจำนวน → 429, guest_id อื่นยกเลิก
 ไม่ได้, คำสั่งตอนเพลงไม่ได้เล่น → ปฏิเสธ, PIN ผิดหลายครั้ง → ล็อก
 
+**สถานะ 2026-12-19: ทำแล้ว (ยังไม่ได้ deploy)**
+- backend: `GuestRequestController` (รายการเพลงของฉัน / ยกเลิก / คุมเพลง), `GuestRulesController`
+  (`PUT guest-rules` จำนวนต่อแขก 1-20 และ PIN, `POST admin-login`), ตาราง `admin_tokens`, migration
+  `2026_12_12_000001` นับเฉพาะเพลงที่ยังรอ: Pending บวกเพลงที่ยังอยู่ในคิวของโฮสต์ (เพลงที่โฮสต์ลบหรือเล่นแล้วไม่นับ)
+  PIN เก็บแบบ bcrypt ผิด 5 ครั้งล็อก 5 นาที token อยู่ได้ 12 ชั่วโมง ตั้ง PIN ใหม่แล้วมือถือที่เข้าไว้ต้องเข้าใหม่
+  token จาก PIN สั่งคิวได้อย่างเดียว ส่ง snapshot / library / กติกาไม่ได้
+- แก้บั๊กเดิม: หน้ามือถือไม่ส่ง `tempo_adj` (backend ตอบ 422 ทุกคำขอ) และอ่านคำขอของตัวเองจาก endpoint ที่ต้องใช้ host token
+- เทสต์: `GuestRulesApiTest` 10 ข้อ, backend ทั้งหมด 53 ผ่าน, user-panel vitest 42 ผ่าน
+- รันเทสต์ backend บนเครื่องนี้ต้องเปิด openssl เอง: `php -d extension=openssl vendor/phpunit/phpunit/phpunit`
+  และต้อง build user-panel ก่อน (`npm --prefix apps/user-panel run build`) ไม่งั้น GuestSpaTest 2 ข้อไม่ผ่าน
+- ขึ้นเซิร์ฟเวอร์งานต้องรัน migration ใหม่ ทำตอนผู้ใช้สั่ง deploy เท่านั้น
+
 ---
 
 ## G6 เสียง MIDI: reverb, chorus, ชุดกลอง — `feat/synth-fx`

@@ -1,6 +1,9 @@
+import { createIdempotencyKey } from './idempotency'
+
 const SINGER_NAME_KEY = 'kuma.singerName'
 const SUBMITTED_KEYS_KEY = 'kuma.submittedKeys'
 const PENDING_ATTEMPT_KEY = 'kuma.pendingAttempt'
+const GUEST_ID_KEY = 'kuma.guestId'
 
 export interface PendingAttempt {
   idempotencyKey: string
@@ -35,6 +38,18 @@ function safeRemove(key: string): void {
   } catch {
     // ignore
   }
+}
+
+/**
+ * This phone's guest id, made once and kept. The backend counts requests
+ * against it and only lets this id cancel or control its own songs (G5).
+ */
+export function loadGuestId(): string {
+  const stored = safeGet(GUEST_ID_KEY)
+  if (stored && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(stored)) return stored
+  const id = createIdempotencyKey()
+  safeSet(GUEST_ID_KEY, id)
+  return id
 }
 
 export function loadSingerName(): string {

@@ -25,7 +25,8 @@ class SubmitSongRequestRequest extends FormRequest
             'song_id' => ['required', 'string', 'min:1', 'max:255'],
             'media_source' => ['required', 'string', Rule::in(self::MEDIA_SOURCES)],
             'pitch_adj' => ['required', 'integer', 'between:-12,12'],
-            'tempo_adj' => ['required', 'numeric', 'between:0.5,2'],
+            // The guest app does not offer speed; missing means 1.0.
+            'tempo_adj' => ['sometimes', 'numeric', 'between:0.5,2'],
             'idempotency_key' => ['required', 'string', 'min:1', 'max:255'],
             'guest_id' => ['nullable', 'uuid'],
             'extra' => ['nullable', 'array'],

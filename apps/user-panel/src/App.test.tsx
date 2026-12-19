@@ -10,7 +10,12 @@ function jsonResponse(data: unknown, status = 200) {
   })
 }
 
-function makeFetchMock(overrides?: { library?: unknown[]; requests?: unknown[]; postStatus?: number }) {
+function makeFetchMock(overrides?: {
+  library?: unknown[]
+  mine?: unknown
+  postStatus?: number
+  postBody?: unknown
+}) {
   const calls: Array<{ url: string; init?: RequestInit }> = []
   const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
@@ -40,11 +45,16 @@ function makeFetchMock(overrides?: { library?: unknown[]; requests?: unknown[]; 
     if (url.includes('/library')) {
       return jsonResponse(overrides?.library ?? [])
     }
-    if (url.includes('/requests') && (!init || init.method === undefined || init.method === 'GET')) {
-      return jsonResponse(overrides?.requests ?? [])
+    if (url.includes('/guests/')) {
+      return jsonResponse(
+        overrides?.mine ?? { limit: 3, waiting: 0, now_playing_request_id: null, requests: [] },
+      )
+    }
+    if (url.match(/\/requests\/[^/]+\/(cancel|control)$/) && init?.method === 'POST') {
+      return jsonResponse({}, 200)
     }
     if (url.includes('/requests') && init?.method === 'POST') {
-      return jsonResponse({}, overrides?.postStatus ?? 201)
+      return jsonResponse(overrides?.postBody ?? {}, overrides?.postStatus ?? 201)
     }
     return jsonResponse({}, 404)
   })
@@ -214,5 +224,107 @@ describe('App', () => {
     await waitFor(() => expect(postCount).toBe(2))
     expect(keys[0]).toBeTruthy()
     expect(keys[0]).toBe(keys[1])
+  })
+
+  it('sends this phone\'s guest id and normal speed with each request', async () => {
+    const { fn, calls } = makeFetchMock({ library: [{ song_id: 'folder/1', title: 'Song A' }] })
+    vi.stubGlobal('fetch', fn)
+    render(<App />)
+
+    fireEvent.change(await screen.findByPlaceholderText('เช่น โบว์'), { target: { value: 'โบว์' } })
+    fireEvent.change(screen.getByPlaceholderText('พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์'), { target: { value: 'Song' } })
+    fireEvent.click(await screen.findByRole('button', { name: /Song A/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'ส่งคำขอ' }))
+
+    await waitFor(() => expect(calls.some((c) => c.init?.method === 'POST')).toBe(true))
+    const post = calls.find((c) => c.url.endsWith('/requests') && c.init?.method === 'POST')
+    const body = JSON.parse(String(post?.init?.body)) as Record<string, unknown>
+    expect(body.guest_id).toBe(localStorage.getItem('kuma.guestId'))
+    expect(String(body.guest_id)).toMatch(/^[0-9a-f-]{36}$/)
+    expect(body.tempo_adj).toBe(1)
+    expect(body.extra).toEqual({ title: 'Song A' })
+    // The same id is used to list this phone's songs.
+    expect(calls.some((c) => c.url.includes(`/guests/${String(body.guest_id)}/requests`))).toBe(true)
+  })
+
+  it('shows the server\'s message when the guest is at the limit', async () => {
+    const { fn } = makeFetchMock({
+      library: [{ song_id: 'folder/1', title: 'Song A' }],
+      postStatus: 429,
+      postBody: { error: 'guest_limit', message: 'คุณขอเพลงค้างไว้ครบ 3 เพลงแล้ว รอให้เพลงของคุณได้ร้องก่อนนะ', limit: 3 },
+    })
+    vi.stubGlobal('fetch', fn)
+    render(<App />)
+
+    fireEvent.change(await screen.findByPlaceholderText('เช่น โบว์'), { target: { value: 'โบว์' } })
+    fireEvent.change(screen.getByPlaceholderText('พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์'), { target: { value: 'Song' } })
+    fireEvent.click(await screen.findByRole('button', { name: /Song A/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'ส่งคำขอ' }))
+
+    expect(await screen.findByText('คุณขอเพลงค้างไว้ครบ 3 เพลงแล้ว รอให้เพลงของคุณได้ร้องก่อนนะ')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'ลองส่งอีกครั้ง' })).not.toBeInTheDocument()
+  })
+
+  it('lists my songs, cancels a waiting one and controls the one playing', async () => {
+    const { fn, calls } = makeFetchMock({
+      mine: {
+        limit: 3,
+        waiting: 1,
+        now_playing_request_id: 'r-play',
+        requests: [
+          { id: 'r-wait', status: 'Queued', song_id: 'A/1', media_source: 'midi', extra: { title: 'เพลงรอ' } },
+          { id: 'r-play', status: 'Playing', song_id: 'A/2', media_source: 'midi', extra: { title: 'เพลงเล่นอยู่' } },
+        ],
+      },
+    })
+    vi.stubGlobal('fetch', fn)
+    render(<App />)
+
+    expect(await screen.findByText('ขอได้อีก 2 เพลง')).toBeInTheDocument()
+    expect(screen.getByText('เพลงรอ')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'ยกเลิก' }))
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith('/requests/r-wait/cancel'))).toBe(true))
+    const cancel = calls.find((c) => c.url.endsWith('/requests/r-wait/cancel'))
+    expect(JSON.parse(String(cancel?.init?.body)).guest_id).toBe(localStorage.getItem('kuma.guestId'))
+
+    fireEvent.click(await screen.findByRole('button', { name: 'ปิดทำนองนำ' }))
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith('/requests/r-play/control'))).toBe(true))
+    const control = calls.find((c) => c.url.endsWith('/requests/r-play/control'))
+    expect(JSON.parse(String(control?.init?.body)).action).toBe('guide_off')
+    expect(await screen.findByRole('button', { name: 'เปิดทำนองนำ' })).toBeInTheDocument()
+  })
+
+  it('asks for the admin PIN when the admin link has no token', async () => {
+    window.location.hash = '#/admin/ROOM1'
+    sessionStorage.clear()
+    const calls: Array<{ url: string; init?: RequestInit }> = []
+    const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      calls.push({ url, init })
+      if (url.includes('/snapshot')) return jsonResponse({ queue_version: 1, now_playing: null, queue: [] })
+      if (url.endsWith('/admin-login')) {
+        const pin = (JSON.parse(String(init?.body)) as { pin: string }).pin
+        return pin === '1234'
+          ? jsonResponse({ token: 'admin-token', expires_at: '2026-12-26T00:00:00Z' })
+          : jsonResponse({ error: 'wrong_pin', message: 'PIN ไม่ถูกต้อง', attempts_left: 4 }, 401)
+      }
+      return jsonResponse({}, 404)
+    })
+    vi.stubGlobal('fetch', fn)
+    render(<App />)
+
+    const field = await screen.findByLabelText('PIN ผู้ดูแล 4 หลัก')
+    fireEvent.change(field, { target: { value: '9999' } })
+    fireEvent.click(screen.getByRole('button', { name: 'เข้าสู่ระบบ' }))
+    expect(await screen.findByText('PIN ไม่ถูกต้อง')).toBeInTheDocument()
+
+    fireEvent.change(field, { target: { value: '12a34' } })
+    expect((field as HTMLInputElement).value).toBe('1234')
+    fireEvent.click(screen.getByRole('button', { name: 'เข้าสู่ระบบ' }))
+    expect(await screen.findByText('ยังไม่มีเพลงในคิว')).toBeInTheDocument()
+    expect(sessionStorage.getItem('kuma.adminToken.ROOM1')).toBe('admin-token')
+    // The PIN never goes into the URL.
+    expect(window.location.hash).toBe('#/admin/ROOM1')
   })
 })

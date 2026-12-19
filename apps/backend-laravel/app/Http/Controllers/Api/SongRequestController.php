@@ -5,8 +5,10 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\SubmitSongRequestRequest;
 use App\Http\Requests\UpdateRequestStatusRequest;
+use App\Models\Guest;
 use App\Models\Session;
 use App\Models\SongRequest;
+use App\Support\GuestQueue;
 use App\Support\IllegalTransitionException;
 use App\Support\RequestStateMachine;
 use Illuminate\Http\JsonResponse;
@@ -57,6 +59,24 @@ class SongRequestController extends Controller
                     return [$existing, $lockedSession->queue_version, false];
                 }
 
+                // G5: a guest may only have so many songs waiting.
+                $guestId = $data['guest_id'] ?? null;
+                if ($guestId !== null
+                    && GuestQueue::waitingCount($lockedSession, $guestId) >= (int) $lockedSession->guest_request_limit) {
+                    return [null, $lockedSession->queue_version, false];
+                }
+
+                // The phone makes up its own guest id; the first request
+                // registers it (song_requests.guest_id references guests).
+                if ($guestId !== null && ! Guest::query()->whereKey($guestId)->exists()) {
+                    $guest = new Guest([
+                        'session_id' => $lockedSession->getKey(),
+                        'display_name' => $data['singer_name'],
+                    ]);
+                    $guest->id = $guestId;
+                    $guest->save();
+                }
+
                 $songRequest = SongRequest::create([
                     'session_id' => $lockedSession->getKey(),
                     'guest_id' => $data['guest_id'] ?? null,
@@ -64,7 +84,7 @@ class SongRequestController extends Controller
                     'song_id' => $data['song_id'],
                     'media_source' => $data['media_source'],
                     'pitch_adj' => $data['pitch_adj'],
-                    'tempo_adj' => $data['tempo_adj'],
+                    'tempo_adj' => $data['tempo_adj'] ?? 1.0,
                     'status' => 'Pending',
                     'idempotency_key' => $data['idempotency_key'],
                     'source' => 'lan',
@@ -77,6 +97,16 @@ class SongRequestController extends Controller
                 return [$songRequest, $lockedSession->refresh()->queue_version, true];
             }
         );
+
+        if ($songRequest === null) {
+            $limit = (int) $session->refresh()->guest_request_limit;
+
+            return response()->json([
+                'error' => 'guest_limit',
+                'message' => "คุณขอเพลงค้างไว้ครบ {$limit} เพลงแล้ว รอให้เพลงของคุณได้ร้องก่อนนะ",
+                'limit' => $limit,
+            ], 429);
+        }
 
         return response()->json(
             $songRequest->toArray() + ['queue_version' => $currentQueueVersion],

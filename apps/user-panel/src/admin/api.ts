@@ -44,3 +44,40 @@ export async function sendHostCommand(input: SendHostCommandInput): Promise<void
   if (res.status === 200 || res.status === 201) return
   throw new AdminApiError(res.status, `command ${res.status}`)
 }
+
+const ADMIN_TOKEN_KEY = 'kuma.adminToken.'
+
+/** An admin token this tab got from the PIN; kept for the tab only, never in a URL. */
+export function loadAdminToken(code: string): string | null {
+  try {
+    return sessionStorage.getItem(ADMIN_TOKEN_KEY + code)
+  } catch {
+    return null
+  }
+}
+
+export function saveAdminToken(code: string, token: string | null): void {
+  try {
+    if (token) sessionStorage.setItem(ADMIN_TOKEN_KEY + code, token)
+    else sessionStorage.removeItem(ADMIN_TOKEN_KEY + code)
+  } catch {
+    // private mode: the token lives only in memory
+  }
+}
+
+/** Trades the host's 4-digit admin PIN for a 12-hour admin token (G5). */
+export async function adminLogin(code: string, pin: string): Promise<string> {
+  const res = await fetch(`/api/sessions/${encodeURIComponent(code)}/admin-login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ pin }),
+  })
+  let data: { token?: unknown; message?: unknown } = {}
+  try {
+    data = (await res.json()) as typeof data
+  } catch {
+    // no JSON body
+  }
+  if (res.ok && typeof data.token === 'string') return data.token
+  throw new AdminApiError(res.status, typeof data.message === 'string' ? data.message : 'เข้าสู่ระบบไม่สำเร็จ')
+}

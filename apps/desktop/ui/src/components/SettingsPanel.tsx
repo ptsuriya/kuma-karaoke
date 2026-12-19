@@ -54,9 +54,12 @@ export function SettingsPanel(props: {
     updateConfig: (patch: Partial<SyncConfig>) => void;
     createSession: () => Promise<unknown>;
     uploadLibrary: () => Promise<unknown>;
+    saveGuestRules: (limit: number, pin?: string | null) => Promise<boolean>;
   };
 }) {
   const [showKey, setShowKey] = useState(false);
+  const [guestLimit, setGuestLimit] = useState(String(props.sync.config.guestLimit));
+  const [pin, setPin] = useState("");
   const { sync } = props;
   const fade = props.crossfadeSeconds;
 
@@ -198,6 +201,67 @@ export function SettingsPanel(props: {
             รหัสเข้าร่วม <b>{sync.config.joinCode}</b>
           </p>
         )}
+        <div className="set-guest-rules">
+          <label>
+            แขกขอเพลงค้างได้คนละ (เพลง)
+            <span className="set-inline">
+              <input
+                type="number"
+                min={1}
+                max={20}
+                value={guestLimit}
+                onChange={(event) => setGuestLimit(event.target.value)}
+              />
+              <button
+                type="button"
+                disabled={Number(guestLimit) === sync.config.guestLimit && sync.hasSession}
+                onClick={() => void sync.saveGuestRules(Number(guestLimit))}
+              >
+                บันทึก
+              </button>
+            </span>
+            <small className="set-note">เกินแล้วมือถือจะบอกให้รอเพลงตัวเองได้ร้องก่อน แขกยกเลิกเพลงตัวเองได้</small>
+          </label>
+          <label>
+            PIN ผู้ดูแล 4 หลัก {sync.config.adminPinSet ? "(ตั้งแล้ว)" : "(ยังไม่ได้ตั้ง)"}
+            <span className="set-inline">
+              <input
+                type="password"
+                inputMode="numeric"
+                autoComplete="off"
+                maxLength={4}
+                placeholder="เช่น 2570"
+                value={pin}
+                onChange={(event) => setPin(event.target.value.replace(/\D/g, "").slice(0, 4))}
+              />
+              <button
+                type="button"
+                disabled={!sync.hasSession || pin.length !== 4}
+                onClick={() =>
+                  void sync.saveGuestRules(Number(guestLimit) || sync.config.guestLimit, pin).then((ok) => {
+                    if (ok) setPin("");
+                  })
+                }
+              >
+                ตั้ง PIN
+              </button>
+              {sync.config.adminPinSet && (
+                <button
+                  type="button"
+                  disabled={!sync.hasSession}
+                  onClick={() => void sync.saveGuestRules(Number(guestLimit) || sync.config.guestLimit, null)}
+                >
+                  ลบ PIN
+                </button>
+              )}
+            </span>
+            <small className="set-note">
+              {sync.config.guestBaseUrl && sync.config.joinCode
+                ? `ผู้ดูแลเปิด ${sync.config.guestBaseUrl.replace(/\/+$/, "")}#/admin/${sync.config.joinCode} แล้วใส่ PIN เพื่อจัดคิวจากมือถือ`
+                : "ผู้ดูแลใส่ PIN ในหน้าผู้ดูแลบนมือถือเพื่อจัดคิว"}
+            </small>
+          </label>
+        </div>
         {sync.status && <p className="set-note">{sync.status}</p>}
       </div>
 

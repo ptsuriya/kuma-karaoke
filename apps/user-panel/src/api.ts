@@ -1,5 +1,5 @@
 import { parseSnapshot, type Snapshot } from './types'
-import type { SessionRequest } from './types'
+import type { MyRequest, MyRequests, SongControl } from './types'
 
 export async function fetchSnapshot(code: string, signal?: AbortSignal): Promise<Snapshot> {
   const res = await fetch(`/api/sessions/${encodeURIComponent(code)}/snapshot`, {
@@ -56,6 +56,7 @@ export async function fetchLibrary(
 export interface SubmitRequestInput {
   code: string
   idempotencyKey: string
+  guestId: string
   singerName: string
   mediaSource: 'midi' | 'youtube'
   songId: string
@@ -67,64 +68,122 @@ export interface SubmitRequestInput {
 
 export class ApiError extends Error {
   status: number
-  constructor(status: number, message: string) {
+  /** The server's own (Thai) message, when it sent one, e.g. the request limit. */
+  serverMessage?: string
+  constructor(status: number, message: string, serverMessage?: string) {
     super(message)
     this.status = status
+    this.serverMessage = serverMessage
   }
 }
 
+async function failure(res: Response, what: string): Promise<ApiError> {
+  let serverMessage: string | undefined
+  try {
+    const data = (await res.json()) as { message?: unknown }
+    if (typeof data?.message === 'string') serverMessage = data.message
+  } catch {
+    // no JSON body
+  }
+  return new ApiError(res.status, `${what} ${res.status}`, serverMessage)
+}
+
+const JSON_HEADERS = { 'Content-Type': 'application/json', Accept: 'application/json' }
+
 export async function submitRequest(input: SubmitRequestInput): Promise<void> {
+  const extra: Record<string, string> = { title: input.title }
+  if (input.artist) extra.artist = input.artist
+  if (input.videoId) extra.video_id = input.videoId
   const body: Record<string, unknown> = {
     idempotency_key: input.idempotencyKey,
+    guest_id: input.guestId,
     singer_name: input.singerName,
     media_source: input.mediaSource,
     song_id: input.songId,
     title: input.title,
     pitch_adj: input.pitchAdj,
+    tempo_adj: 1,
+    extra,
   }
   if (input.artist) body.artist = input.artist
   if (input.videoId) body.video_id = input.videoId
 
   const res = await fetch(`/api/sessions/${encodeURIComponent(input.code)}/requests`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    headers: JSON_HEADERS,
     body: JSON.stringify(body),
   })
   if (res.status === 200 || res.status === 201) return
-  throw new ApiError(res.status, `request ${res.status}`)
+  throw await failure(res, 'request')
 }
 
-function parseSessionRequest(value: unknown): SessionRequest | null {
+function parseMyRequest(value: unknown): MyRequest | null {
   if (typeof value !== 'object' || value === null) return null
   const rec = value as Record<string, unknown>
-  if (typeof rec.idempotency_key !== 'string') return null
-  if (typeof rec.status !== 'string') return null
-  if (typeof rec.title !== 'string') return null
-  if (rec.media_source !== 'midi' && rec.media_source !== 'youtube') return null
-  const out: SessionRequest = {
-    idempotency_key: rec.idempotency_key,
+  if (typeof rec.id !== 'string' || typeof rec.status !== 'string') return null
+  const extra = typeof rec.extra === 'object' && rec.extra !== null ? (rec.extra as Record<string, unknown>) : {}
+  const songId = typeof rec.song_id === 'string' ? rec.song_id : ''
+  const out: MyRequest = {
+    id: rec.id,
     status: rec.status,
-    title: rec.title,
-    media_source: rec.media_source,
+    title: typeof extra.title === 'string' && extra.title ? extra.title : songId,
+    media_source: typeof rec.media_source === 'string' ? rec.media_source : 'midi',
   }
-  if (typeof rec.artist === 'string') out.artist = rec.artist
-  if (typeof rec.singer_name === 'string') out.singer_name = rec.singer_name
-  if (typeof rec.pitch_adj === 'number' && Number.isFinite(rec.pitch_adj)) out.pitch_adj = rec.pitch_adj
+  if (typeof extra.artist === 'string' && extra.artist) out.artist = extra.artist
   return out
 }
 
-export async function fetchRequests(code: string, signal?: AbortSignal): Promise<SessionRequest[]> {
-  const res = await fetch(`/api/sessions/${encodeURIComponent(code)}/requests`, {
-    headers: { Accept: 'application/json' },
-    signal,
-  })
-  if (!res.ok) throw new Error(`requests ${res.status}`)
-  const data: unknown = await res.json()
-  if (!Array.isArray(data)) throw new Error('invalid requests')
-  const items: SessionRequest[] = []
-  for (const entry of data) {
-    const parsed = parseSessionRequest(entry)
-    if (parsed) items.push(parsed)
+export function parseMyRequests(value: unknown): MyRequests | null {
+  if (typeof value !== 'object' || value === null) return null
+  const rec = value as Record<string, unknown>
+  if (typeof rec.limit !== 'number' || typeof rec.waiting !== 'number' || !Array.isArray(rec.requests)) {
+    return null
   }
-  return items
+  const requests: MyRequest[] = []
+  for (const entry of rec.requests) {
+    const parsed = parseMyRequest(entry)
+    if (parsed) requests.push(parsed)
+  }
+  return {
+    limit: rec.limit,
+    waiting: rec.waiting,
+    nowPlayingRequestId: typeof rec.now_playing_request_id === 'string' ? rec.now_playing_request_id : null,
+    requests,
+  }
+}
+
+/** This guest's own requests, the limit, and which one (if any) is playing. */
+export async function fetchMyRequests(code: string, guestId: string, signal?: AbortSignal): Promise<MyRequests> {
+  const res = await fetch(
+    `/api/sessions/${encodeURIComponent(code)}/guests/${encodeURIComponent(guestId)}/requests`,
+    { headers: { Accept: 'application/json' }, signal },
+  )
+  if (!res.ok) throw new Error(`my requests ${res.status}`)
+  const parsed = parseMyRequests(await res.json())
+  if (!parsed) throw new Error('invalid my requests')
+  return parsed
+}
+
+export async function cancelMyRequest(code: string, requestId: string, guestId: string): Promise<void> {
+  const res = await fetch(
+    `/api/sessions/${encodeURIComponent(code)}/requests/${encodeURIComponent(requestId)}/cancel`,
+    { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ guest_id: guestId }) },
+  )
+  if (res.ok) return
+  throw await failure(res, 'cancel')
+}
+
+/** Pause, resume, guide melody or end, only while this guest's song is playing. */
+export async function controlMySong(
+  code: string,
+  requestId: string,
+  guestId: string,
+  action: SongControl,
+): Promise<void> {
+  const res = await fetch(
+    `/api/sessions/${encodeURIComponent(code)}/requests/${encodeURIComponent(requestId)}/control`,
+    { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ guest_id: guestId, action }) },
+  )
+  if (res.ok) return
+  throw await failure(res, 'control')
 }

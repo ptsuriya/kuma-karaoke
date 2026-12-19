@@ -741,6 +741,21 @@ function App() {
     enqueue: appendRequested,
     updateQueue,
     advance,
+    // G5: the singer's phone may pause or drop the guide melody of their own
+    // song; the backend only sends this while that song is playing.
+    guestControl: (action) => {
+      if (action === "pause" && !paused) void togglePause();
+      else if (action === "resume" && paused) void togglePause();
+      else if (action === "guide_off" && !vocalOff) toggleVocal();
+      else if (action === "guide_on" && vocalOff) toggleVocal();
+      const label = {
+        pause: "พักเพลง",
+        resume: "เล่นต่อ",
+        guide_off: "ปิดทำนองนำ",
+        guide_on: "เปิดทำนองนำ",
+      }[action];
+      setMessage(`ผู้ร้องสั่งจากมือถือ: ${label}`);
+    },
   });
   notifyPlaybackRef.current = sync.notifyPlayback;
 

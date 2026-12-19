@@ -17,15 +17,24 @@ export interface Snapshot {
   queue: QueueItem[]
 }
 
-export interface SessionRequest {
-  idempotency_key: string
+/** One of this guest's own requests, from GET /guests/{guestId}/requests. */
+export interface MyRequest {
+  id: string
   status: string
   title: string
   artist?: string
-  singer_name?: string
-  media_source: MediaSource
-  pitch_adj?: number
+  media_source: string
 }
+
+export interface MyRequests {
+  limit: number
+  /** Songs still waiting; at `limit` the guest must wait before asking again. */
+  waiting: number
+  nowPlayingRequestId: string | null
+  requests: MyRequest[]
+}
+
+export type SongControl = 'pause' | 'resume' | 'guide_off' | 'guide_on' | 'end'
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null

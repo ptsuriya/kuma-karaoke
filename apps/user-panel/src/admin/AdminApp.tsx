@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { QueueItem } from '../types'
 import { useSnapshot } from '../useSnapshot'
-import { sendHostCommand, type AdminCommand } from './api'
+import { AdminApiError, adminLogin, loadAdminToken, saveAdminToken, sendHostCommand, type AdminCommand } from './api'
 
 type AdminIntent =
   | { type: 'skip' }
@@ -79,7 +79,59 @@ function AdminRow({
   )
 }
 
-export function AdminApp({ code, token }: { code: string; token: string | null }) {
+function PinLogin({ code, onToken }: { code: string; onToken: (token: string) => void }) {
+  const [pin, setPin] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [failure, setFailure] = useState<string | null>(null)
+
+  async function submit() {
+    if (busy || !/^\d{4}$/.test(pin)) return
+    setBusy(true)
+    setFailure(null)
+    try {
+      onToken(await adminLogin(code, pin))
+    } catch (err) {
+      setFailure(err instanceof AdminApiError ? err.message : 'เชื่อมต่อไม่ได้ ลองใหม่อีกครั้ง')
+      setPin('')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section className="panel">
+      <form
+        className="pin-login"
+        onSubmit={(event) => {
+          event.preventDefault()
+          void submit()
+        }}
+      >
+        <label className="field-label" htmlFor="admin-pin">
+          PIN ผู้ดูแล 4 หลัก
+        </label>
+        <input
+          id="admin-pin"
+          className="input"
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          maxLength={4}
+          value={pin}
+          onChange={(event) => setPin(event.target.value.replace(/\D/g, '').slice(0, 4))}
+        />
+        <button type="submit" className="btn-primary" disabled={busy || pin.length !== 4}>
+          {busy ? 'กำลังตรวจ...' : 'เข้าสู่ระบบ'}
+        </button>
+        {failure ? <div className="form-error" role="alert">{failure}</div> : null}
+        <p className="empty-state">ขอ PIN จากโฮสต์ หรือสแกน QR Code ผู้ดูแลจากหน้าตั้งค่าโฮสต์</p>
+      </form>
+    </section>
+  )
+}
+
+export function AdminApp({ code, token: hashToken }: { code: string; token: string | null }) {
+  const [pinToken, setPinToken] = useState<string | null>(() => loadAdminToken(code))
+  const token = hashToken ?? pinToken
   const { snapshot, loading, error, offline } = useSnapshot(code)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
@@ -100,7 +152,12 @@ export function AdminApp({ code, token }: { code: string; token: string | null }
         command: withQueueVersion(intent, expectedQueueVersion),
       })
       setNotice('ส่งคำสั่งแล้ว')
-    } catch {
+    } catch (err) {
+      if (!hashToken && err instanceof AdminApiError && err.status === 401) {
+        // The PIN token expired or the host changed the PIN: ask again.
+        saveAdminToken(code, null)
+        setPinToken(null)
+      }
       setFailure('ส่งคำสั่งไม่สำเร็จ')
     } finally {
       setBusy(false)
@@ -118,9 +175,13 @@ export function AdminApp({ code, token }: { code: string; token: string | null }
       {offline ? <div className="offline-banner" role="status">ออฟไลน์ - กำลังเชื่อมต่อใหม่...</div> : null}
 
       {!token ? (
-        <section className="panel">
-          <div className="empty-state">ไม่พบโทเคนผู้ดูแล กรุณาสแกน QR Code จากหน้าตั้งค่าโฮสต์อีกครั้ง</div>
-        </section>
+        <PinLogin
+          code={code}
+          onToken={(next) => {
+            saveAdminToken(code, next)
+            setPinToken(next)
+          }}
+        />
       ) : null}
 
       {token && loading && !snapshot ? (

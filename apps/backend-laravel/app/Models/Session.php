@@ -19,10 +19,11 @@ class Session extends Model
         'host_token_hash',
         'snapshot',
         'snapshot_at',
+        'guest_request_limit',
     ];
 
     /** Never serialize the stored hash into a JSON response. */
-    protected $hidden = ['host_token_hash'];
+    protected $hidden = ['host_token_hash', 'admin_pin_hash', 'admin_pin_failures', 'admin_pin_locked_until'];
 
     protected function casts(): array
     {
@@ -30,6 +31,9 @@ class Session extends Model
             'queue_version' => 'integer',
             'snapshot' => 'array',
             'snapshot_at' => 'datetime',
+            'guest_request_limit' => 'integer',
+            'admin_pin_failures' => 'integer',
+            'admin_pin_locked_until' => 'datetime',
         ];
     }
 

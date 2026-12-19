@@ -5,6 +5,10 @@ export type SyncConfig = {
   guestBaseUrl: string;
   joinCode: string;
   hostToken: string;
+  /** Songs each guest may have waiting (G5); sent to the backend. */
+  guestLimit: number;
+  /** Whether an admin PIN is set. The PIN itself is never stored here. */
+  adminPinSet: boolean;
 };
 
 const KEYS = {
@@ -12,6 +16,8 @@ const KEYS = {
   guestBaseUrl: "sync.guestBaseUrl",
   joinCode: "sync.joinCode",
   hostToken: "sync.hostToken",
+  guestLimit: "sync.guestLimit",
+  adminPinSet: "sync.adminPinSet",
 } as const;
 
 const isBrowser = typeof localStorage !== "undefined";
@@ -23,6 +29,8 @@ export function loadSyncConfig(): SyncConfig {
     guestBaseUrl: read(KEYS.guestBaseUrl),
     joinCode: read(KEYS.joinCode),
     hostToken: read(KEYS.hostToken),
+    guestLimit: clampLimit(Number(read(KEYS.guestLimit) || 3)),
+    adminPinSet: read(KEYS.adminPinSet) === "1",
   };
 }
 
@@ -33,8 +41,15 @@ export function saveSyncConfig(patch: Partial<SyncConfig>): SyncConfig {
     localStorage.setItem(KEYS.guestBaseUrl, next.guestBaseUrl);
     localStorage.setItem(KEYS.joinCode, next.joinCode);
     localStorage.setItem(KEYS.hostToken, next.hostToken);
+    localStorage.setItem(KEYS.guestLimit, String(next.guestLimit));
+    localStorage.setItem(KEYS.adminPinSet, next.adminPinSet ? "1" : "0");
   }
   return next;
+}
+
+/** 1-20 songs per guest, as the backend accepts. */
+export function clampLimit(value: number): number {
+  return Number.isFinite(value) ? Math.min(20, Math.max(1, Math.round(value))) : 3;
 }
 
 export function hasSession(config: SyncConfig): boolean {
