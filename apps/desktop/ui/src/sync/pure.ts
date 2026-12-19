@@ -1,6 +1,7 @@
 // Pure logic for the LAN hub sync client. Nothing here touches the network,
 // React, or localStorage, so it can be unit-tested independently once the
 // desktop UI package gets a test runner.
+import { parseSetting, type HostSetting, type HostSettingsSnapshot } from "./settings";
 import { midiPitch, songTempo, type QueueItem, type SongEntry } from "../useQueue";
 import type { GuestControl, HostCommand } from "./api";
 
@@ -35,6 +36,8 @@ export type Snapshot = {
   queue_version: number;
   now_playing: MediaItem | null;
   queue: MediaItem[];
+  /** The desktop's current settings, for the tablet admin page (G7). */
+  settings?: HostSettingsSnapshot;
 };
 
 export type Resolution =
@@ -46,6 +49,8 @@ export type CommandApplication = {
   advance: boolean;
   /** A guest's pause/resume/guide request for the song playing now. */
   guest?: Exclude<GuestControl, "end">;
+  /** A tablet admin setting to apply (G7). */
+  setting?: HostSetting;
 };
 
 const GUEST_CONTROLS: readonly GuestControl[] = ["pause", "resume", "guide_off", "guide_on", "end"];
@@ -68,12 +73,19 @@ export function parseHostCommand(value: unknown): HostCommand | null {
     typeof id !== "number" ||
     !Number.isSafeInteger(id) ||
     id < 1 ||
-    (type !== "skip" && type !== "remove" && type !== "move" && guestControl(type) === null) ||
+    (type !== "skip" && type !== "remove" && type !== "move" && type !== "setting" && guestControl(type) === null) ||
     typeof expectedVersion !== "number" ||
     !Number.isSafeInteger(expectedVersion) ||
     expectedVersion < 0
   ) {
     return null;
+  }
+
+  // A tablet setting carries its {key, value} and nothing else.
+  if (type === "setting") {
+    const setting = parseSetting(command.payload);
+    if (!setting) return null;
+    return { id, type, request_id: null, to_index: null, expected_queue_version: expectedVersion, setting };
   }
 
   const requestId = command.request_id;
@@ -135,6 +147,9 @@ export function applyHostCommand(
   queue: QueueItem[],
   nowPlaying: QueueItem | null,
 ): CommandApplication {
+  if (command.type === "setting") {
+    return command.setting ? { queue, advance: false, setting: command.setting } : { queue, advance: false };
+  }
   if (command.type === "skip") {
     return { queue, advance: nowPlaying !== null };
   }
@@ -299,11 +314,13 @@ export function buildSnapshot(
   queue: QueueItem[],
   nowPlaying: QueueItem | null,
   queueVersion: number,
+  settings?: HostSettingsSnapshot,
 ): Snapshot {
   return {
     queue_version: Math.max(0, Math.floor(queueVersion)),
     now_playing: nowPlaying ? toMediaItem(nowPlaying) : null,
     queue: queue.slice(0, 200).map(toMediaItem),
+    ...(settings ? { settings } : {}),
   };
 }
 

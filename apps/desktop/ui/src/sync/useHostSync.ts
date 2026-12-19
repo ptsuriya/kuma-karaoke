@@ -18,6 +18,7 @@ import {
   uploadCatalog,
 } from "./loop";
 import { putGuestRules, type GuestControl } from "./api";
+import type { HostSetting, HostSettingsSnapshot } from "./settings";
 import {
   clampLimit,
   hasSession,
@@ -41,6 +42,10 @@ type Accessors = {
   advance: () => void;
   /** A guest paused, resumed or toggled the guide melody of their own song. */
   guestControl: (action: Exclude<GuestControl, "end">) => void;
+  /** A tablet admin changed a setting (G7). */
+  applySetting: (setting: HostSetting) => void;
+  /** Current settings for the snapshot, so the tablet shows the real state. */
+  getSettings: () => HostSettingsSnapshot;
 };
 
 export function useHostSync(songs: SongEntry[], accessors: Accessors) {
@@ -110,6 +115,7 @@ export function useHostSync(songs: SongEntry[], accessors: Accessors) {
               current.updateQueue(() => applied.queue);
             }
             if (applied.guest) current.guestControl(applied.guest);
+            if (applied.setting) current.applySetting(applied.setting);
             if (applied.advance) current.advance();
           },
         );
@@ -142,7 +148,7 @@ export function useHostSync(songs: SongEntry[], accessors: Accessors) {
       if (busy || !hasSession(cfg)) return;
       const queue = accessorsRef.current.getQueue();
       const nowPlaying = accessorsRef.current.getNowPlaying();
-      const snapshot = buildSnapshot(queue, nowPlaying, localVersion);
+      const snapshot = buildSnapshot(queue, nowPlaying, localVersion, accessorsRef.current.getSettings());
       const sig = snapshotSignature(snapshot);
       const ts = Date.now();
       if (sig !== lastSig) {

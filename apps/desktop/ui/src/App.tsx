@@ -1,3 +1,5 @@
+import { readThemeSettings, saveThemeSettings, useTheme } from "./theme";
+import { settingLabel, type HostSetting, type HostSettingsSnapshot } from "./sync/settings";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -6,6 +8,7 @@ import { Stage, type NowPlaying, type StageVideo } from "./components/Stage";
 import { Transport } from "./components/Transport";
 import { SettingsPanel, type TransitionMode } from "./components/SettingsPanel";
 import { TvOverlay } from "./components/TvOverlay";
+import { QuickSearch } from "./components/QuickSearch";
 import { Icon } from "./components/Icon";
 import { guestJoinUrl } from "./sync/config";
 import {
@@ -16,7 +19,7 @@ import {
   type MixerSource,
   type SynthFx,
 } from "./components/MixerPanel";
-import { FLAT_EQ, isFlat, readEqGains, type EqGains } from "./eq";
+import { EQ_PRESETS, FLAT_EQ, isFlat, readEqGains, type EqGains } from "./eq";
 import { QueuePanel } from "./components/QueuePanel";
 import { SongSearch } from "./components/SongSearch";
 import {
@@ -123,6 +126,7 @@ function useStored(name: string, fallback = "") {
 }
 
 function App() {
+  const theme = useTheme();
   const [root, setRoot] = useStored("ncnRoot");
   const [soundfont, setSoundfont] = useStored("soundfont");
   const [soundfontChoices, setSoundfontChoices] = useState<string[]>([]);
@@ -756,7 +760,86 @@ function App() {
       }[action];
       setMessage(`ผู้ร้องสั่งจากมือถือ: ${label}`);
     },
+    applySetting: (setting) => {
+      applyHostSetting(setting);
+      setMessage(`แอดมินปรับจากแท็บเล็ต: ${settingLabel(setting)}`);
+    },
+    getSettings: hostSettings,
   });
+
+  // G7: a tablet on the admin page changes these through `setting` commands.
+  function applyHostSetting(setting: HostSetting) {
+    switch (setting.key) {
+      case "volume":
+        setVolume(setting.value);
+        break;
+      case "vocal_cut":
+        setVocalCut(setting.value);
+        break;
+      case "pitch":
+        if (canShiftKey && !busy) requestPlayingPitchChange(setting.value);
+        break;
+      case "tempo":
+        if (video) {
+          const player = youtubePlayerRef.current;
+          if (player) applyVideoTempo(player, setting.value, true);
+        } else if (currentMidi && !busy && !starting.current) {
+          const item = { ...currentMidi, tempo: songTempo(setting.value) };
+          setCurrentMidi(item);
+          playingItem.current = item;
+        }
+        break;
+      case "reverb":
+        setSynthFx((fx) => ({ ...fx, reverb: setting.value }));
+        break;
+      case "chorus":
+        setSynthFx((fx) => ({ ...fx, chorus: setting.value }));
+        break;
+      case "drum_kit":
+        setSynthFx((fx) => ({ ...fx, drumKit: setting.value }));
+        break;
+      case "guide":
+        setMuteGuide(!setting.value);
+        break;
+      case "paused":
+        if (setting.value !== paused && (playing || video)) void togglePause();
+        break;
+      case "eq_preset": {
+        const preset = EQ_PRESETS.find((entry) => entry.label === setting.value);
+        if (preset) onEqChange(video ? "youtube" : "midi", preset.gains);
+        break;
+      }
+      case "theme":
+        saveThemeSettings({ ...readThemeSettings(), id: setting.value });
+        break;
+      case "banner":
+        setBanner(setting.value);
+        break;
+    }
+  }
+
+  function hostSettings(): HostSettingsSnapshot {
+    const source = video ? "youtube" : currentMidi ? "midi" : null;
+    const gains = video ? youtubeEq : midiEq;
+    const preset = EQ_PRESETS.find((entry) => entry.gains.every((gain, index) => gain === gains[index]));
+    return {
+      volume,
+      vocal_cut: vocalCut,
+      pitch: video ? videoPitch : currentMidi ? midiPitch(currentMidi.pitch) : 0,
+      ...(video ? (videoTempo >= 0.7 && videoTempo <= 1.3 ? { tempo: videoTempo } : {}) : currentMidi ? { tempo: songTempo(currentMidi.tempo) } : {}),
+      reverb: synthFx.reverb,
+      chorus: synthFx.chorus,
+      drum_kit: synthFx.drumKit,
+      guide: !muteGuide,
+      paused,
+      ...(preset ? { eq_preset: preset.label } : {}),
+      theme: theme.id,
+      banner: banner.slice(0, 80),
+      source,
+      eq_presets: EQ_PRESETS.map((entry) => entry.label),
+      drum_kits: drumKits.slice(0, 128).map((kit) => ({ program: kit.program, name: kit.name.slice(0, 40) })),
+    };
+  }
   notifyPlaybackRef.current = sync.notifyPlayback;
 
   // Natural completion or a manual skip both count as "Completed" for the
@@ -874,6 +957,11 @@ function App() {
   const [tab, setTab] = useState<"songs" | "mixer" | "settings">("songs");
   const [full, setFull] = useState(false);
   const [tv, setTv] = useState(false);
+  // One-screen mode: with the console hidden, typing opens song search on the stage.
+  const [quick, setQuick] = useState<string | null>(null);
+  const quickRef = useRef(quick);
+  quickRef.current = quick;
+  const consoleHiddenRef = useRef(false);
   const tvRef = useRef(tv);
   tvRef.current = tv;
   // In fullscreen the controls hide until the mouse moves or a key is pressed.
@@ -1173,6 +1261,18 @@ function App() {
       if (typing || event.ctrlKey || event.metaKey || event.altKey) return;
       const actions = shortcuts.current;
       if (!actions) return;
+      // Console hidden: a Thai letter, a digit, a letter that is not a
+      // shortcut, "/" or Enter starts a search on the stage itself.
+      if (consoleHiddenRef.current && quickRef.current === null) {
+        const char = event.key.length === 1 ? event.key : "";
+        const startsSearch =
+          /[\u0E00-\u0E7F0-9]/.test(char) || (/^[a-z]$/i.test(char) && !/^[nfmqvt]$/i.test(char));
+        if (startsSearch || event.key === "/" || (event.key === "Enter" && tag !== "BUTTON")) {
+          event.preventDefault();
+          setQuick(startsSearch ? char : "");
+          return;
+        }
+      }
       // By position too, so the brackets work with the Thai layout active.
       const key =
         event.code === "BracketLeft" ? "[" : event.code === "BracketRight" ? "]" : event.code === "KeyV" ? "v" : event.key;
@@ -1234,6 +1334,7 @@ function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  const closeQuick = useCallback(() => setQuick(null), []);
   const upNext = queue[0];
   const playingSource: MixerSource | null = video ? "youtube" : playing ? "midi" : null;
   const currentChannels: MixerChannel[] | null = playingSource === "midi"
@@ -1270,6 +1371,7 @@ function App() {
             : "กำลังเตรียมเพลงถัดไป…"
       : null;
   const joinUrl = guestJoinUrl(sync.config);
+  consoleHiddenRef.current = !sidebarOpen || full;
   const joinCode = sync.config.joinCode;
 
   // Tell the TV window what to show whenever it changes (not per frame).
@@ -1332,6 +1434,24 @@ function App() {
             recheckVideoRates(isPlaying);
           }}
         />
+
+        {quick !== null && (
+          <QuickSearch
+            songs={songs}
+            initial={quick}
+            joinUrl={joinUrl}
+            joinCode={joinCode}
+            busy={busy}
+            onReserve={reserve}
+            onPlay={(song) => play({ kind: "midi", pitch: 0, ...song })}
+            onClose={closeQuick}
+          />
+        )}
+        {quick === null && (!sidebarOpen || full) && (
+          <p className="quick-chip" aria-hidden="true">
+            พิมพ์เพื่อค้นเพลง
+          </p>
+        )}
 
         {message && (
           <Toast key={toast.id} text={message} />

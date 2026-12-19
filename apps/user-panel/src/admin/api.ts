@@ -2,9 +2,21 @@ export type AdminCommand =
   | { type: 'skip'; expectedQueueVersion: number }
   | { type: 'remove'; requestId: string; expectedQueueVersion: number }
   | { type: 'move'; requestId: string; toIndex: number; expectedQueueVersion: number }
+  | { type: 'setting'; key: string; value: SettingValue; expectedQueueVersion: number }
+
+export type SettingValue = number | boolean | string | null
 
 /** Exact body shape accepted by POST /api/sessions/{code}/commands. */
 export function commandBody(command: AdminCommand): Record<string, unknown> {
+  if (command.type === 'setting') {
+    return {
+      type: 'setting',
+      request_id: null,
+      to_index: null,
+      expected_queue_version: command.expectedQueueVersion,
+      payload: { key: command.key, value: command.value },
+    }
+  }
   return {
     type: command.type,
     request_id: command.type === 'skip' ? null : command.requestId,

@@ -1,4 +1,5 @@
 // Typed wrappers over the Laravel host-sync endpoints (T-L2).
+import type { HostSetting } from "./settings";
 import { httpRequest, type HttpResult } from "./http";
 import type { GuestRequest, LibraryChunk, Snapshot } from "./pure";
 
@@ -20,10 +21,12 @@ export type GuestControl = "pause" | "resume" | "guide_off" | "guide_on" | "end"
 
 export type HostCommand = {
   id: number;
-  type: "skip" | "remove" | "move" | `guest_${GuestControl}`;
+  type: "skip" | "remove" | "move" | "setting" | `guest_${GuestControl}`;
   request_id: string | null;
   to_index: number | null;
   expected_queue_version: number;
+  /** Only on `setting`: a tablet admin change (G7). */
+  setting?: HostSetting;
 };
 
 const sessionPath = (code: string) =>

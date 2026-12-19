@@ -2,6 +2,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { commandBody, sendHostCommand } from './api'
 
 describe('commandBody', () => {
+  it('puts a tablet setting in payload', () => {
+    expect(commandBody({ type: 'setting', key: 'volume', value: 60, expectedQueueVersion: 2 })).toEqual({
+      type: 'setting',
+      request_id: null,
+      to_index: null,
+      expected_queue_version: 2,
+      payload: { key: 'volume', value: 60 },
+    })
+  })
+
   it('builds a skip body with null request_id and to_index', () => {
     expect(commandBody({ type: 'skip', expectedQueueVersion: 4 })).toEqual({
       type: 'skip',

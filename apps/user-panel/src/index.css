@@ -507,3 +507,90 @@ h1 {
 /* G5: admin PIN login */
 .pin-login { display: grid; gap: 10px; }
 .pin-login .input { font-size: 24px; letter-spacing: 0.4em; text-align: center; }
+
+/* Tablet admin settings (G7) */
+.settings-panel h3 {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+.setting-group {
+  display: grid;
+  gap: 10px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.setting-row {
+  display: grid;
+  grid-template-columns: minmax(110px, 1fr) minmax(0, 2fr);
+  align-items: center;
+  gap: 12px;
+}
+.setting-label b {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.setting-range {
+  width: 100%;
+  min-height: 36px;
+  accent-color: var(--accent);
+}
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.chip.is-on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+}
+.chip:disabled {
+  opacity: 0.5;
+}
+.theme-chip i {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+}
+.banner-form {
+  display: flex;
+  gap: 8px;
+}
+.banner-form .input {
+  flex: 1;
+}
+@media (min-width: 820px) {
+  .settings-panel .setting-group:nth-of-type(n) {
+    max-width: 760px;
+  }
+}
+.admin-toast {
+  position: fixed;
+  z-index: 50;
+  left: 50%;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  margin: 0;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  white-space: nowrap;
+  pointer-events: none;
+}

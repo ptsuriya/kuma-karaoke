@@ -1,5 +1,6 @@
 import { useState, type CSSProperties } from "react";
 import type { SyncConfig } from "../sync/config";
+import { ThemePanel } from "./ThemePanel";
 
 export type TransitionMode = "Off" | "Gapless" | "SmartNonstop";
 
@@ -20,7 +21,8 @@ const SHORTCUTS: Array<[string, string]> = [
   ["Q", "QR ขอเพลง"],
   ["T", "เปิด / ปิดจอทีวี (จอที่ 2)"],
   ["M", "ซ่อน / แสดงเมนูด้านข้าง"],
-  ["/", "ไปที่ช่องค้นหา"],
+  ["/", "ไปที่ช่องค้นหา (ซ่อนเมนูอยู่: เปิดช่องค้นบนจอ)"],
+  ["พิมพ์", "ซ่อนเมนูอยู่: พิมพ์ชื่อเพลงได้เลย ช่องค้นขึ้นบนจอพร้อม QR"],
 ];
 
 /** A SoundFont's file name without its folder or extension. */
@@ -100,6 +102,8 @@ export function SettingsPanel(props: {
           <span className="set-note">{props.songCount > 0 ? `พบ ${props.songCount.toLocaleString("th-TH")} เพลง` : "ยังไม่ได้โหลด"}</span>
         </div>
       </div>
+
+      <ThemePanel />
 
       <div className="set-card">
         <h3>YouTube</h3>

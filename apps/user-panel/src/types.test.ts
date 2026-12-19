@@ -60,3 +60,38 @@ describe('parseQueueItem', () => {
     expect(parseQueueItem({ title: 'A', media_source: 'wav' })).toBeNull()
   })
 })
+
+describe('parseHostSettings', () => {
+  it('keeps known values and drops the rest', () => {
+    const parsed = parseSnapshot({
+      queue_version: 1,
+      now_playing: null,
+      queue: [],
+      settings: {
+        volume: 70,
+        pitch: -2,
+        guide: true,
+        theme: 'christmas',
+        drum_kit: null,
+        source: 'midi',
+        secret: 'x',
+        eq_presets: ['ปกติ', 3],
+        drum_kits: [{ program: 0, name: 'ลูกทุ่ง' }, { name: 'bad' }],
+      },
+    })
+    expect(parsed?.settings).toEqual({
+      volume: 70,
+      pitch: -2,
+      guide: true,
+      theme: 'christmas',
+      drum_kit: null,
+      source: 'midi',
+      eq_presets: ['ปกติ'],
+      drum_kits: [{ program: 0, name: 'ลูกทุ่ง' }],
+    })
+  })
+
+  it('leaves settings out when an older desktop sends none', () => {
+    expect(parseSnapshot({ queue_version: 0, now_playing: null, queue: [] })).not.toHaveProperty('settings')
+  })
+})

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\LibraryItem;
 use App\Models\Session;
+use App\Support\HostSettings;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -33,6 +34,7 @@ class HostSyncController extends Controller
             'now_playing' => ['nullable', 'array'],
             'queue' => ['present', 'array', 'max:200'],
             'queue.*' => ['array'],
+            'settings' => ['nullable', 'array'],
         ] + $this->prefixRules('now_playing', $item) + $this->prefixRules('queue.*', $item);
     }
 
@@ -56,13 +58,19 @@ class HostSyncController extends Controller
             return $this->sessionNotFound();
         }
 
-        $data = $request->validate($this->snapshotRules());
+        $rules = $this->snapshotRules();
+        // Nothing playing: the desktop sends now_playing: null, which is fine.
+        if ($request->input('now_playing') === null) {
+            $rules = array_filter($rules, fn ($key) => ! str_starts_with($key, 'now_playing.'), ARRAY_FILTER_USE_KEY);
+        }
+        $data = $request->validate($rules);
         $this->validateSnapshotItems($request, $data);
 
         $snapshot = [
             'queue_version' => (int) $data['queue_version'],
             'now_playing' => $this->normalizeItem($data['now_playing'] ?? null),
             'queue' => array_map(fn ($item) => $this->normalizeItem($item), $data['queue']),
+            'settings' => HostSettings::snapshot($request->input('settings')),
         ];
 
         $session->snapshot = $snapshot;
@@ -312,6 +320,7 @@ class HostSyncController extends Controller
                 fn ($item) => $this->normalizeItem(is_array($item) ? $item : null),
                 is_array($snapshot['queue'] ?? null) ? $snapshot['queue'] : []
             )),
+            'settings' => HostSettings::snapshot($snapshot['settings'] ?? null),
             'snapshot_at' => $session->snapshot_at?->toISOString(),
         ];
     }

@@ -2,6 +2,7 @@
 // console sends what to show over `stage-state` and drives the YouTube clip
 // over `stage-command`; this window reads `position` itself so the lyrics
 // stay smooth. docs/PLAN-gaps.md G1.
+import { useTheme } from "../theme";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -21,6 +22,7 @@ import "../App.css";
 type Position = { generation: number; seconds: number; finished: boolean } | null;
 
 export function StageWindow() {
+  useTheme();
   const [state, setState] = useState<StageState | null>(null);
   const [now, setNow] = useState(0);
   const [aiState, setAiState] = useState<AiState>("off");

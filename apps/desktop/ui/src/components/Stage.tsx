@@ -1,3 +1,4 @@
+import { useTheme } from "../theme";
 import type { CSSProperties } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { YouTubeScreen, type YouTubeController } from "../youtube";
@@ -62,8 +63,8 @@ function UpNext({ item }: { item: QueueItem }) {
   );
 }
 
-// Rising behind the idle screen; the same few glyphs, spread by index.
-const NOTES = ["♪", "♫", "♩", "♬", "♪", "♫", "♪", "♬"];
+// Rising behind the idle screen; the theme's glyphs, spread by index.
+const NOTE_COUNT = 8;
 
 function IdleScreen(props: {
   banner: string;
@@ -73,8 +74,28 @@ function IdleScreen(props: {
   loading: boolean;
 }) {
   const { banner, joinUrl, joinCode, queue, loading } = props;
+  const theme = useTheme();
   return (
     <div className={`idle${joinUrl ? " has-join" : ""}`}>
+      {theme.snow && (
+        <div className="snow" aria-hidden="true">
+          {Array.from({ length: 36 }, (_, index) => (
+            <i
+              key={index}
+              style={
+                {
+                  left: `${(index * 29 + 3) % 100}%`,
+                  animationDuration: `${9 + (index % 7) * 1.6}s`,
+                  animationDelay: `${(-index * 0.83).toFixed(2)}s`,
+                  opacity: 0.35 + (index % 5) * 0.12,
+                  transform: `scale(${0.6 + (index % 4) * 0.3})`,
+                  "--drift": `${((index % 5) - 2) * 2}cqw`,
+                } as CSSProperties
+              }
+            />
+          ))}
+        </div>
+      )}
       <div className="sparkles" aria-hidden="true">
         {Array.from({ length: 14 }, (_, index) => (
           <i
@@ -88,7 +109,7 @@ function IdleScreen(props: {
         ))}
       </div>
       <div className="notes" aria-hidden="true">
-        {NOTES.map((note, index) => (
+        {Array.from({ length: NOTE_COUNT }, (_, index) => theme.decor[index % theme.decor.length]).map((note, index) => (
           <i
             key={index}
             style={{
@@ -103,6 +124,7 @@ function IdleScreen(props: {
         ))}
       </div>
       <div className="idle-hero">
+        {theme.logo && <img className="logo-image" src={theme.logo} alt="" />}
         <div className="logo" role="img" aria-label="KUMA Karaoke">
           <span className="logo-mark" aria-hidden="true">
             {[..."KUMA"].map((letter, index) => (

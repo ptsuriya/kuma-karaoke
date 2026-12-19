@@ -15,6 +15,60 @@ export interface Snapshot {
   queue_version: number
   now_playing: QueueItem | null
   queue: QueueItem[]
+  /** The desktop's current settings, for the tablet admin page (G7). */
+  settings?: HostSettings | null
+}
+
+/** What the desktop reports about itself; any value may be missing. */
+export interface HostSettings {
+  volume?: number
+  vocal_cut?: number
+  pitch?: number
+  tempo?: number
+  reverb?: number
+  chorus?: number
+  guide?: boolean
+  paused?: boolean
+  drum_kit?: number | null
+  eq_preset?: string
+  theme?: string
+  banner?: string
+  source: 'midi' | 'youtube' | null
+  eq_presets: string[]
+  drum_kits: { program: number; name: string }[]
+}
+
+const num = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isFinite(value) ? value : undefined
+const bool = (value: unknown): boolean | undefined => (typeof value === 'boolean' ? value : undefined)
+const str = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined)
+
+export function parseHostSettings(value: unknown): HostSettings | null {
+  if (!isObject(value)) return null
+  const settings: HostSettings = {
+    source: value.source === 'midi' || value.source === 'youtube' ? value.source : null,
+    eq_presets: Array.isArray(value.eq_presets) ? value.eq_presets.filter((entry): entry is string => typeof entry === 'string') : [],
+    drum_kits: Array.isArray(value.drum_kits)
+      ? value.drum_kits.filter(
+          (kit): kit is { program: number; name: string } =>
+            isObject(kit) && typeof kit.program === 'number' && typeof kit.name === 'string',
+        )
+      : [],
+  }
+  for (const key of ['volume', 'vocal_cut', 'pitch', 'tempo', 'reverb', 'chorus'] as const) {
+    const n = num(value[key])
+    if (n !== undefined) settings[key] = n
+  }
+  for (const key of ['guide', 'paused'] as const) {
+    const b = bool(value[key])
+    if (b !== undefined) settings[key] = b
+  }
+  for (const key of ['eq_preset', 'theme', 'banner'] as const) {
+    const s = str(value[key])
+    if (s !== undefined) settings[key] = s
+  }
+  if (value.drum_kit === null || num(value.drum_kit) !== undefined) settings.drum_kit = value.drum_kit as number | null
+  return settings
 }
 
 /** One of this guest's own requests, from GET /guests/{guestId}/requests. */
@@ -82,5 +136,6 @@ export function parseSnapshot(value: unknown): Snapshot | null {
     now_playing = parseQueueItem(value.now_playing)
     if (!now_playing) return null
   }
-  return { queue_version: value.queue_version, now_playing, queue }
+  const settings = parseHostSettings(value.settings)
+  return { queue_version: value.queue_version, now_playing, queue, ...(settings ? { settings } : {}) }
 }

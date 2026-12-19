@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\HostCommand;
+use App\Support\HostSettings;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -18,11 +19,24 @@ class HostCommandController extends Controller
         }
 
         $data = $request->validate([
-            'type' => ['required', 'string', Rule::in(['skip', 'remove', 'move'])],
+            'type' => ['required', 'string', Rule::in(['skip', 'remove', 'move', 'setting'])],
             'request_id' => ['nullable', 'uuid', 'required_if:type,remove,move'],
             'to_index' => ['nullable', 'integer', 'min:0', 'required_if:type,move'],
             'expected_queue_version' => ['required', 'integer', 'min:0'],
+            'payload' => ['nullable', 'array', 'required_if:type,setting'],
         ]);
+
+        // A tablet setting: only known keys with values in range.
+        $payload = null;
+        if ($data['type'] === 'setting') {
+            $payload = HostSettings::command($request->input('payload'));
+            if ($payload === null) {
+                return response()->json([
+                    'error' => 'invalid_setting',
+                    'message' => 'Unknown setting or value out of range.',
+                ], 422);
+            }
+        }
 
         $command = HostCommand::create([
             'session_id' => $session->getKey(),
@@ -31,6 +45,7 @@ class HostCommandController extends Controller
             'to_index' => $data['to_index'] ?? null,
             'expected_queue_version' => $data['expected_queue_version'],
             'acked' => false,
+            'payload' => $payload,
         ]);
 
         return response()->json($command, 201);

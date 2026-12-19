@@ -17,6 +17,7 @@ class HostCommand extends Model
         'to_index',
         'expected_queue_version',
         'acked',
+        'payload',
     ];
 
     protected function casts(): array
@@ -25,6 +26,7 @@ class HostCommand extends Model
             'to_index' => 'integer',
             'expected_queue_version' => 'integer',
             'acked' => 'boolean',
+            'payload' => 'array',
         ];
     }
 

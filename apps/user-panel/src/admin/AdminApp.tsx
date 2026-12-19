@@ -1,12 +1,14 @@
 import { useState } from 'react'
 import type { QueueItem } from '../types'
 import { useSnapshot } from '../useSnapshot'
-import { AdminApiError, adminLogin, loadAdminToken, saveAdminToken, sendHostCommand, type AdminCommand } from './api'
+import { AdminApiError, adminLogin, loadAdminToken, saveAdminToken, sendHostCommand, type AdminCommand, type SettingValue } from './api'
+import { SettingsPanel } from './SettingsPanel'
 
 type AdminIntent =
   | { type: 'skip' }
   | { type: 'remove'; requestId: string }
   | { type: 'move'; requestId: string; toIndex: number }
+  | { type: 'setting'; key: string; value: SettingValue }
 
 function withQueueVersion(intent: AdminIntent, expectedQueueVersion: number): AdminCommand {
   switch (intent.type) {
@@ -16,6 +18,8 @@ function withQueueVersion(intent: AdminIntent, expectedQueueVersion: number): Ad
       return { type: 'remove', requestId: intent.requestId, expectedQueueVersion }
     case 'move':
       return { type: 'move', requestId: intent.requestId, toIndex: intent.toIndex, expectedQueueVersion }
+    case 'setting':
+      return { type: 'setting', key: intent.key, value: intent.value, expectedQueueVersion }
   }
 }
 
@@ -152,6 +156,7 @@ export function AdminApp({ code, token: hashToken }: { code: string; token: stri
         command: withQueueVersion(intent, expectedQueueVersion),
       })
       setNotice('ส่งคำสั่งแล้ว')
+      window.setTimeout(() => setNotice((current) => (current === 'ส่งคำสั่งแล้ว' ? null : current)), 2000)
     } catch (err) {
       if (!hashToken && err instanceof AdminApiError && err.status === 401) {
         // The PIN token expired or the host changed the PIN: ask again.
@@ -168,7 +173,7 @@ export function AdminApp({ code, token: hashToken }: { code: string; token: stri
     <div className="app">
       <header className="app-header">
         <p className="brand">KUMA Karaoke</p>
-        <h1>จัดการคิว</h1>
+        <h1>จัดการคิวและเครื่อง</h1>
         <p className="session-code">รหัสห้อง: {code}</p>
       </header>
 
@@ -196,8 +201,9 @@ export function AdminApp({ code, token: hashToken }: { code: string; token: stri
         </section>
       ) : null}
 
-      {notice ? <div className="form-notice" role="status">{notice}</div> : null}
-      {failure ? <div className="form-error" role="alert">{failure}</div> : null}
+      {/* A toast at the bottom, so taps never land on a page that just moved. */}
+      {notice ? <div className="form-notice admin-toast" role="status">{notice}</div> : null}
+      {failure ? <div className="form-error admin-toast" role="alert">{failure}</div> : null}
 
       {token && snapshot ? (
         <section className="panel">
@@ -222,6 +228,14 @@ export function AdminApp({ code, token: hashToken }: { code: string; token: stri
             </ol>
           )}
         </section>
+      ) : null}
+
+      {token && snapshot ? (
+        <SettingsPanel
+          settings={snapshot.settings}
+          disabled={!canSend}
+          onSet={(key, value) => void run({ type: 'setting', key, value })}
+        />
       ) : null}
 
       <footer className="app-footer">
