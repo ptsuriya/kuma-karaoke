@@ -83,7 +83,7 @@ function PinLogin({ code, onToken }: { code: string; onToken: (token: string) =>
   const [failure, setFailure] = useState<string | null>(null)
 
   async function submit() {
-    if (busy || !/^\d{4}$/.test(pin)) return
+    if (busy || !/^\d{4,8}$/.test(pin)) return
     setBusy(true)
     setFailure(null)
     try {
@@ -106,18 +106,18 @@ function PinLogin({ code, onToken }: { code: string; onToken: (token: string) =>
         }}
       >
         <label className="field-label" htmlFor="admin-pin">
-          PIN ผู้ดูแล 4 หลัก
+          PIN ผู้ดูแล (ตัวเลข 4-8 หลัก)
         </label>
         <input
           id="admin-pin"
           className="input"
           inputMode="numeric"
           autoComplete="one-time-code"
-          maxLength={4}
+          maxLength={8}
           value={pin}
-          onChange={(event) => setPin(event.target.value.replace(/\D/g, '').slice(0, 4))}
+          onChange={(event) => setPin(event.target.value.replace(/\D/g, '').slice(0, 8))}
         />
-        <button type="submit" className="btn-primary" disabled={busy || pin.length !== 4}>
+        <button type="submit" className="btn-primary" disabled={busy || pin.length < 4}>
           {busy ? 'กำลังตรวจ...' : 'เข้าสู่ระบบ'}
         </button>
         {failure ? <div className="form-error" role="alert">{failure}</div> : null}

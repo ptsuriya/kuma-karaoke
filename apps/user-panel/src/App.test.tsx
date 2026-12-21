@@ -363,7 +363,7 @@ describe('App', () => {
     vi.stubGlobal('fetch', fn)
     render(<App />)
 
-    const field = await screen.findByLabelText('PIN ผู้ดูแล 4 หลัก')
+    const field = await screen.findByLabelText('PIN ผู้ดูแล (ตัวเลข 4-8 หลัก)')
     fireEvent.change(field, { target: { value: '9999' } })
     fireEvent.click(screen.getByRole('button', { name: 'เข้าสู่ระบบ' }))
     expect(await screen.findByText('PIN ไม่ถูกต้อง')).toBeInTheDocument()

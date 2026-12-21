@@ -232,20 +232,20 @@ export function SettingsPanel(props: {
             <small className="set-note">เกินแล้วมือถือจะบอกให้รอเพลงตัวเองได้ร้องก่อน แขกยกเลิกเพลงตัวเองได้</small>
           </label>
           <label>
-            PIN ผู้ดูแล 4 หลัก {sync.config.adminPinSet ? "(ตั้งแล้ว)" : "(ยังไม่ได้ตั้ง)"}
+            PIN ผู้ดูแล (ตัวเลข 4-8 หลัก) {sync.config.adminPinSet ? "(ตั้งแล้ว)" : "(ยังไม่ได้ตั้ง)"}
             <span className="set-inline">
               <input
                 type="password"
                 inputMode="numeric"
                 autoComplete="off"
-                maxLength={4}
+                maxLength={8}
                 placeholder="เช่น 2570"
                 value={pin}
-                onChange={(event) => setPin(event.target.value.replace(/\D/g, "").slice(0, 4))}
+                onChange={(event) => setPin(event.target.value.replace(/\D/g, "").slice(0, 8))}
               />
               <button
                 type="button"
-                disabled={!sync.hasSession || pin.length !== 4}
+                disabled={!sync.hasSession || pin.length < 4}
                 onClick={() =>
                   void sync.saveGuestRules(Number(guestLimit) || sync.config.guestLimit, pin).then((ok) => {
                     if (ok) setPin("");

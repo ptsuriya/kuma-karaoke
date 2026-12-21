@@ -30,7 +30,7 @@ class GuestRulesController extends Controller
 
         $data = $request->validate([
             'request_limit' => ['sometimes', 'integer', 'between:1,20'],
-            'admin_pin' => ['sometimes', 'nullable', 'string', 'regex:/^\d{4}$/'],
+            'admin_pin' => ['sometimes', 'nullable', 'string', 'regex:/^\d{4,8}$/'],
         ]);
 
         if (array_key_exists('request_limit', $data)) {
@@ -62,7 +62,7 @@ class GuestRulesController extends Controller
         }
 
         $data = $request->validate([
-            'pin' => ['required', 'string', 'regex:/^\d{4}$/'],
+            'pin' => ['required', 'string', 'regex:/^\d{4,8}$/'],
         ]);
 
         return DB::transaction(function () use ($session, $data): JsonResponse {

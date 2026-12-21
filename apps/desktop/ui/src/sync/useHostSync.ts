@@ -48,6 +48,8 @@ type Accessors = {
   getSettings: () => HostSettingsSnapshot;
 };
 
+const ADMIN_PIN_KEY = "sync.adminPin";
+
 export function useHostSync(songs: SongEntry[], accessors: Accessors) {
   const [config, setConfigState] = useState<SyncConfig>(() => loadSyncConfig());
   const [online, setOnline] = useState(true);
@@ -280,6 +282,9 @@ export function useHostSync(songs: SongEntry[], accessors: Accessors) {
       }
       const rules: { request_limit: number; admin_pin?: string | null } = { request_limit: requestLimit };
       if (pin !== undefined) rules.admin_pin = pin;
+      // Kept on this computer only, so every new room gets the same PIN.
+      if (pin) localStorage.setItem(ADMIN_PIN_KEY, pin);
+      else if (pin === null) localStorage.removeItem(ADMIN_PIN_KEY);
       try {
         const result = await putGuestRules(cfg.backendUrl, cfg.hostToken, cfg.joinCode, rules);
         if (result.ok && result.data) {
@@ -303,6 +308,15 @@ export function useHostSync(songs: SongEntry[], accessors: Accessors) {
     },
     [updateConfig, setOnlineState],
   );
+
+  // A room without the PIN this computer remembers gets it, e.g. a new room.
+  const pinSet = config.adminPinSet;
+  const guestLimit = config.guestLimit;
+  useEffect(() => {
+    const pin = localStorage.getItem(ADMIN_PIN_KEY);
+    if (!hasRoom || pinSet || !pin) return;
+    void saveGuestRules(guestLimit, pin);
+  }, [hasRoom, joinCode, pinSet, guestLimit, saveGuestRules]);
 
   return {
     config,
