@@ -38,6 +38,7 @@ export interface HostSettings {
   chorus?: number
   guide?: boolean
   paused?: boolean
+  hold?: boolean
   drum_kit?: number | null
   eq_preset?: string
   theme?: string
@@ -70,7 +71,7 @@ export function parseHostSettings(value: unknown): HostSettings | null {
     const n = num(value[key])
     if (n !== undefined) settings[key] = n
   }
-  for (const key of ['guide', 'paused'] as const) {
+  for (const key of ['guide', 'paused', 'hold'] as const) {
     const b = bool(value[key])
     if (b !== undefined) settings[key] = b
   }

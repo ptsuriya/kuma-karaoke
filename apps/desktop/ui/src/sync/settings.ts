@@ -15,6 +15,7 @@ export type HostSetting =
   | { key: "chorus"; value: number }
   | { key: "guide"; value: boolean }
   | { key: "paused"; value: boolean }
+  | { key: "hold"; value: boolean }
   | { key: "drum_kit"; value: number | null }
   | { key: "eq_preset"; value: string }
   | { key: "theme"; value: ThemeId }
@@ -30,6 +31,8 @@ export type HostSettingsSnapshot = {
   chorus?: number;
   guide?: boolean;
   paused?: boolean;
+  /** The queue waits after the current song (see App's queueHeld). */
+  hold?: boolean;
   drum_kit?: number | null;
   eq_preset?: string;
   theme?: ThemeId;
@@ -62,6 +65,7 @@ export function parseSetting(payload: unknown): HostSetting | null {
       return typeof value === "number" && value >= 0.7 && value <= 1.3 ? { key, value } : null;
     case "guide":
     case "paused":
+    case "hold":
       return typeof value === "boolean" ? { key, value } : null;
     case "drum_kit":
       return value === null || isInt(value, 0, 127) ? { key, value } : null;
@@ -97,6 +101,8 @@ export function settingLabel(setting: HostSetting): string {
       return setting.value ? "เปิดทำนองนำ" : "ปิดทำนองนำ";
     case "paused":
       return setting.value ? "พักเพลง" : "เล่นต่อ";
+    case "hold":
+      return setting.value ? "พักคิวหลังจบเพลงนี้" : "เล่นคิวต่อ";
     case "drum_kit":
       return "เปลี่ยนชุดกลอง";
     case "eq_preset":

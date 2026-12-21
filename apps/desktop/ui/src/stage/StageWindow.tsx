@@ -178,6 +178,7 @@ export function StageWindow() {
         now={now}
         paused={state?.paused ?? false}
         busy={state?.busy ?? false}
+        queueHeld={state?.queueHeld ?? false}
         upNext={state?.upNext ?? undefined}
         queue={state?.queue ?? []}
         banner={state?.banner ?? ""}

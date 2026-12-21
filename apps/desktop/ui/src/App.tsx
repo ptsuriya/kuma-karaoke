@@ -229,6 +229,21 @@ function App() {
   const [stageOpen, setStageOpen] = useState(false);
   const stageOpenRef = useRef(false);
   const [stageAi, setStageAi] = useState<AiState>("off");
+  // "Pause after this song": the queue waits on the idle screen until resumed.
+  const [queueHeld, setQueueHeldState] = useState(false);
+  const queueHeldRef = useRef(false);
+  function setQueueHeld(value: boolean) {
+    queueHeldRef.current = value;
+    setQueueHeldState(value);
+  }
+  /** Hold the queue after this song, or let it play on (starting now if idle). */
+  function toggleHold(value = !queueHeldRef.current) {
+    setQueueHeld(value);
+    setMessage(value ? "จบเพลงนี้แล้วจะพักคิวไว้ที่หน้าแรก" : "เล่นคิวต่อแล้ว");
+    if (!value && !playingRef.current && !videoRef.current && !starting.current && queueRef.current.length > 0) {
+      void nextRef.current();
+    }
+  }
   // On the Mac, clips play in a Chrome window so key, EQ and vocal cut work
   // (docs/PLAN-youtube-chrome.md). Off, or Chrome missing: the built-in player.
   const [chromeWanted, setChromeWanted] = useState(
@@ -519,6 +534,7 @@ function App() {
     play,
     stop,
     setMessage,
+    held: queueHeldRef,
   });
   const nextRef = useRef(next);
   nextRef.current = next;
@@ -632,7 +648,7 @@ function App() {
   useEffect(() => {
     const item = nextHead;
     const prepared =
-      playing && transitionMode !== "Off" && item?.kind === "midi"
+      playing && transitionMode !== "Off" && !queueHeld && item?.kind === "midi"
         ? { item, sourceGeneration: playing.generation }
         : null;
     preparedNextRef.current = prepared;
@@ -661,7 +677,7 @@ function App() {
         setMessage(`เตรียมเพลงถัดไปไม่ได้: ${error}`);
       }
     });
-  }, [playing?.generation, nextHead, transitionMode, muteGuide]);
+  }, [playing?.generation, nextHead, transitionMode, muteGuide, queueHeld]);
 
   useEffect(() => {
     let disposed = false;
@@ -827,6 +843,9 @@ function App() {
       case "theme":
         saveThemeSettings({ ...readThemeSettings(), id: setting.value });
         break;
+      case "hold":
+        toggleHold(setting.value);
+        break;
       case "banner":
         setBanner(setting.value);
         break;
@@ -847,6 +866,7 @@ function App() {
       drum_kit: synthFx.drumKit,
       guide: !muteGuide,
       paused,
+      hold: queueHeldRef.current,
       ...(preset ? { eq_preset: preset.label } : {}),
       theme: theme.id,
       theme_colors: {
@@ -923,6 +943,7 @@ function App() {
         const nextItem = queueRef.current[0];
         if (
           !transitioning.current &&
+          !queueHeldRef.current &&
           nextItem?.kind === "youtube" &&
           lyricSeconds >= handoffPoint(playing, crossfadeSeconds, liveTempoRef.current)
 
@@ -1430,10 +1451,11 @@ function App() {
       volume,
       loudness,
       aiWanted,
+      queueHeld,
     };
     stageStateRef.current = state;
     emitStage("stage-state", state);
-  }, [stageOpen, video, shownPlaying, nowItem, paused, busy, queue, banner, joinUrl, joinCode, volume, loudness, aiWanted, chromeActive]);
+  }, [stageOpen, video, shownPlaying, nowItem, paused, busy, queue, banner, joinUrl, joinCode, volume, loudness, aiWanted, chromeActive, queueHeld]);
 
   // ───── Chrome window for YouTube (Mac) ─────
   useEffect(() => {
@@ -1495,6 +1517,7 @@ function App() {
           banner={banner}
           joinUrl={joinUrl}
           joinCode={joinCode}
+          queueHeld={queueHeld}
           videoElsewhere={stageOpen && !chromeActive}
           chromeYouTube={chromeActive}
           onYouTubeReady={youtubeReady}
@@ -1544,6 +1567,8 @@ function App() {
           canNext={queue.length > 0}
           onTogglePause={() => void togglePause()}
           onNext={advance}
+          queueHeld={queueHeld}
+          onToggleHold={() => toggleHold()}
           onStop={() => void stop()}
           onRestart={restart}
           pitch={canShiftKey ? shownPitch : null}

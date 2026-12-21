@@ -28,6 +28,8 @@ export type StageState = {
   loudness: boolean;
   /** Whether the host wants the AI vocal cut for the clip. */
   aiWanted: boolean;
+  /** The queue is held after the current song. */
+  queueHeld?: boolean;
 };
 
 /** Host to stage, for the clip identified by `run`. */

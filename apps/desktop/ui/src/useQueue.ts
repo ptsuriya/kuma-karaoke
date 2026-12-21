@@ -85,8 +85,10 @@ export function useQueue(params: {
   play: (item: QueueItem, options?: { youtubeHandoff?: boolean; keepYouTubeUntilReady?: boolean; youtubeFade?: Promise<void>; skipStop?: boolean }) => Promise<void>;
   stop: () => Promise<void>;
   setMessage: (message: string) => void;
+  /** "Hold the queue": when the current song ends, rest on the idle screen. */
+  held: React.RefObject<boolean>;
 }) {
-  const { playing, video, starting, play, stop, setMessage } = params;
+  const { playing, video, starting, play, stop, setMessage, held } = params;
   const [queue, setQueue] = useState<QueueItem[]>(storedQueue);
   const [link, setLink] = useState("");
   const [linkTitle, setLinkTitle] = useState("");
@@ -102,6 +104,8 @@ export function useQueue(params: {
   // Starts the first queued song, or stops when the queue is empty.
   async function next(options?: { youtubeHandoff?: boolean; keepYouTubeUntilReady?: boolean; youtubeFade?: Promise<void>; skipStop?: boolean }) {
     if (starting.current) return;
+    // Queue held: the song that ended was the last one; wait on the idle screen.
+    if (held.current) return stop();
     const [item, ...rest] = queueRef.current;
     if (!item) return stop();
     updateQueue(() => rest);
@@ -123,11 +127,11 @@ export function useQueue(params: {
       return fresh.length > 0 ? [...current, ...fresh] : current;
     });
     // Nothing playing: start the guest's song right away, as the host would.
-    if (!playing && !video && !starting.current) void next();
+    if (!playing && !video && !starting.current && !held.current) void next();
   }
 
   function reserve(item: QueueItem) {
-    const idle = !playing && !video && !starting.current;
+    const idle = !playing && !video && !starting.current && !held.current;
     if (idle && queueRef.current.length === 0) {
       play(item);
     } else {

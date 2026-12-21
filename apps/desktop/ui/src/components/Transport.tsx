@@ -137,6 +137,9 @@ export function Transport(props: {
   canNext: boolean;
   onTogglePause: () => void;
   onNext: () => void;
+  /** The queue waits on the idle screen after the current song. */
+  queueHeld: boolean;
+  onToggleHold: () => void;
   onStop: () => void;
   onRestart: () => void;
   pitch: number | null;
@@ -229,6 +232,15 @@ export function Transport(props: {
         >
           <Icon name="next" size={20} />
           <span>เพลงถัดไป</span>
+        </button>
+        <button
+          type="button"
+          className={`tp-chip tp-hold${props.queueHeld ? " is-on" : ""}`}
+          aria-pressed={props.queueHeld}
+          title={props.queueHeld ? "คิวพักอยู่ · กดเพื่อเล่นคิวต่อ" : "จบเพลงนี้แล้วพักคิวไว้ที่หน้าแรก"}
+          onClick={props.onToggleHold}
+        >
+          <span>{props.queueHeld ? "▶ เล่นคิวต่อ" : "⏸ พักหลังเพลงนี้"}</span>
         </button>
         <button
           type="button"

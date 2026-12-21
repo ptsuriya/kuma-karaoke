@@ -141,6 +141,7 @@ export function AdminApp({ code, token: hashToken }: { code: string; token: stri
   const [failure, setFailure] = useState<string | null>(null)
 
   const expectedQueueVersion = snapshot?.queue_version ?? 0
+  const held = snapshot?.settings?.hold === true
   const canSend = !!token && !!snapshot && !busy
 
   async function run(intent: AdminIntent) {
@@ -176,7 +177,7 @@ export function AdminApp({ code, token: hashToken }: { code: string; token: stri
   }
 
   return (
-    <div className="app">
+    <div className="app app-admin">
       <header className="app-header">
         <p className="brand">KUMA Karaoke</p>
         <h1>จัดการคิวและเครื่อง</h1>
@@ -211,11 +212,13 @@ export function AdminApp({ code, token: hashToken }: { code: string; token: stri
       {notice ? <div className="form-notice admin-toast" role="status">{notice}</div> : null}
       {failure ? <div className="form-error admin-toast" role="alert">{failure}</div> : null}
 
-      {token ? <RequestSection code={code} guestId={guestId} onSubmitted={refresh} /> : null}
-
+      <div className="bento">
       {token && snapshot ? (
-        <section className="panel">
-          <h2 className="panel-label">กำลังเล่น</h2>
+        <section className="panel tile tile-now">
+          <div className="panel-head">
+            <h2 className="panel-label">กำลังเล่น</h2>
+            {held ? <span className="queue-count held-badge">พักคิวอยู่</span> : null}
+          </div>
           {snapshot.now_playing ? (
             <div className="admin-now">
               <div className="queue-meta">
@@ -236,13 +239,33 @@ export function AdminApp({ code, token: hashToken }: { code: string; token: stri
               </button>
             </div>
           ) : (
-            <div className="empty-state">ยังไม่มีเพลงที่กำลังเล่น</div>
+            <div className="empty-state">{held ? 'พักคิวอยู่ที่หน้าแรก' : 'ยังไม่มีเพลงที่กำลังเล่น'}</div>
           )}
+          <button
+            type="button"
+            className={held ? 'btn-primary hold-btn' : 'btn-secondary hold-btn'}
+            disabled={!canSend}
+            aria-pressed={held}
+            onClick={() => void run({ type: 'setting', key: 'hold', value: !held })}
+          >
+            {held ? '▶ เล่นคิวต่อ' : '⏸ พักคิวหลังจบเพลงนี้'}
+          </button>
+          <p className="hold-note">
+            {held
+              ? `จอทีวีอยู่ที่หน้าแรก คิวที่รออยู่ ${snapshot.queue.length} เพลงยังเก็บไว้ครบ`
+              : 'เพลงนี้จะร้องจนจบ แล้วจอกลับไปหน้าแรก คิวที่เหลือเก็บไว้ก่อน'}
+          </p>
         </section>
       ) : null}
 
+      {token ? (
+        <div className="tile tile-request">
+          <RequestSection code={code} guestId={guestId} onSubmitted={refresh} />
+        </div>
+      ) : null}
+
       {token && snapshot ? (
-        <section className="panel">
+        <section className="panel tile tile-queue">
           <div className="panel-head">
             <h2 className="panel-label">คิวถัดไป</h2>
             <span className="queue-count">{snapshot.queue.length} เพลง</span>
@@ -273,6 +296,7 @@ export function AdminApp({ code, token: hashToken }: { code: string; token: stri
           onSet={(key, value) => void run({ type: 'setting', key, value })}
         />
       ) : null}
+      </div>
 
       <footer className="app-footer">
         <span>คิวอัปเดตเองทุกไม่กี่วินาที</span>

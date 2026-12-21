@@ -109,7 +109,7 @@ export function SettingsPanel({
 
   if (!settings) {
     return (
-      <section className="panel">
+      <section className="panel tile tile-playback">
         <h2 className="panel-label">ปรับค่าเครื่อง</h2>
         <div className="empty-state">รอเครื่องคาราโอเกะส่งค่าปัจจุบันมา (ต้องใช้แอป KUMA รุ่นใหม่)</div>
       </section>
@@ -120,16 +120,14 @@ export function SettingsPanel({
   const pitch = settings.pitch ?? 0
   const tempo = settings.tempo
   return (
-    <section className="panel settings-panel">
-      <div className="panel-head">
-        <h2 className="panel-label">ปรับค่าเครื่อง</h2>
-        <span className="queue-count">
-          {source === 'midi' ? 'กำลังเล่น MIDI' : source === 'youtube' ? 'กำลังเล่น YouTube' : 'ยังไม่ได้เล่น'}
-        </span>
-      </div>
-
-      <div className="setting-group">
-        <h3>การเล่น</h3>
+    <>
+      <section className="panel tile tile-playback">
+        <div className="panel-head">
+          <h2 className="panel-label">การเล่น</h2>
+          <span className="queue-count">
+            {source === 'midi' ? 'กำลังเล่น MIDI' : source === 'youtube' ? 'กำลังเล่น YouTube' : 'ยังไม่ได้เล่น'}
+          </span>
+        </div>
         <div className="admin-actions">
           <button
             type="button"
@@ -167,11 +165,11 @@ export function SettingsPanel({
         {source === 'youtube' ? (
           <Slider label="ตัดเสียงร้อง" value={settings.vocal_cut} min={0} max={100} disabled={disabled} onCommit={(v) => onSet('vocal_cut', v)} />
         ) : null}
-      </div>
+      </section>
 
       {settings.eq_presets.length > 0 ? (
-        <div className="setting-group">
-          <h3>EQ</h3>
+        <section className="panel tile tile-eq">
+          <h2 className="panel-label">EQ</h2>
           <div className="chip-row">
             {settings.eq_presets.map((label) => (
               <button
@@ -186,11 +184,11 @@ export function SettingsPanel({
               </button>
             ))}
           </div>
-        </div>
+        </section>
       ) : null}
 
-      <div className="setting-group">
-        <h3>เสียงดนตรี MIDI</h3>
+      <section className="panel tile tile-midi">
+        <h2 className="panel-label">เสียงดนตรี MIDI</h2>
         <Slider label="เสียงก้อง" value={settings.reverb} min={0} max={200} disabled={disabled} onCommit={(v) => onSet('reverb', v)} />
         <Slider label="คอรัส" value={settings.chorus} min={0} max={200} disabled={disabled} onCommit={(v) => onSet('chorus', v)} />
         {settings.drum_kits.length > 0 ? (
@@ -211,10 +209,10 @@ export function SettingsPanel({
             </select>
           </label>
         ) : null}
-      </div>
+      </section>
 
-      <div className="setting-group">
-        <h3>ธีมจอ</h3>
+      <section className="panel tile tile-theme">
+        <h2 className="panel-label">ธีมจอ</h2>
         <div className="chip-row">
           {THEMES.map((theme) => (
             <button
@@ -230,10 +228,10 @@ export function SettingsPanel({
             </button>
           ))}
         </div>
-      </div>
+      </section>
 
-      <div className="setting-group">
-        <h3>ข้อความบนจอ</h3>
+      <section className="panel tile tile-banner">
+        <h2 className="panel-label">ข้อความบนจอ</h2>
         <form
           className="banner-form"
           onSubmit={(event) => {
@@ -258,7 +256,7 @@ export function SettingsPanel({
             ตั้งข้อความ
           </button>
         </form>
-      </div>
-    </section>
+      </section>
+    </>
   )
 }

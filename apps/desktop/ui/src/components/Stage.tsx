@@ -88,8 +88,9 @@ function IdleScreen(props: {
   joinCode: string;
   queue: QueueItem[];
   loading: boolean;
+  held: boolean;
 }) {
-  const { banner, joinUrl, joinCode, queue, loading } = props;
+  const { banner, joinUrl, joinCode, queue, loading, held } = props;
   const theme = useTheme();
   return (
     <div className={`idle${joinUrl ? " has-join" : ""}`}>
@@ -152,6 +153,11 @@ function IdleScreen(props: {
           <span className="logo-sub" aria-hidden="true">KARAOKE</span>
         </div>
         {banner.trim() && <p className="idle-banner">{banner.trim()}</p>}
+        {held && (
+          <p className="idle-held" role="status">
+            พักคิวสักครู่{queue.length > 0 ? ` · มี ${queue.length} เพลงรออยู่` : ""}
+          </p>
+        )}
         {loading ? (
           <p className="idle-hint">
             <span className="spinner" aria-hidden="true" /> กำลังเตรียมเพลง…
@@ -216,6 +222,8 @@ export function Stage(props: {
   videoElsewhere?: boolean;
   /** Clips play in the Chrome window (chromeStage.ts) instead of here. */
   chromeYouTube?: boolean;
+  /** The queue is held: say so on the idle screen. */
+  queueHeld?: boolean;
   onYouTubeReady: (player: YouTubeController) => void;
   onYouTubeEnded: () => void;
   onYouTubeError: (message: string) => void;
@@ -311,6 +319,7 @@ export function Stage(props: {
           joinCode={props.joinCode}
           queue={props.queue}
           loading={busy}
+          held={!!props.queueHeld}
         />
       )}
 

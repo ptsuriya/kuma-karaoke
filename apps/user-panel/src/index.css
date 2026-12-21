@@ -930,3 +930,28 @@ html { touch-action: manipulation; }
 .admin-toast { white-space: normal; max-width: calc(100vw - 32px); text-align: center; }
 html { -webkit-tap-highlight-color: transparent; }
 :root[data-theme='light'] .chip.is-on { color: var(--text); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 22%, white); }
+
+/* ───── Admin bento (phone: one column with small tiles paired; PC: 12-column grid) ───── */
+.app-admin { max-width: 1280px; }
+.bento { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+.bento > .tile, .bento > .panel { grid-column: span 2; margin: 0; }
+.tile > .panel { margin: 0; height: 100%; }
+.bento .tile-theme, .bento .tile-banner { grid-column: span 2; }
+.tile-now { display: grid; gap: 10px; }
+.hold-btn { width: 100%; }
+.hold-note { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.held-badge { color: var(--accent); font-weight: 700; }
+@media (min-width: 600px) {
+  .bento .tile-eq, .bento .tile-midi, .bento .tile-theme, .bento .tile-banner { grid-column: span 1; }
+}
+@media (min-width: 960px) {
+  .bento { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+  .bento .tile-now { grid-column: 1 / span 5; }
+  .bento .tile-request { grid-column: 6 / span 7; }
+  .bento .tile-queue { grid-column: 1 / span 7; grid-row: span 3; }
+  .bento .tile-playback { grid-column: 8 / span 5; }
+  .bento .tile-eq { grid-column: 8 / span 5; }
+  .bento .tile-midi { grid-column: 8 / span 5; }
+  .bento .tile-theme { grid-column: 1 / span 7; }
+  .bento .tile-banner { grid-column: 8 / span 5; }
+}

@@ -34,7 +34,7 @@ final class HostSettings
             'pitch' => $int(-6, 6),
             'reverb', 'chorus' => $int(0, 200),
             'tempo' => (is_int($value) || is_float($value)) && $value >= 0.7 && $value <= 1.3 ? round((float) $value, 2) : self::INVALID,
-            'guide', 'paused' => is_bool($value) ? $value : self::INVALID,
+            'guide', 'paused', 'hold' => is_bool($value) ? $value : self::INVALID,
             'drum_kit' => $value === null ? null : $int(0, 127),
             'eq_preset' => is_string($value) && mb_strlen($value) <= 40 && $value !== '' ? $value : self::INVALID,
             'theme' => is_string($value) && in_array($value, self::THEMES, true) ? $value : self::INVALID,
@@ -50,7 +50,7 @@ final class HostSettings
             return null;
         }
         $out = [];
-        foreach (['volume', 'vocal_cut', 'pitch', 'reverb', 'chorus', 'tempo', 'guide', 'paused', 'drum_kit', 'eq_preset', 'theme', 'banner'] as $key) {
+        foreach (['volume', 'vocal_cut', 'pitch', 'reverb', 'chorus', 'tempo', 'guide', 'paused', 'hold', 'drum_kit', 'eq_preset', 'theme', 'banner'] as $key) {
             if (array_key_exists($key, $settings)) {
                 $value = self::value($key, $settings[$key]);
                 if ($value !== self::INVALID) {
