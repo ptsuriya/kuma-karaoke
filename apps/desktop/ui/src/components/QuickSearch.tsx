@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { QRCodeSVG } from "qrcode.react";
 import type { QueueItem, SongEntry } from "../useQueue";
 import { youtubeId } from "../youtube";
 import { CoverArt } from "./CoverArt";
@@ -31,7 +30,7 @@ export function QuickSearch(props: {
   onPlay: (song: SongEntry) => void;
   onClose: () => void;
 }) {
-  const { songs, joinUrl, joinCode, busy, onReserve, onPlay, onClose } = props;
+  const { songs, busy, onReserve, onPlay, onClose } = props;
   const [query, setQuery] = useState(props.initial);
   const [selected, setSelected] = useState(0);
   const [lyricKeys, setLyricKeys] = useState<{ needle: string; keys: string[] }>({ needle: "", keys: [] });
@@ -194,19 +193,6 @@ export function QuickSearch(props: {
           <kbd>Esc</kbd> ปิด
         </p>
       </div>
-      {joinUrl && (
-        <div className="quick-join">
-          <p>สแกนขอเพลงจากมือถือ</p>
-          <div className="idle-qr">
-            <QRCodeSVG value={joinUrl} size={180} marginSize={1} />
-          </div>
-          {joinCode && (
-            <p className="idle-join-code">
-              รหัส <b>{joinCode}</b>
-            </p>
-          )}
-        </div>
-      )}
     </div>
   );
 }
