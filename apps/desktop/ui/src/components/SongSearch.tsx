@@ -457,6 +457,7 @@ function SongSearchImpl(props: SongSearchProps) {
   }, [lyricHits, lyricNeedle, shown, songByKey]);
 
   const [ytResults, setYtResults] = useState<YtResult[]>([]);
+  const ytSectionRef = useRef<HTMLElement>(null);
   const [ytState, setYtState] = useState<YtState>("idle");
   const [ytQuery, setYtQuery] = useState("");
   const [ytCached, setYtCached] = useState(false);
@@ -554,6 +555,11 @@ function SongSearchImpl(props: SongSearchProps) {
   useEffect(() => {
     if (ytResults.length > 0) setLocalExpanded(false);
   }, [ytResults.length, ytQuery]);
+
+  // The clips sit below the local songs: bring them into view when they arrive.
+  useEffect(() => {
+    if (ytResults.length > 0) ytSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [ytResults]);
 
   useEffect(() => () => window.clearTimeout(linkAnnouncementTimer.current), []);
 
@@ -715,7 +721,7 @@ function SongSearchImpl(props: SongSearchProps) {
           )}
 
           {showYoutube && (
-            <section className="youtube-results">
+            <section className="youtube-results" ref={ytSectionRef}>
               <div className="youtube-separator"><span>YouTube</span></div>
               {ytQuery !== query && ytResults.length > 0 && (
                 <h3 className="youtube-head">YouTube: {ytQuery}</h3>

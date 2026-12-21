@@ -1050,3 +1050,7 @@ kbd {
 
 .mixer-notice { margin: 0; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--gold) 22%, transparent); font-size: 13px; font-weight: 600; line-height: 1.5; }
 .mixer-eq.is-inactive { opacity: 0.45; }
+/* A long URL in a note must wrap, not widen the card past the panel. */
+.set-card { grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.set-card input { min-width: 0; width: 100%; }
+.set-note { overflow-wrap: anywhere; }
