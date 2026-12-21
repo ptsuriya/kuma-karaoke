@@ -1065,3 +1065,7 @@ kbd {
 .quick-results strong { font-size: clamp(15px, 1.3vw, 18px); }
 .quick-results small { font-size: 12px; }
 .quick-hint { font-size: 12px; }
+
+.quick-pager { display: flex; align-items: center; justify-content: center; gap: 12px; color: var(--clay); font-size: 13px; font-weight: 700; }
+.quick-pager button { min-width: 36px; min-height: 28px; border: var(--edge); border-radius: 999px; background: var(--white); color: var(--bark); font: inherit; cursor: pointer; }
+.quick-pager button:disabled { opacity: 0.35; cursor: default; }

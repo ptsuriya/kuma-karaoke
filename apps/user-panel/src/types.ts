@@ -19,6 +19,15 @@ export interface Snapshot {
   settings?: HostSettings | null
 }
 
+export interface ThemeColors {
+  stage?: string
+  on_stage?: string
+  primary?: string
+  accent?: string
+  bg?: string
+  ink?: string
+}
+
 /** What the desktop reports about itself; any value may be missing. */
 export interface HostSettings {
   volume?: number
@@ -32,6 +41,8 @@ export interface HostSettings {
   drum_kit?: number | null
   eq_preset?: string
   theme?: string
+  /** The TV's colours, so this page can match it. */
+  theme_colors?: ThemeColors
   banner?: string
   source: 'midi' | 'youtube' | null
   eq_presets: string[]
@@ -68,6 +79,14 @@ export function parseHostSettings(value: unknown): HostSettings | null {
     if (s !== undefined) settings[key] = s
   }
   if (value.drum_kit === null || num(value.drum_kit) !== undefined) settings.drum_kit = value.drum_kit as number | null
+  if (isObject(value.theme_colors)) {
+    const colours: ThemeColors = {}
+    for (const name of ['stage', 'on_stage', 'primary', 'accent', 'bg', 'ink'] as const) {
+      const hex = value.theme_colors[name]
+      if (typeof hex === 'string' && /^#[0-9a-f]{6}$/i.test(hex)) colours[name] = hex
+    }
+    if (Object.keys(colours).length > 0) settings.theme_colors = colours
+  }
   return settings
 }
 

@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import type { QueueItem } from '../types'
 import { useSnapshot } from '../useSnapshot'
+import { useMyRequests } from '../useRequests'
+import { RequestSection } from '../App'
 import { AdminApiError, adminLogin, loadAdminToken, saveAdminToken, sendHostCommand, type AdminCommand, type SettingValue } from './api'
 import { SettingsPanel } from './SettingsPanel'
 
@@ -131,6 +133,8 @@ export function AdminApp({ code, token: hashToken }: { code: string; token: stri
   const [pinToken, setPinToken] = useState<string | null>(() => loadAdminToken(code))
   const token = hashToken ?? pinToken
   const { snapshot, loading, error, offline } = useSnapshot(code)
+  // The admin can request songs too, with the same form as guests.
+  const { guestId, refresh } = useMyRequests(code)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
@@ -198,6 +202,8 @@ export function AdminApp({ code, token: hashToken }: { code: string; token: stri
       {/* A toast at the bottom, so taps never land on a page that just moved. */}
       {notice ? <div className="form-notice admin-toast" role="status">{notice}</div> : null}
       {failure ? <div className="form-error admin-toast" role="alert">{failure}</div> : null}
+
+      {token ? <RequestSection code={code} guestId={guestId} onSubmitted={refresh} /> : null}
 
       {token && snapshot ? (
         <section className="panel">

@@ -163,3 +163,17 @@ export function putLibraryChunk(
     body: chunk,
   });
 }
+
+export type DirectoryClip = { video_id: string; title: string; channel_title: string };
+
+/**
+ * Clips from the karaoke channels imported on the server, matched like the
+ * song search (spaces and tone marks ignored). Free: no YouTube quota.
+ */
+export async function searchClipDirectory(baseUrl: string, code: string, q: string) {
+  const params = new URLSearchParams({ q, directory_only: "1" });
+  return httpRequest<{ items?: DirectoryClip[] }>({
+    baseUrl,
+    path: `${sessionPath(code)}/youtube-search?${params.toString()}`,
+  });
+}

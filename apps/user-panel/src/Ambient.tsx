@@ -1,3 +1,4 @@
+import type { ThemeColors } from './types'
 import { useState } from 'react'
 
 // The moving "aquarium" behind the page: bubbles rise and sway, music notes
@@ -97,4 +98,19 @@ export function ThemeToggle() {
       <span aria-hidden="true">{ICON[choice]}</span> {LABEL[choice]}
     </button>
   )
+}
+
+/** Matches this page to the TV: the host's stage colours become CSS variables. */
+export function applyHostColors(colours: ThemeColors | undefined): void {
+  const root = document.documentElement
+  if (!colours?.stage || !colours.accent || !colours.primary) {
+    delete root.dataset.synced
+    return
+  }
+  root.style.setProperty('--th-stage', colours.stage)
+  root.style.setProperty('--th-accent', colours.accent)
+  root.style.setProperty('--th-primary', colours.primary)
+  root.style.setProperty('--th-bg', colours.bg ?? '#fdf6ec')
+  root.style.setProperty('--th-ink', colours.ink ?? '#2a1418')
+  root.dataset.synced = '1'
 }

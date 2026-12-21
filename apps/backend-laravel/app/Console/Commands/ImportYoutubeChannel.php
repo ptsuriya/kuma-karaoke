@@ -16,7 +16,7 @@ use Illuminate\Support\Facades\Http;
  */
 class ImportYoutubeChannel extends Command
 {
-    protected $signature = 'youtube:import-channel {handle* : Channel handles, e.g. gmmkaraoke}';
+    protected $signature = 'youtube:import-channel {handle* : Channel handles, e.g. gmmkaraoke} {--if-empty : Do nothing when clips were imported before}';
 
     protected $description = 'Import all uploads of YouTube channels into the local clip directory';
 
@@ -27,6 +27,12 @@ class ImportYoutubeChannel extends Command
             $this->error('YOUTUBE_API_KEY is not set.');
 
             return self::FAILURE;
+        }
+
+        if ($this->option('if-empty') && YoutubeVideo::query()->exists()) {
+            $this->info('Clip directory already filled; skipping.');
+
+            return self::SUCCESS;
         }
 
         foreach ($this->argument('handle') as $handle) {

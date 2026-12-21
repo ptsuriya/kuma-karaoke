@@ -58,6 +58,17 @@ final class HostSettings
                 }
             }
         }
+        // The stage's colours, so the guest page can match the TV.
+        $colours = [];
+        foreach (['stage', 'on_stage', 'primary', 'accent', 'bg', 'ink'] as $name) {
+            $hex = $settings['theme_colors'][$name] ?? null;
+            if (is_string($hex) && preg_match('/^#[0-9a-fA-F]{6}$/', $hex)) {
+                $colours[$name] = strtolower($hex);
+            }
+        }
+        if ($colours !== []) {
+            $out['theme_colors'] = $colours;
+        }
         $source = $settings['source'] ?? null;
         $out['source'] = in_array($source, ['midi', 'youtube'], true) ? $source : null;
         $out['eq_presets'] = self::strings($settings['eq_presets'] ?? [], 20, 40);

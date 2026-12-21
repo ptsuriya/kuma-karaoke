@@ -9,6 +9,8 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import type { QueueItem, SongEntry } from "../useQueue";
 import { youtubeId } from "../youtube";
+import { searchClipDirectory } from "../sync/api";
+import { loadSyncConfig } from "../sync/config";
 import { CoverArt, type CoverSource } from "./CoverArt";
 import { Icon } from "./Icon";
 
@@ -119,11 +121,31 @@ async function searchYouTube(query: string, key: string): Promise<YtResult[]> {
   }));
 }
 
+/** Clips from the server's imported karaoke channels; [] when none or offline. */
+export async function directoryClips(query: string): Promise<YtResult[]> {
+  const config = loadSyncConfig();
+  if (!config.backendUrl || !config.joinCode || Array.from(query.trim()).length < 2) return [];
+  try {
+    const res = await searchClipDirectory(config.backendUrl, config.joinCode, query.trim());
+    return (res.ok ? res.data?.items ?? [] : []).map((clip) => ({
+      videoId: clip.video_id,
+      title: clip.title,
+      channel: clip.channel_title,
+    }));
+  } catch {
+    return [];
+  }
+}
+
 /**
  * One YouTube search for the stage's quick search, with the same cache, daily
  * count and quota guard as the side panel. Throws a Thai message on failure.
  */
-export async function quickYouTubeSearch(query: string, key: string): Promise<YtResult[]> {
+export async function quickYouTubeSearch(query: string, key: string, live = false): Promise<YtResult[]> {
+  if (!live) {
+    const local = await directoryClips(query);
+    if (local.length > 0) return local;
+  }
   const cached = ytCache.get(query);
   if (cached && Date.now() - cached.at < YT_TTL_MS) return cached.results;
   if (!key.trim()) throw new Error("ยังไม่ได้ใส่ YouTube API key ในตั้งค่า");
@@ -265,7 +287,7 @@ function YouTubeStatusBar(props: {
   state: YtState | "typing" | "no-local" | "invalid-link";
   query: string;
   resultCount: number;
-  cached: boolean;
+  cached: boolean | "directory";
   count: number;
   localResults: boolean;
   autoArmed: boolean;
@@ -312,7 +334,7 @@ function YouTubeStatusBar(props: {
     text = "กำลังค้นหาใน YouTube…";
     className += " yt-status-pending";
   } else if (state === "results") {
-    text = `YouTube: พบ ${resultCount} คลิปสำหรับ “${query}”${cached ? " · จากแคช" : ""}`;
+    text = `YouTube: พบ ${resultCount} คลิปสำหรับ “${query}”${cached === "directory" ? " · จากช่องที่เก็บไว้ ไม่ใช้โควตา · Enter อีกครั้ง = ค้นทั่ว YouTube" : cached ? " · จากแคช" : ""}`;
   } else if (state === "empty") {
     text = localResults
       ? `ไม่พบคลิปใน YouTube สำหรับ “${query}” · เลือกจากเพลงในเครื่องด้านล่างได้`
@@ -482,9 +504,10 @@ function SongSearchImpl(props: SongSearchProps) {
 
   const [ytResults, setYtResults] = useState<YtResult[]>([]);
   const ytSectionRef = useRef<HTMLElement>(null);
+  const ytFromDirectory = useRef(false);
   const [ytState, setYtState] = useState<YtState>("idle");
   const [ytQuery, setYtQuery] = useState("");
-  const [ytCached, setYtCached] = useState(false);
+  const [ytCached, setYtCached] = useState<boolean | "directory">(false);
   const [ytError, setYtError] = useState("");
   const [ytBusy, setYtBusy] = useState(false);
   const [searches, setSearches] = useState(searchCount);
@@ -514,6 +537,20 @@ function SongSearchImpl(props: SongSearchProps) {
   async function runYouTubeSearch(queryOverride?: string, auto = false) {
     const searchQuery = (queryOverride ?? filter).trim();
     if (ytBusy || Array.from(searchQuery).length < 2 || youtubeId(searchQuery)) return;
+    // Imported karaoke channels first (free); Enter again searches all of YouTube.
+    if (!auto && !(ytFromDirectory.current && ytQuery === searchQuery)) {
+      const local = await directoryClips(searchQuery);
+      if (local.length > 0) {
+        ytFromDirectory.current = true;
+        setYtResults(local);
+        setYtQuery(searchQuery);
+        setYtCached("directory");
+        setYtError("");
+        setYtState("results");
+        return;
+      }
+    }
+    ytFromDirectory.current = false;
     const cached = ytCache.get(searchQuery);
     if (cached && Date.now() - cached.at < YT_TTL_MS) {
       setYtResults(cached.results);

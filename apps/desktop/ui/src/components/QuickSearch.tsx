@@ -5,9 +5,9 @@ import { youtubeId } from "../youtube";
 import { CoverArt } from "./CoverArt";
 import { normalize, quickYouTubeSearch, type YtResult } from "./SongSearch";
 
-/** Few rows, so the box stays above the lyrics on the stage. */
-const MAX_ROWS = 4;
-const MAX_CLIPS = 5;
+/** Three songs a page plus the YouTube row, so the box stays above the lyrics. */
+const PAGE_SIZE = 3;
+const MAX_MATCHES = 300;
 /** Closes by itself when nobody types for this long. */
 const IDLE_CLOSE_MS = 45_000;
 
@@ -81,13 +81,9 @@ export function QuickSearch(props: {
   }, [needle, videoId]);
 
   const trimmed = query.trim();
-  const ytRows: Row[] =
-    yt && yt.query === trimmed
-      ? yt.results.slice(0, MAX_CLIPS).map((clip) => ({ kind: "youtube", videoId: clip.videoId, title: clip.title, channel: clip.channel }))
-      : Array.from(trimmed).length >= 2 && props.ytKey.trim()
-        ? [{ kind: "ytsearch" }]
-        : [];
-  const localRows = useMemo<Row[]>(() => {
+  const ytHere = yt && yt.query === trimmed ? yt : null;
+  // Every match, paged PAGE_SIZE at a time; the YouTube row closes each page.
+  const items = useMemo<Row[]>(() => {
     if (!needle) return [];
     const out: Row[] = [];
     const seen = new Set<string>();
@@ -95,7 +91,7 @@ export function QuickSearch(props: {
       if (normalize(`${song.id} ${song.title} ${song.artist}`).includes(needle)) {
         out.push({ kind: "midi", song, lyric: false });
         seen.add(`${song.folder}/${song.id}`);
-        if (out.length >= MAX_ROWS) return out;
+        if (out.length >= MAX_MATCHES) break;
       }
     }
     if (lyricKeys.needle === needle) {
@@ -104,22 +100,39 @@ export function QuickSearch(props: {
         const song = byKey.get(key);
         if (!song || seen.has(key)) continue;
         out.push({ kind: "midi", song, lyric: true });
-        if (out.length >= MAX_ROWS) break;
       }
     }
     return out;
   }, [needle, playable, lyricKeys]);
-  const rows: Row[] = videoId ? [{ kind: "youtube", videoId }] : needle ? [...localRows, ...ytRows] : [];
+  const allItems: Row[] = ytHere
+    ? [...items, ...ytHere.results.map((clip): Row => ({ kind: "youtube", videoId: clip.videoId, title: clip.title, channel: clip.channel }))]
+    : items;
+  const pages = Math.max(1, Math.ceil(allItems.length / PAGE_SIZE));
+  const [page, setPage] = useState(0);
+  const shownPage = Math.min(page, pages - 1);
+  const canSearchYoutube = Array.from(trimmed).length >= 2 && props.ytKey.trim() !== "";
+  const rows: Row[] = videoId
+    ? [{ kind: "youtube", videoId }]
+    : needle
+      ? [
+          ...allItems.slice(shownPage * PAGE_SIZE, shownPage * PAGE_SIZE + PAGE_SIZE),
+          ...(canSearchYoutube ? [{ kind: "ytsearch" } as Row] : []),
+        ]
+      : [];
 
   async function searchYoutube() {
     if (ytBusy) return;
     setYtBusy(true);
     setYtError("");
     try {
-      const results = await quickYouTubeSearch(trimmed, props.ytKey);
+      // First press: imported channels (free). After that: all of YouTube.
+      const results = await quickYouTubeSearch(trimmed, props.ytKey, ytHere !== null);
       setYt({ query: trimmed, results });
       if (results.length === 0) setYtError(`ไม่พบ “${trimmed}” ใน YouTube`);
-      else setSelected(localRows.length);
+      else {
+        setPage(Math.floor(items.length / PAGE_SIZE));
+        setSelected(items.length % PAGE_SIZE);
+      }
     } catch (error) {
       setYtError((error as Error).message);
     } finally {
@@ -127,7 +140,17 @@ export function QuickSearch(props: {
     }
   }
 
-  useEffect(() => setSelected(0), [needle]);
+  useEffect(() => {
+    setSelected(0);
+    setPage(0);
+  }, [needle]);
+
+  function turnPage(delta: number) {
+    const next = Math.max(0, Math.min(pages - 1, shownPage + delta));
+    if (next === shownPage) return;
+    setPage(next);
+    setSelected(0);
+  }
 
   function choose(row: Row | undefined, now: boolean) {
     if (!row) return;
@@ -153,10 +176,20 @@ export function QuickSearch(props: {
       onClose();
     } else if (event.key === "ArrowDown") {
       event.preventDefault();
-      setSelected((index) => Math.min(rows.length - 1, index + 1));
+      if (selected >= rows.length - 1 && shownPage < pages - 1) turnPage(1);
+      else setSelected((index) => Math.min(rows.length - 1, index + 1));
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
-      setSelected((index) => Math.max(0, index - 1));
+      if (selected === 0 && shownPage > 0) {
+        setPage(shownPage - 1);
+        setSelected(PAGE_SIZE - 1);
+      } else setSelected((index) => Math.max(0, index - 1));
+    } else if (event.key === "PageDown" || event.key === "ArrowRight" && event.altKey) {
+      event.preventDefault();
+      turnPage(1);
+    } else if (event.key === "PageUp" || event.key === "ArrowLeft" && event.altKey) {
+      event.preventDefault();
+      turnPage(-1);
     } else if (event.key === "Enter") {
       event.preventDefault();
       choose(rows[selected], event.shiftKey || event.ctrlKey);
@@ -193,11 +226,13 @@ export function QuickSearch(props: {
                 onMouseEnter={() => setSelected(index)}
                 onClick={() => choose(row, false)}
               >
-                <b>{index + 1}</b>
+                <b>{row.kind === "ytsearch" ? "▶" : shownPage * PAGE_SIZE + index + 1}</b>
                 {row.kind === "ytsearch" ? (
                   <span className="quick-ytsearch">
-                    <strong>{ytBusy ? "กำลังค้น YouTube…" : `ค้น “${trimmed}” ใน YouTube`}</strong>
-                    <small>{ytError || "กด Enter เพื่อค้น"}</small>
+                    <strong>
+                      {ytBusy ? "กำลังค้น YouTube…" : ytHere ? `ค้น “${trimmed}” ทั่ว YouTube` : `ค้น “${trimmed}” ใน YouTube`}
+                    </strong>
+                    <small>{ytError || (ytHere ? "ใช้โควตา YouTube" : "คลิปจากช่องที่เก็บไว้ก่อน ไม่ใช้โควตา")}</small>
                   </span>
                 ) : row.kind === "youtube" ? (
                   <>
@@ -228,8 +263,21 @@ export function QuickSearch(props: {
         ) : (
           <p className="quick-empty">{needle ? `ไม่พบ “${query}” ในเครื่อง` : "พิมพ์เพื่อค้นเพลงในเครื่อง ใน YouTube หรือวางลิงก์ YouTube"}</p>
         )}
+        {pages > 1 && (
+          <div className="quick-pager">
+            <button type="button" disabled={shownPage === 0} onMouseDown={(event) => event.preventDefault()} onClick={() => turnPage(-1)}>
+              ◀
+            </button>
+            <span>
+              หน้า {shownPage + 1}/{pages} · {allItems.length} รายการ
+            </span>
+            <button type="button" disabled={shownPage >= pages - 1} onMouseDown={(event) => event.preventDefault()} onClick={() => turnPage(1)}>
+              ▶
+            </button>
+          </div>
+        )}
         <p className="quick-hint">
-          <kbd>↑</kbd> <kbd>↓</kbd> เลือก · <kbd>Enter</kbd> จอง · <kbd>Shift</kbd>+<kbd>Enter</kbd> เล่นทันที ·{" "}
+          <kbd>↑</kbd> <kbd>↓</kbd> เลือก (เลยแถวสุดท้าย = หน้าถัดไป) · <kbd>PgDn</kbd> <kbd>PgUp</kbd> เปลี่ยนหน้า · <kbd>Enter</kbd> จอง · <kbd>Shift</kbd>+<kbd>Enter</kbd> เล่นทันที ·{" "}
           <kbd>Esc</kbd> ปิด
         </p>
       </div>

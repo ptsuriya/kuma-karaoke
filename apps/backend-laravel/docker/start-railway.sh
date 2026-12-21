@@ -11,5 +11,12 @@ touch "$DB_DATABASE"
 php artisan migrate --force
 php artisan optimize
 
+# Fill the YouTube clip directory once, in the background, so the server
+# starts at once. YOUTUBE_IMPORT_CHANNELS="gmmkaraoke other" (handles).
+if [ -n "${YOUTUBE_IMPORT_CHANNELS:-}" ]; then
+  # shellcheck disable=SC2086
+  php artisan youtube:import-channel --if-empty $YOUTUBE_IMPORT_CHANNELS &
+fi
+
 export SERVER_NAME=":${PORT:-8080}"
 exec frankenphp run --config /etc/frankenphp/Caddyfile

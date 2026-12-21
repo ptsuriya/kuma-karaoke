@@ -1,3 +1,4 @@
+import { applyHostColors } from './Ambient'
 import { useEffect, useState } from 'react'
 import { fetchSnapshot } from './api'
 import type { Snapshot } from './types'
@@ -59,6 +60,7 @@ export function useSnapshot(code: string | null): SnapshotState {
         const next = await fetchSnapshot(code, controller.signal)
         if (disposed) return
         setSnapshot(next)
+        applyHostColors(next.settings?.theme_colors)
         setFailures(0)
         setError(null)
         setLoading(false)

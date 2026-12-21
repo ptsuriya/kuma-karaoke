@@ -33,6 +33,8 @@ export type HostSettingsSnapshot = {
   drum_kit?: number | null;
   eq_preset?: string;
   theme?: ThemeId;
+  /** The resolved stage colours, so guest phones can match the TV. */
+  theme_colors?: { stage: string; on_stage: string; primary: string; accent: string; bg: string; ink: string };
   banner?: string;
   /** What is playing, so the tablet can show the controls that apply. */
   source: "midi" | "youtube" | null;

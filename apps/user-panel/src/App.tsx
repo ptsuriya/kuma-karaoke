@@ -198,7 +198,7 @@ function pickedLabel(picked: Picked): string {
   return picked.title || `YouTube ${picked.videoId}`
 }
 
-function RequestSection({
+export function RequestSection({
   code,
   guestId,
   onSubmitted,
