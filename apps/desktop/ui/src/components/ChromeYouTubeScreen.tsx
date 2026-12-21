@@ -25,6 +25,8 @@ export function ChromeYouTubeScreen(props: Props) {
   const handlers = useRef(props);
   handlers.current = props;
   const [failed, setFailed] = useState(false);
+  const [frame, setFrame] = useState<string | null>(null);
+  useEffect(() => chromeStage.onFrame(setFrame), []);
 
   useEffect(() => {
     if (failed) return;
@@ -36,7 +38,13 @@ export function ChromeYouTubeScreen(props: Props) {
       player.update(event);
       if (event.type === "ready" && !ready) {
         ready = true;
-        void chromeStage.show(true).catch(() => undefined);
+        void chromeStage
+          .show(true)
+          .then((mode) => {
+            // Mirrored into this window: the app draws its own overlays, so clear the page's.
+            if (mode === "mirror") void chromeStage.call("overlay", {}).catch(() => undefined);
+          })
+          .catch(() => undefined);
         handlers.current.onReady?.(player);
         if (handlers.current.rampOnReady) void rampYouTubeVolume(player, 0, 100).catch(() => undefined);
       } else if (event.type === "state") {
@@ -87,6 +95,13 @@ export function ChromeYouTubeScreen(props: Props) {
   if (failed) {
     const { title: _title, ...rest } = props;
     return <YouTubeScreen {...rest} />;
+  }
+  if (frame && chromeStage.mode === "mirror") {
+    return (
+      <div className="video chrome-mirror">
+        <img src={frame} alt="" draggable={false} />
+      </div>
+    );
   }
   return (
     <div className="video-elsewhere" role="status">

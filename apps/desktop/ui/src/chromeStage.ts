@@ -99,9 +99,18 @@ export class ChromeStage {
   private targetId: string | null = null;
   private starting: Promise<void> | null = null;
   private listeners = new Set<(event: StageEvent) => void>();
+  private frameListeners = new Set<(dataUrl: string) => void>();
+  /** "tv": fullscreen on a second screen; "mirror": hidden behind the app, its picture shown in the app. */
+  mode: "off" | "tv" | "mirror" = "off";
   state: ChromeState = "off";
   error = "";
   onStateChange: (state: ChromeState) => void = () => undefined;
+
+  /** Screencast frames (JPEG data URLs) while mirroring into the app. */
+  onFrame(listener: (dataUrl: string) => void): () => void {
+    this.frameListeners.add(listener);
+    return () => this.frameListeners.delete(listener);
+  }
 
   subscribe(listener: (event: StageEvent) => void): () => void {
     this.listeners.add(listener);
@@ -173,6 +182,13 @@ export class ChromeStage {
   private async handle(message: CdpMessage) {
     const cdp = this.cdp;
     if (!cdp) return;
+    if (message.method === "Page.screencastFrame" && message.sessionId === this.page) {
+      const params = message.params as { data: string; sessionId: number };
+      void cdp.send("Page.screencastFrameAck", { sessionId: params.sessionId }, this.page).catch(() => undefined);
+      const url = `data:image/jpeg;base64,${params.data}`;
+      for (const listener of this.frameListeners) listener(url);
+      return;
+    }
     if (message.method === "Runtime.bindingCalled" && message.params?.name === "kumaEmit") {
       try {
         const event = JSON.parse(String(message.params.payload)) as StageEvent;
@@ -220,14 +236,16 @@ export class ChromeStage {
    * Shows the Chrome window fullscreen on the TV (the screen that is not the
    * main one), or puts it away. With one screen it opens as a normal window.
    */
-  async show(visible: boolean) {
-    if (!this.cdp || !this.targetId) return;
+  async show(visible: boolean): Promise<"tv" | "mirror" | "off"> {
+    if (!this.cdp || !this.targetId) return "off";
     const found = await this.cdp.send("Browser.getWindowForTarget", { targetId: this.targetId });
     const windowId = found.result?.windowId as number | undefined;
-    if (windowId === undefined) return;
+    if (windowId === undefined) return "off";
     if (!visible) {
+      if (this.mode === "mirror" && this.page) await this.cdp.send("Page.stopScreencast", {}, this.page).catch(() => undefined);
+      this.mode = "off";
       await this.cdp.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "minimized" } });
-      return;
+      return "off";
     }
     const [monitors, primary] = await Promise.all([availableMonitors(), primaryMonitor()]);
     const tv = monitors.find((monitor) => monitor.name !== primary?.name) ?? null;
@@ -245,12 +263,25 @@ export class ChromeStage {
         },
       });
       await this.cdp.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "fullscreen" } });
-    } else {
-      // One screen: lay the clip over the app's own stage area, so the console stays usable.
-      const bounds = await stageAreaOnScreen();
-      if (bounds) await this.cdp.send("Browser.setWindowBounds", { windowId, bounds });
+      await this.cdp.send("Target.activateTarget", { targetId: this.targetId }).catch(() => undefined);
+      this.mode = "tv";
+      return "tv";
     }
-    await this.cdp.send("Target.activateTarget", { targetId: this.targetId }).catch(() => undefined);
+    // One screen: Chrome sits behind the app at the stage's size (it keeps
+    // rendering: see the --disable-*-backgrounding flags), and its picture is
+    // streamed into the app's stage, so everything shows in one window.
+    const bounds = await stageAreaOnScreen();
+    if (bounds) await this.cdp.send("Browser.setWindowBounds", { windowId, bounds });
+    await getCurrentWindow().setFocus().catch(() => undefined);
+    if (this.page && this.mode !== "mirror") {
+      await this.cdp.send(
+        "Page.startScreencast",
+        { format: "jpeg", quality: 75, maxWidth: 1600, maxHeight: 900, everyNthFrame: 1 },
+        this.page,
+      );
+    }
+    this.mode = "mirror";
+    return "mirror";
   }
 
   /** Closes Chrome. */

@@ -1484,6 +1484,8 @@ function App() {
   // What the Chrome window shows over the clip: now playing, up next, join QR.
   useEffect(() => {
     if (!chromeActive || chromeState !== "ready") return;
+    // Mirrored into the app: the app's own stage already shows these.
+    if (chromeStage.mode === "mirror") return;
     const p = theme.palette;
     void chromeStage
       .call("overlay", {

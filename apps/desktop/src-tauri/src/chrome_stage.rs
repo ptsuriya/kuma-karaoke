@@ -76,6 +76,10 @@ pub fn chrome_args(profile: &Path, allowed_origin: &str, url: &str) -> Vec<Strin
         "--hide-crash-restore-bubble".into(),
         "--autoplay-policy=no-user-gesture-required".into(),
         "--disable-features=Translate,MediaRouter".into(),
+        // Keep playing and drawing while hidden behind the app (the picture is mirrored into it).
+        "--disable-backgrounding-occluded-windows".into(),
+        "--disable-renderer-backgrounding".into(),
+        "--disable-background-timer-throttling".into(),
         "--window-size=960,540".into(),
         format!("--app={url}"),
     ]
