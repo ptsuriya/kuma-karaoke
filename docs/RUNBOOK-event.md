@@ -7,8 +7,8 @@
 | ส่วน | อยู่ที่ |
 |---|---|
 | แอป | `/Applications/kuma-desktop.app` |
-| คลังเพลง NCN | `/Volumes/DriveG/Download/karaoke/kuma-ncn-mac` |
-| SoundFont | `/Volumes/DriveG/Download/karaoke/soundfont/Soundfont_SOMSAK2009_2026-LIVE.SF2` |
+| คลังเพลง NCN | `~/KumaKaraoke/NCN` (สำเนาในเครื่อง ต้นฉบับอยู่ที่ DriveG) |
+| SoundFont | `~/KumaKaraoke/soundfont/Soundfont_SOMSAK2009_2026-LIVE.SF2` |
 | หน้าแขก (จองเพลง) | `https://karaoke.kumadesign.dev/guest/` |
 | หน้าผู้ดูแล | `https://karaoke.kumadesign.dev/guest/#/admin/<รหัสห้อง>` |
 | เซิร์ฟเวอร์ | Railway โปรเจกต์ `kuma-karaoke` service `queue` (Trial ฟรี หมดราว 11 ม.ค. 2027) |
@@ -66,7 +66,7 @@ ui/node_modules/.bin/tauri build --bundles app,dmg
 ## 4. วันงาน [USER]
 
 1. เช็กเซิร์ฟเวอร์: เปิด `https://karaoke.kumadesign.dev/up` ต้องขึ้นหน้าปกติ (ไม่ใช่ error)
-2. เสียบไดรฟ์ DriveG ให้เรียบร้อยก่อนเปิดแอป (คลังเพลงและ SoundFont อยู่ในนั้น)
+2. คลังเพลงและ SoundFont อยู่ในเครื่องแล้ว (`~/KumaKaraoke`) ไม่ต้องเสียบ DriveG
 3. เปิด `kuma-desktop` เช็กว่าขึ้น "พร้อมแล้ว พบ N เพลง"
 4. ตั้งค่า > กด **สร้างรอบ** (รอบใหม่ของคืนนี้) ตั้งจำนวนเพลงต่อคน และ PIN ผู้ดูแล
 5. กด "เปิดจอทีวี" (`T`) แล้วเช็กว่า QR จองเพลงขึ้นบนทีวี
