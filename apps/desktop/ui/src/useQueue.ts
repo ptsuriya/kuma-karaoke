@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { youtubeId } from "./youtube";
+import type { Avatar } from "./avatars";
 
 export type SongEntry = {
   folder: string;
@@ -18,6 +19,8 @@ export type RequestMeta = {
   /** A uuid the host gives its own songs, so the admin page can remove or move them. */
   localId?: string;
   singerName?: string;
+  /** The singer's avatar from the request (avatars.ts). */
+  avatar?: Avatar;
 };
 // `tempo` is the playback speed, a fraction of the song's own tempo; items
 // saved before it existed have none and play at 1.
@@ -102,7 +105,7 @@ export function useQueue(params: {
   }
 
   // Starts the first queued song, or stops when the queue is empty.
-  async function next(options?: { youtubeHandoff?: boolean; keepYouTubeUntilReady?: boolean; youtubeFade?: Promise<void>; skipStop?: boolean }) {
+  async function next(options?: { youtubeHandoff?: boolean; keepYouTubeUntilReady?: boolean; youtubeFade?: Promise<void>; skipStop?: boolean; fade?: boolean }) {
     if (starting.current) return;
     // Queue held: the song that ended was the last one; wait on the idle screen.
     if (held.current) return stop();

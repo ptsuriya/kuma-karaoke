@@ -3,9 +3,10 @@ import type { SyncConfig } from "../sync/config";
 import { QRCodeSVG } from "qrcode.react";
 import { ThemePanel } from "./ThemePanel";
 
-export type TransitionMode = "Off" | "Gapless" | "SmartNonstop";
+export type TransitionMode = "Intro" | "Off" | "Gapless" | "SmartNonstop";
 
 const MODES: Array<{ value: TransitionMode; label: string; hint: string }> = [
+  { value: "Intro", label: "เปิดตัวคนร้อง", hint: "เพลงเฟดออก ขึ้นหน้าเปิดตัวคนร้องคนต่อไป 5 วินาทีพร้อมเสียง แล้วเริ่มเพลง" },
   { value: "Off", label: "ปิด", hint: "จบเพลงแล้วค่อยเริ่มเพลงถัดไป" },
   { value: "Gapless", label: "ต่อทันที", hint: "เพลง MIDI ต่อกันไม่มีช่วงเงียบ" },
   { value: "SmartNonstop", label: "Nonstop", hint: "เฟดเข้าเพลงถัดไปหลังเนื้อร้องบรรทัดสุดท้าย" },

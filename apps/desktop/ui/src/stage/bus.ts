@@ -30,6 +30,8 @@ export type StageState = {
   aiWanted: boolean;
   /** The queue is held after the current song. */
   queueHeld?: boolean;
+  /** The next singer's introduction, shown between songs. */
+  intro?: QueueItem | null;
 };
 
 /** Host to stage, for the clip identified by `run`. */

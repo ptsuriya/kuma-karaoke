@@ -1,3 +1,6 @@
+import type { Avatar } from "../avatars";
+import { AvatarBadge } from "./AvatarBadge";
+import { IntroScreen } from "./IntroScreen";
 import { useTheme } from "../theme";
 import type { CSSProperties } from "react";
 import { QRCodeSVG } from "qrcode.react";
@@ -37,12 +40,12 @@ function itemSubtitle(item: QueueItem) {
   return item.kind === "midi" ? item.artist : "YouTube";
 }
 
-function Singer({ name }: { name?: string }) {
+function Singer({ name, avatar }: { name?: string; avatar?: Avatar }) {
   const trimmed = name?.trim();
   if (!trimmed) return null;
   return (
     <span className="singer-chip">
-      <Icon name="mic" size={16} />
+      {avatar ? <AvatarBadge avatar={avatar} name={trimmed} size={26} /> : <Icon name="mic" size={16} />}
       {trimmed}
     </span>
   );
@@ -224,6 +227,8 @@ export function Stage(props: {
   chromeYouTube?: boolean;
   /** The queue is held: say so on the idle screen. */
   queueHeld?: boolean;
+  /** Between songs: the next singer's introduction covers the stage. */
+  intro?: QueueItem | null;
   onYouTubeReady: (player: YouTubeController) => void;
   onYouTubeEnded: () => void;
   onYouTubeError: (message: string) => void;
@@ -242,7 +247,9 @@ export function Stage(props: {
         <i className="blob blob-c" />
       </div>
 
-      {video && props.videoElsewhere ? (
+      {props.intro ? (
+        <IntroScreen key={props.intro.requestId ?? props.intro.title} item={props.intro} />
+      ) : video && props.videoElsewhere ? (
         <div className="video-elsewhere" role="status">
           <CoverArt source={coverFor(video.item)} size={120} />
           <strong>{video.item.title}</strong>
@@ -286,7 +293,7 @@ export function Stage(props: {
                 <span className="np-key">คีย์ {playing.key}</span>
               </small>
             </span>
-            <Singer name={playingItem?.singerName} />
+            <Singer name={playingItem?.singerName} avatar={playingItem?.avatar} />
           </header>
 
           <div className={`title-intro${state.intro ? " is-shown" : ""}`} aria-hidden={!state.intro}>
@@ -299,7 +306,7 @@ export function Stage(props: {
               <span className="dot" aria-hidden="true">•</span>
               คีย์ {playing.key}
             </p>
-            <Singer name={playingItem?.singerName} />
+            <Singer name={playingItem?.singerName} avatar={playingItem?.avatar} />
           </div>
 
           <Lyrics lines={lines} now={now} />
@@ -323,7 +330,7 @@ export function Stage(props: {
         />
       )}
 
-      {(playing || video) && (upNext || props.joinUrl) && (
+      {!props.intro && (playing || video) && (upNext || props.joinUrl) && (
         <div className="stage-corner">
           {props.joinUrl && <JoinChip joinUrl={props.joinUrl} joinCode={props.joinCode} />}
           {upNext && <UpNext item={upNext} />}

@@ -1,6 +1,7 @@
 // Pure logic for the LAN hub sync client. Nothing here touches the network,
 // React, or localStorage, so it can be unit-tested independently once the
 // desktop UI package gets a test runner.
+import { parseAvatar, type Avatar } from "../avatars";
 import { parseSetting, type HostSetting, type HostSettingsSnapshot } from "./settings";
 import { midiPitch, songTempo, type QueueItem, type SongEntry } from "../useQueue";
 import type { GuestControl, HostCommand } from "./api";
@@ -18,7 +19,7 @@ export type GuestRequest = {
   pitch_adj: number;
   /** Speed the guest asked for; the backend allows 0.5-2, we play 0.7-1.3. */
   tempo_adj?: number | string | null;
-  extra?: { title?: string } | null;
+  extra?: { title?: string; avatar?: unknown } | null;
 };
 
 export type MediaItem = {
@@ -199,6 +200,11 @@ export function buildCatalog(songs: SongEntry[]): Map<string, SongEntry> {
   return catalog;
 }
 
+function avatarOf(request: GuestRequest): { avatar?: Avatar } {
+  const avatar = parseAvatar(request.extra?.avatar);
+  return avatar ? { avatar } : {};
+}
+
 /**
  * Resolves one pending guest request against the local catalog.
  *
@@ -221,8 +227,8 @@ export function resolveRequest(
         title: request.extra?.title?.trim() || request.song_id,
         tempo: songTempo(request.tempo_adj),
         requestId: request.id,
-
         singerName: request.singer_name,
+        ...avatarOf(request),
       },
     };
   }
@@ -244,8 +250,8 @@ export function resolveRequest(
       pitch: midiPitch(request.pitch_adj),
       tempo: songTempo(request.tempo_adj),
       requestId: request.id,
-
       singerName: request.singer_name,
+      ...avatarOf(request),
     },
   };
 }
