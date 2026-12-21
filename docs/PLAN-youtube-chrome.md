@@ -1,6 +1,6 @@
 # Plan: play YouTube through Chrome on the Mac (key, EQ, vocal cut)
 
-Date: 2026-12-21. Status: plan, not started.
+Status: plan, not started. Target: in use for the 25 Dec 2026 event.
 
 ## Why
 
@@ -77,24 +77,17 @@ Windows build already uses.
 
 ## Phases
 
-| # | Work | Done when | Rough size |
-|---|---|---|---|
-| 0 | **Spike (go/no-go).** Start Chrome by hand with remote debugging and a test page that embeds one karaoke clip. From a Node or Python script, inject `youtube-embed.js` + `worklet-shim.js` into the iframe and ask for +2 keys. | You hear the clip two semitones up on the Mac speakers, with no CSP or worklet errors. | 2–3 h |
-| 1 | **`chrome_stage` in Rust.** Find Chrome, make the profile, launch with the flags, read the port, connect over CDP, auto-attach to iframes, inject the scripts. Restart Chrome if it closes. | `cargo test` for the pieces that need no Chrome (flags, port file, message framing); a manual check that it launches and attaches. | 1 day |
-| 2 | **`yt-stage.html` + protocol.** Local HTTP server, player page, the commands and events above, overlays. | A clip plays and the app reads time and ended; key, EQ and vocal cut change the sound. | 1 day |
-| 3 | **App integration.** The YouTube path uses the Chrome stage when it is on. Window switching between MIDI and clips on the TV. Mixer and key buttons enabled on the Mac when Chrome is active. Guest and admin controls (pause, guide off, end) reach the clip. | A mixed queue (MIDI → clip → MIDI) plays through on the TV with crossfade, and key works on the clip. | 1 day |
-| 4 | **Setting, status, fallback.** "Play YouTube through Chrome" toggle, a status chip (Chrome ready / not found / reconnecting), automatic fallback to WebKit. | Pulling Chrome mid-song falls back without stopping the queue. | 0.5 day |
-| 5 | **Rehearsal checklist.** Add to docs/RUNBOOK-event.md: key ±, EQ presets, vocal cut, ads, a long clip, display switching, sleep/wake. | Checked on the real TV and speakers. | 0.5 day |
-
-Total: about 4 working days after the spike.
+| # | Work | Done when |
+|---|---|---|
+| 0 | **Spike (go/no-go).** Start Chrome by hand with remote debugging and a test page that embeds one karaoke clip. From a Node or Python script, inject `youtube-embed.js` + `worklet-shim.js` into the iframe and ask for +2 keys. | You hear the clip two semitones up on the Mac speakers, with no CSP or worklet errors. |
+| 1 | **`chrome_stage` in Rust.** Find Chrome, make the profile, launch with the flags, read the port, connect over CDP, auto-attach to iframes, inject the scripts. Restart Chrome if it closes. | `cargo test` for the pieces that need no Chrome (flags, port file, message framing); a manual check that it launches and attaches. |
+| 2 | **`yt-stage.html` + protocol.** Local HTTP server, player page, the commands and events above, overlays. | A clip plays and the app reads time and ended; key, EQ and vocal cut change the sound. |
+| 3 | **App integration.** The YouTube path uses the Chrome stage when it is on. Window switching between MIDI and clips on the TV. Mixer and key buttons enabled on the Mac when Chrome is active. Guest and admin controls (pause, guide off, end) reach the clip. | A mixed queue (MIDI → clip → MIDI) plays through on the TV with crossfade, and key works on the clip. |
+| 4 | **Setting, status, fallback.** "Play YouTube through Chrome" toggle, a status chip (Chrome ready / not found / reconnecting), automatic fallback to WebKit. | Pulling Chrome mid-song falls back without stopping the queue. |
+| 5 | **Rehearsal checklist.** Add to docs/RUNBOOK-event.md: key ±, EQ presets, vocal cut, ads, a long clip, display switching, sleep/wake. | Checked on the real TV and speakers. |
 
 ## Risks
 
-- **Not before the 25 Dec event.** Four days of build plus rehearsal does not
-  fit before 25 Dec. Recommendation: run the phase 0 spike now, since it
-  costs little and answers the main question, and keep the event on today's
-  setup (clips at their original key, MIDI for key changes). Build phases
-  1–5 after the event.
 - **Chrome updates** can change CDP or autoplay behaviour. The profile is our
   own and the fallback keeps the show running.
 - **Window focus and fullscreen on macOS** when switching between two apps on
