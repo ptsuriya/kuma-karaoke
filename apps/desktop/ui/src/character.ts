@@ -159,7 +159,8 @@ function head(look: CharacterLook) {
 /**
  * The character as an SVG string. "head" crops to the face for round badges;
  * "full" is the whole figure, its limbs classed so CSS can pose it
- * (.ch-arm-l, .ch-arm-r turn at the shoulders, .ch-body at the feet).
+ * (.ch-arm-l, .ch-arm-r turn at the shoulders, .ch-body at the feet). .ch-mic,
+ * a hand holding a mic to the mouth, is drawn last; hide it unless singing.
  */
 export function characterSvg(look: CharacterLook, view: 'head' | 'full' = 'full'): string {
   if (view === 'head') {
@@ -181,5 +182,12 @@ export function characterSvg(look: CharacterLook, view: 'head' | 'full' = 'full'
     ${logo(look.logo)}
     ${arm(66, 'l')}${arm(134, 'r')}
     ${head(look)}
+    <g class="ch-mic">
+      <path d="M134 168 Q156 160 138 150" stroke="${INK}" stroke-width="${16 + W * 2}" stroke-linecap="round" fill="none"/>
+      <path d="M134 168 Q156 160 138 150" stroke="#${look.shirt}" stroke-width="16" stroke-linecap="round" fill="none"/>
+      <rect x="114" y="140" width="11" height="28" rx="4" transform="rotate(-25 120 154)" fill="#3b3b44" ${limb}/>
+      <circle cx="113" cy="138" r="9" fill="#bfc3cc" ${limb}/>
+      <circle cx="128" cy="154" r="8" fill="#${look.skin}" ${limb}/>
+    </g>
   </g></g></svg>`
 }

@@ -3,6 +3,16 @@ import { MYSTERY_NAME } from "../avatars";
 import { AvatarBadge } from "./AvatarBadge";
 import { characterSvg } from "../character";
 
+const POSES = ["wave", "cheer", "sing", "dance", "point", "jump"] as const;
+
+/** A pose per request, the same in the app and on the TV window (both draw the same item). */
+function introPose(item: QueueItem) {
+  const key = item.requestId ?? item.localId ?? item.title;
+  let hash = 0;
+  for (const char of key) hash = (hash * 31 + char.charCodeAt(0)) | 0;
+  return POSES[Math.abs(hash) % POSES.length];
+}
+
 /** How long the "next singer" screen stays before the song starts. */
 export const INTRO_MS = 5000;
 
@@ -30,7 +40,10 @@ export function IntroScreen({ item }: { item: QueueItem }) {
         <span className="intro-rays" aria-hidden="true" />
         <span className="intro-burst" aria-hidden="true" />
         {avatar?.kind === "character" ? (
-          <div className="intro-character" dangerouslySetInnerHTML={{ __html: characterSvg(avatar.look, "full") }} />
+          <div
+            className={`intro-character pose-${introPose(item)}`}
+            dangerouslySetInnerHTML={{ __html: characterSvg(avatar.look, "full") }}
+          />
         ) : (
           <AvatarBadge avatar={avatar} name={name} size={260} />
         )}

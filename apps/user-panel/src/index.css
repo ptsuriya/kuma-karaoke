@@ -1070,3 +1070,4 @@ html { -webkit-tap-highlight-color: transparent; }
 .maker-swatch { width: 40px; height: 40px; padding: 0; border: 2px solid var(--ink, #2a1010); border-radius: 50%; cursor: pointer; }
 .maker-swatch.is-on { outline: 3px solid var(--accent); outline-offset: 2px; }
 .maker-actions { justify-content: space-between; }
+.maker-figure .ch-mic { display: none; }

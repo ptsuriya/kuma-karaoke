@@ -1192,11 +1192,45 @@ input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; a
 .intro-character svg { display: block; width: 100%; height: auto; overflow: visible; }
 .intro-character svg * { transform-box: view-box; }
 .intro-character .ch-arm-l { transform-origin: 66px 168px; transform: rotate(8deg); }
-.intro-character .ch-arm-r { transform-origin: 134px 168px; animation: ch-wave 0.9s ease-in-out 1.2s infinite; transform: rotate(-8deg); }
-.intro-character .ch-head { transform-origin: 100px 150px; animation: ch-tilt 1.8s ease-in-out infinite; }
+.intro-character .ch-arm-r { transform-origin: 134px 168px; transform: rotate(-8deg); }
+.intro-character .ch-head { transform-origin: 100px 150px; }
+.intro-character .ch-body { transform-origin: 100px 290px; }
+.intro-character .ch-mic { display: none; }
 .intro-character .ch-blink { transform-origin: 100px 106px; animation: ch-blink 4s infinite; }
-@keyframes intro-walkin { to { transform: none; opacity: 1; } }
+/* Poses: one per request (IntroScreen), so the stage does not repeat itself. */
+.pose-wave .ch-arm-r { animation: ch-wave 0.9s ease-in-out 1.2s infinite; }
+.pose-wave .ch-head { animation: ch-tilt 1.8s ease-in-out infinite; }
+.pose-cheer .ch-arm-l { animation: ch-cheer-l 0.5s ease-in-out 1.2s infinite alternate; }
+.pose-cheer .ch-arm-r { animation: ch-cheer-r 0.5s ease-in-out 1.2s infinite alternate; }
+.pose-cheer .ch-body { animation: ch-hop 0.5s ease-in-out 1.2s infinite alternate; }
+.pose-sing .ch-arm-r { opacity: 0; }
+.pose-sing .ch-mic { display: inline; }
+.pose-sing .ch-arm-l { animation: ch-swing 1.2s ease-in-out infinite; }
+.pose-sing .ch-body { animation: ch-bob 0.6s ease-in-out infinite; }
+.pose-sing .ch-head { animation: ch-tilt 1.2s ease-in-out infinite; }
+.pose-dance .ch-body { animation: ch-dance 1s ease-in-out infinite; }
+.pose-dance .ch-arm-l { animation: ch-dance-l 1s ease-in-out infinite; }
+.pose-dance .ch-arm-r { animation: ch-dance-r 1s ease-in-out infinite; }
+.pose-point .ch-arm-r { transform: rotate(-95deg); animation: ch-point 1.4s ease-in-out 1.2s infinite; }
+.pose-point .ch-arm-l { transform: rotate(-20deg); }
+.pose-point .ch-head { animation: ch-tilt 2.4s ease-in-out infinite; }
+.pose-jump .ch-body { animation: ch-jump 0.9s cubic-bezier(0.3, 0, 0.4, 1) 1.2s infinite; }
+.pose-jump .ch-arm-l { animation: ch-jump-l 0.9s ease-in-out 1.2s infinite; }
+.pose-jump .ch-arm-r { animation: ch-jump-r 0.9s ease-in-out 1.2s infinite; }
 @keyframes ch-wave { 0%, 100% { transform: rotate(-150deg); } 50% { transform: rotate(-120deg); } }
 @keyframes ch-tilt { 0%, 100% { transform: rotate(-4deg); } 50% { transform: rotate(4deg); } }
+@keyframes ch-cheer-l { from { transform: rotate(140deg); } to { transform: rotate(165deg); } }
+@keyframes ch-cheer-r { from { transform: rotate(-140deg); } to { transform: rotate(-165deg); } }
+@keyframes ch-hop { from { transform: translateY(0); } to { transform: translateY(-14px); } }
+@keyframes ch-swing { 0%, 100% { transform: rotate(18deg); } 50% { transform: rotate(40deg); } }
+@keyframes ch-bob { 50% { transform: translateY(-5px); } }
+@keyframes ch-dance { 0%, 100% { transform: rotate(-6deg) translateX(-6px); } 50% { transform: rotate(6deg) translateX(6px); } }
+@keyframes ch-dance-l { 0%, 100% { transform: rotate(120deg); } 50% { transform: rotate(20deg); } }
+@keyframes ch-dance-r { 0%, 100% { transform: rotate(-20deg); } 50% { transform: rotate(-120deg); } }
+@keyframes ch-point { 0%, 100% { transform: rotate(-95deg); } 50% { transform: rotate(-105deg); } }
+@keyframes ch-jump { 0%, 100% { transform: translateY(0) scaleY(1); } 15% { transform: translateY(0) scaleY(0.94); } 50% { transform: translateY(-34px) scaleY(1.03); } 85% { transform: translateY(0) scaleY(0.96); } }
+@keyframes ch-jump-l { 0%, 100% { transform: rotate(10deg); } 50% { transform: rotate(150deg); } }
+@keyframes ch-jump-r { 0%, 100% { transform: rotate(-10deg); } 50% { transform: rotate(-150deg); } }
 @keyframes ch-blink { 0%, 94%, 100% { transform: scaleY(1); } 96% { transform: scaleY(0.1); } }
-@media (prefers-reduced-motion: reduce) { .intro-character, .intro-character * { animation: none !important; opacity: 1; transform: none; } }
+@keyframes intro-walkin { to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .intro-character, .intro-character * { animation: none !important; } .intro-character { opacity: 1; transform: none; } }
