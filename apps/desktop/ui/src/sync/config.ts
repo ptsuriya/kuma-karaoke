@@ -22,11 +22,16 @@ const KEYS = {
 
 const isBrowser = typeof localStorage !== "undefined";
 
+export const DEFAULT_BACKEND_URL = "https://karaoke.kumadesign.dev";
+export const DEFAULT_GUEST_BASE_URL = "https://karaoke.kumadesign.dev/guest/";
+// Earlier builds saved this placeholder; treat it as unset so the hosted server is used.
+const LEGACY_BACKEND_URL = "http://localhost:8000";
+
 export function loadSyncConfig(): SyncConfig {
   const read = (key: string) => (isBrowser ? localStorage.getItem(key) ?? "" : "");
   return {
-    backendUrl: read(KEYS.backendUrl) || "http://localhost:8000",
-    guestBaseUrl: read(KEYS.guestBaseUrl),
+    backendUrl: pick(read(KEYS.backendUrl), LEGACY_BACKEND_URL) || DEFAULT_BACKEND_URL,
+    guestBaseUrl: read(KEYS.guestBaseUrl) || DEFAULT_GUEST_BASE_URL,
     joinCode: read(KEYS.joinCode),
     hostToken: read(KEYS.hostToken),
     guestLimit: clampLimit(Number(read(KEYS.guestLimit) || 3)),
@@ -60,4 +65,8 @@ export function hasSession(config: SyncConfig): boolean {
 export function guestJoinUrl(config: SyncConfig): string {
   if (!config.guestBaseUrl || !config.joinCode) return "";
   return `${config.guestBaseUrl.replace(/\/+$/, "")}#/j/${config.joinCode}`;
+}
+
+function pick(value: string, legacy: string): string {
+  return value === legacy ? "" : value;
 }

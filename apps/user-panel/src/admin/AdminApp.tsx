@@ -49,15 +49,9 @@ function AdminRow({
             type="button"
             className="btn-secondary"
             disabled={busy || !requestId}
-            onClick={() => onCommand({ type: 'skip' })}
-          >
-            ข้าม
-          </button>
-          <button
-            type="button"
-            className="btn-secondary"
-            disabled={busy || !requestId}
-            onClick={() => requestId && onCommand({ type: 'remove', requestId })}
+            onClick={() => {
+              if (requestId && window.confirm(`ลบ "${item.title}" ออกจากคิว?`)) onCommand({ type: 'remove', requestId })
+            }}
           >
             ลบ
           </button>
@@ -204,6 +198,34 @@ export function AdminApp({ code, token: hashToken }: { code: string; token: stri
       {/* A toast at the bottom, so taps never land on a page that just moved. */}
       {notice ? <div className="form-notice admin-toast" role="status">{notice}</div> : null}
       {failure ? <div className="form-error admin-toast" role="alert">{failure}</div> : null}
+
+      {token && snapshot ? (
+        <section className="panel">
+          <p className="panel-label">กำลังเล่น</p>
+          {snapshot.now_playing ? (
+            <div className="admin-now">
+              <div className="queue-meta">
+                <div className="queue-title">{snapshot.now_playing.title}</div>
+                {snapshot.now_playing.singer_name ? (
+                  <div className="queue-artist">ร้องโดย {snapshot.now_playing.singer_name}</div>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={!canSend}
+                onClick={() => {
+                  if (window.confirm(`ข้ามเพลง "${snapshot.now_playing?.title}" ที่กำลังเล่น?`)) void run({ type: 'skip' })
+                }}
+              >
+                ข้ามเพลงนี้
+              </button>
+            </div>
+          ) : (
+            <div className="empty-state">ยังไม่มีเพลงที่กำลังเล่น</div>
+          )}
+        </section>
+      ) : null}
 
       {token && snapshot ? (
         <section className="panel">

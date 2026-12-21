@@ -164,7 +164,9 @@ export function applyHostCommand(
     return { queue, advance: false, guest };
   }
 
-  const index = queue.findIndex((item) => item.requestId === command.request_id);
+  const index = queue.findIndex(
+    (item) => item.requestId === command.request_id || item.localId === command.request_id,
+  );
   if (index < 0) return { queue, advance: false };
 
   if (command.type === "remove") {
@@ -284,7 +286,7 @@ export function buildLibraryChunks(
 
 /** Maps a locally queued item to the snapshot `Item` shape the hub expects. */
 export function toMediaItem(item: QueueItem): MediaItem {
-  const requestId = item.requestId ?? null;
+  const requestId = item.requestId ?? item.localId ?? null;
   const singer = item.singerName ?? null;
   if (item.kind === "youtube") {
     return {

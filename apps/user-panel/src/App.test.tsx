@@ -298,6 +298,21 @@ describe('App', () => {
     expect(await screen.findByRole('button', { name: 'เปิดทำนองนำ' })).toBeInTheDocument()
   })
 
+  it('tells the guest where their song is in the queue', async () => {
+    const { fn } = makeFetchMock({
+      mine: {
+        limit: 3,
+        waiting: 1,
+        now_playing_request_id: null,
+        requests: [{ id: 'q1', status: 'Queued', song_id: 'v', media_source: 'youtube', extra: { title: 'เพลงของฉัน' } }],
+      },
+    })
+    vi.stubGlobal('fetch', fn)
+    render(<App />)
+
+    expect(await screen.findByText('เพลงถัดไปเป็นของคุณ')).toBeInTheDocument()
+  })
+
   it('asks for the admin PIN when the admin link has no token', async () => {
     window.location.hash = '#/admin/ROOM1'
     sessionStorage.clear()

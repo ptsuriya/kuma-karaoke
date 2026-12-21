@@ -53,6 +53,13 @@ function CoverArt({ item }: { item: QueueItem }) {
   return <img className="cover-art" src={fallback} alt={label} loading="lazy" />
 }
 
+/** The key change the singer asked for, e.g. "+2"; nothing at the song's own key. */
+function pitchLabel(item: QueueItem): string | null {
+  const pitch = item.pitch_adj ?? 0
+  if (!pitch) return null
+  return pitch > 0 ? `+${pitch}` : `${pitch}`
+}
+
 function QueueRow({ item, index }: { item: QueueItem; index: number }) {
   return (
     <li className="queue-row">
@@ -65,7 +72,7 @@ function QueueRow({ item, index }: { item: QueueItem; index: number }) {
           <span className={`tag tag-${item.media_source}`}>
             {item.media_source === 'youtube' ? 'YouTube' : 'MIDI'}
           </span>
-          {item.song_key ? <span className="tag">คีย์ {item.song_key}</span> : null}
+          {pitchLabel(item) ? <span className="tag">คีย์ {pitchLabel(item)}</span> : null}
           {item.singer_name ? <span className="tag tag-singer">ร้องโดย {item.singer_name}</span> : null}
         </div>
       </div>
@@ -95,7 +102,7 @@ function NowPlaying({ item }: { item: QueueItem | null }) {
             <span className={`tag tag-${item.media_source}`}>
               {item.media_source === 'youtube' ? 'YouTube' : 'MIDI'}
             </span>
-            {item.song_key ? <span className="tag">คีย์ {item.song_key}</span> : null}
+            {pitchLabel(item) ? <span className="tag">คีย์ {pitchLabel(item)}</span> : null}
             {item.singer_name ? <span className="tag tag-singer">ร้องโดย {item.singer_name}</span> : null}
           </div>
         </div>
@@ -128,6 +135,7 @@ const CANCELLABLE = new Set(['Pending', 'Accepted', 'Queued'])
 
 function RequestRow({
   req,
+  position,
   playing,
   busy,
   guideOff,
@@ -136,6 +144,8 @@ function RequestRow({
   onControl,
 }: {
   req: MyRequest
+  /** 1-based place in the host's queue, when the song is in it. */
+  position: number | null
   playing: boolean
   busy: boolean
   guideOff: boolean
@@ -149,6 +159,9 @@ function RequestRow({
       <div className="my-request-main">
         <div className="queue-title">{req.title}</div>
         {req.artist ? <div className="queue-artist">{req.artist}</div> : null}
+        {!playing && position ? (
+          <div className="queue-position">{position === 1 ? 'เพลงถัดไปเป็นของคุณ' : `คิวที่ ${position} (อีก ${position - 1} เพลง)`}</div>
+        ) : null}
         {playing ? (
           <div className="admin-actions" aria-label="ควบคุมเพลงของฉัน">
             <button type="button" className="btn-secondary" disabled={busy} onClick={() => onControl(paused ? 'resume' : 'pause')}>
@@ -455,15 +468,22 @@ function RequestSection({
   )
 }
 
+function positionOf(queue: QueueItem[], requestId: string): number | null {
+  const index = queue.findIndex((item) => item.request_id === requestId)
+  return index < 0 ? null : index + 1
+}
+
 function MyRequestsPanel({
   code,
   guestId,
   mine,
+  queue,
   refresh,
 }: {
   code: string
   guestId: string
   mine: MyRequests | null
+  queue: QueueItem[]
   refresh: () => Promise<void>
 }) {
   const [busy, setBusy] = useState(false)
@@ -511,6 +531,7 @@ function MyRequestsPanel({
             <RequestRow
               key={req.id}
               req={req}
+              position={positionOf(queue, req.id)}
               playing={ownPlaying && req.id === playingId}
               busy={busy}
               paused={paused}
@@ -599,7 +620,7 @@ function App() {
       {!code ? <JoinCodeForm /> : null}
 
       {code ? <RequestSection code={code} guestId={guestId} onSubmitted={refresh} /> : null}
-      {code ? <MyRequestsPanel code={code} guestId={guestId} mine={mine} refresh={refresh} /> : null}
+      {code ? <MyRequestsPanel code={code} guestId={guestId} mine={mine} queue={snapshot?.queue ?? []} refresh={refresh} /> : null}
 
       {code && loading && !snapshot ? (
         <section className="panel">

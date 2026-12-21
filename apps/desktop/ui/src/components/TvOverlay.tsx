@@ -52,7 +52,7 @@ export function TvOverlay({ onClose }: { onClose: () => void }) {
             <p className="tv-url">{joinUrl}</p>
           </>
         ) : (
-          <p className="tv-empty">ยังไม่มีรอบ – สร้างรอบในหน้าตั้งค่าก่อน</p>
+          <p className="tv-empty">ยังไม่มีรอบ – ไปที่ตั้งค่า แล้วกด "สร้างรอบ"</p>
         )}
       </div>
 

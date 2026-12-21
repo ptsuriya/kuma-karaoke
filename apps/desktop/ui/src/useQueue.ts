@@ -15,6 +15,8 @@ export type SongEntry = {
 // itself is unchanged.
 export type RequestMeta = {
   requestId?: string;
+  /** A uuid the host gives its own songs, so the admin page can remove or move them. */
+  localId?: string;
   singerName?: string;
 };
 // `tempo` is the playback speed, a fraction of the song's own tempo; items
@@ -62,10 +64,15 @@ export function tempoLabel(tempo: number) {
 
 
 // The queue survives a restart of the app.
+/** Gives a host-added song its own id; guest requests already carry one. */
+function withLocalId(item: QueueItem): QueueItem {
+  return item.requestId || item.localId ? item : { ...item, localId: crypto.randomUUID() };
+}
+
 function storedQueue(): QueueItem[] {
   try {
     const value = JSON.parse(localStorage.getItem("queue") ?? "[]");
-    return Array.isArray(value) ? value : [];
+    return Array.isArray(value) ? value.map(withLocalId) : [];
   } catch {
     return [];
   }
@@ -122,7 +129,7 @@ export function useQueue(params: {
     if (idle && queueRef.current.length === 0) {
       play(item);
     } else {
-      updateQueue((current) => [...current, item]);
+      updateQueue((current) => [...current, withLocalId(item)]);
       setMessage(`จองแล้ว: ${label(item)}`);
     }
   }
