@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\YoutubeVideo;
+use App\Support\SearchFold;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -39,6 +41,16 @@ class YoutubeSearchController extends Controller
         $length = mb_strlen($query);
         if ($length < self::QUERY_MIN || $length > self::QUERY_MAX) {
             return $this->invalidQueryResponse();
+        }
+
+        // Imported karaoke channels first: free, no quota and no rate limit.
+        // `live=1` skips them (a guest asked to search all of YouTube);
+        // `directory_only=1` never calls the API (search-as-you-type).
+        if (! $request->boolean('live')) {
+            $local = $this->directoryItems($query);
+            if ($local !== [] || $request->boolean('directory_only')) {
+                return response()->json(['items' => $local, 'source' => 'directory']);
+            }
         }
 
         $ip = (string) ($request->ip() ?? 'unknown');
@@ -105,6 +117,31 @@ class YoutubeSearchController extends Controller
             'items' => $items,
             'cached' => false,
         ]);
+    }
+
+    /**
+     * @return array<int, array{video_id: string, title: string, channel_title: string, thumbnail_url: string}>
+     */
+    private function directoryItems(string $query): array
+    {
+        $folded = SearchFold::fold($query);
+        if ($folded === '') {
+            return [];
+        }
+        $escaped = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $folded);
+
+        return YoutubeVideo::query()
+            ->whereRaw("search_key LIKE ? ESCAPE '\\'", ["%{$escaped}%"])
+            ->orderByDesc('published_at')
+            ->limit(10)
+            ->get(['video_id', 'title', 'channel_title'])
+            ->map(fn (YoutubeVideo $video) => [
+                'video_id' => $video->video_id,
+                'title' => $video->title,
+                'channel_title' => $video->channel_title,
+                'thumbnail_url' => "https://i.ytimg.com/vi/{$video->video_id}/mqdefault.jpg",
+            ])
+            ->all();
     }
 
     /**

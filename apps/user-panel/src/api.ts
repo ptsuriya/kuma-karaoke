@@ -208,10 +208,19 @@ function unescapeHtml(text: string): string {
 }
 
 /** Searches YouTube through the server, which holds the API key and the quota. */
-export async function searchYoutube(code: string, q: string): Promise<YoutubeResult[]> {
+export async function searchYoutube(
+  code: string,
+  q: string,
+  mode: 'directory' | 'live' | 'auto' = 'auto',
+  signal?: AbortSignal,
+): Promise<YoutubeResult[]> {
+  // directory: imported karaoke channels only (free); live: all of YouTube.
   const params = new URLSearchParams({ q })
+  if (mode === 'directory') params.set('directory_only', '1')
+  if (mode === 'live') params.set('live', '1')
   const res = await fetch(`/api/sessions/${encodeURIComponent(code)}/youtube-search?${params.toString()}`, {
     headers: { Accept: 'application/json' },
+    signal,
   })
   let data: { items?: unknown; message?: unknown } = {}
   try {

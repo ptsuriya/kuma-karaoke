@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Session;
+use App\Models\YoutubeVideo;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -49,6 +50,28 @@ class YoutubeSearchApiTest extends TestCase
                 ],
             ],
         ];
+    }
+
+    public function test_imported_channel_clips_answer_without_calling_the_api(): void
+    {
+        $this->makeSession();
+        config(['services.youtube.api_key' => 'test-secret-key']);
+        Http::fake();
+        YoutubeVideo::create([
+            'video_id' => 'gmm00000001',
+            'title' => 'คาราโอเกะ ไม่รัก...ไม่ต้อง - นิว จิ๋ว',
+            'channel_title' => 'GMM Karaoke',
+            'channel_id' => 'UCgmm',
+            'search_key' => \App\Support\SearchFold::fold('คาราโอเกะ ไม่รัก...ไม่ต้อง - นิว จิ๋ว'),
+        ]);
+
+        $res = $this->getJson('/api/sessions/JOIN23/youtube-search?'.http_build_query(['q' => 'ไม่รักไม่ต้อง']));
+        $res->assertOk()->assertJsonPath('source', 'directory')->assertJsonPath('items.0.video_id', 'gmm00000001');
+
+        // Nothing imported matches: directory_only never calls the API.
+        $none = $this->getJson('/api/sessions/JOIN23/youtube-search?'.http_build_query(['q' => 'zzzz', 'directory_only' => 1]));
+        $none->assertOk()->assertJsonCount(0, 'items');
+        Http::assertNothingSent();
     }
 
     public function test_successful_proxied_search_returns_mapped_shape(): void

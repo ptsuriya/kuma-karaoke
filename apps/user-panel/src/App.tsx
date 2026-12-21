@@ -269,13 +269,31 @@ function RequestSection({
   const [ytBusy, setYtBusy] = useState(false)
   const [ytError, setYtError] = useState<string | null>(null)
 
+  // Clips from imported karaoke channels show up while typing; free.
+  useEffect(() => {
+    const q = query.trim()
+    if (q.length < 2 || youtubeId(q)) return
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => {
+      void searchYoutube(code, q, 'directory', controller.signal)
+        .then((items) => {
+          if (items.length > 0) setYtResults(items)
+        })
+        .catch(() => undefined)
+    }, 350)
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [code, query])
+
   async function onSearchYoutube() {
     const q = query.trim()
     if (q.length < 2 || ytBusy) return
     setYtBusy(true)
     setYtError(null)
     try {
-      setYtResults(await searchYoutube(code, q))
+      setYtResults(await searchYoutube(code, q, 'live'))
     } catch (err) {
       setYtResults(null)
       setYtError(
@@ -460,7 +478,7 @@ function RequestSection({
 
       {!youtubeFromQuery && query.trim().length >= 2 && !picked ? (
         <button type="button" className="btn-secondary yt-search-btn" disabled={ytBusy} onClick={() => void onSearchYoutube()}>
-          {ytBusy ? 'กำลังค้น YouTube...' : `ค้น "${query.trim()}" ใน YouTube`}
+          {ytBusy ? 'กำลังค้น YouTube...' : `ค้น "${query.trim()}" ทั่ว YouTube`}
         </button>
       ) : null}
       {ytError ? <div className="form-error" role="alert">{ytError}</div> : null}
@@ -468,6 +486,8 @@ function RequestSection({
         ytResults.length === 0 ? (
           <div className="muted">ไม่เจอคลิปใน YouTube</div>
         ) : (
+          <>
+          <div className="field-label">คลิป YouTube</div>
           <ul className="search-results">
             {ytResults.map((clip) => (
               <li key={clip.video_id}>
@@ -481,6 +501,7 @@ function RequestSection({
               </li>
             ))}
           </ul>
+          </>
         )
       ) : null}
 

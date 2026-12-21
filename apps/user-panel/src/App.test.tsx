@@ -315,7 +315,7 @@ describe('App', () => {
 
     fireEvent.change(await screen.findByPlaceholderText('เช่น โบว์'), { target: { value: 'หมี' } })
     fireEvent.change(screen.getByPlaceholderText('พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์'), { target: { value: 'ทอม' } })
-    fireEvent.click(await screen.findByRole('button', { name: 'ค้น "ทอม" ใน YouTube' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'ค้น "ทอม" ทั่ว YouTube' }))
     fireEvent.click(await screen.findByText("Tom & Jerry's song"))
     // The list closes and the pick sits in the search box until cleared.
     expect(screen.queryByRole('button', { name: /Tom & Jerry's song/ })).not.toBeInTheDocument()
