@@ -2,7 +2,7 @@
 // it on the "next singer" screen between songs. Keep this list in step with
 // apps/user-panel/src/avatars.ts: the ids travel between the two apps.
 
-import { parseLook, type CharacterLook } from "./character";
+import { parseChibi, type ChibiLook } from "./chibi";
 
 export type Avatar =
   | { kind: "preset"; id: string }
@@ -10,8 +10,8 @@ export type Avatar =
   | { kind: "photo"; data: string }
   /** The singer was not named: a black silhouette called "????". */
   | { kind: "mystery" }
-  /** A character they built (character.ts): a full figure on the stage, its head elsewhere. */
-  | { kind: "character"; look: CharacterLook };
+  /** A character they built (chibi/): a full figure on the stage, its head elsewhere. */
+  | { kind: "character"; look: ChibiLook };
 
 export type AvatarPreset = { id: string; emoji: string; color: string; label: string };
 
@@ -45,7 +45,7 @@ export function parseAvatar(value: unknown): Avatar | null {
   const v = value as Record<string, unknown>;
   if (v.kind === "mystery") return { kind: "mystery" };
   if (v.kind === "character") {
-    const look = parseLook(v.look);
+    const look = parseChibi(v.look);
     return look ? { kind: "character", look } : null;
   }
   if (v.kind === "preset" && typeof v.id === "string" && presetById(v.id)) return { kind: "preset", id: v.id };

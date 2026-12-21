@@ -1,5 +1,5 @@
 import { presetById, type Avatar } from "../avatars";
-import { characterSvg } from "../character";
+import { chibiSvg } from "../chibi";
 
 /** A singer's round avatar: their preset animal, their photo, or the black "?" when unnamed. */
 export function AvatarBadge(props: { avatar?: Avatar | null; name?: string; size?: number; className?: string }) {
@@ -15,13 +15,13 @@ export function AvatarBadge(props: { avatar?: Avatar | null; name?: string; size
     );
   }
   if (avatar?.kind === "character") {
-    // Only whitelisted part names reach the SVG (parseLook), so it is safe to inline.
+    // Only whitelisted part names reach the SVG (parseChibi), so it is safe to inline.
     return (
       <span
         className={`${className} is-character`}
         style={style}
         aria-hidden="true"
-        dangerouslySetInnerHTML={{ __html: characterSvg(avatar.look, "head") }}
+        dangerouslySetInnerHTML={{ __html: chibiSvg(avatar.look, "head") }}
       />
     );
   }

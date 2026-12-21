@@ -1,7 +1,7 @@
 import { useId, useState } from 'react'
 import { AVATAR_PRESETS, MYSTERY_NAME, presetById, type Avatar } from './avatars'
 import { NAME_MAX, photoAvatarFromFile, type MicChoice, type Profile } from './profile'
-import { characterSvg, DEFAULT_LOOK, LOOK_LABELS, LOOK_OPTIONS, randomLook, type CharacterLook } from './character'
+import { chibiSvg, CHOICES as CHIBI_PARTS, COLOURS, DEFAULT_LOOK, randomChibi, type ChibiLook } from './chibi'
 
 /** A round avatar. No avatar: the name's first letter on a muted circle. */
 export function AvatarBadge({
@@ -18,13 +18,13 @@ export function AvatarBadge({
     return <img className="avatar" style={style} src={avatar.data} alt="" />
   }
   if (avatar?.kind === 'character') {
-    // Only whitelisted part names reach the SVG (parseLook), so it is safe to inline.
+    // Only whitelisted part names reach the SVG (parseChibi), so it is safe to inline.
     return (
       <span
         className="avatar avatar-character"
         style={style}
         aria-hidden="true"
-        dangerouslySetInnerHTML={{ __html: characterSvg(avatar.look, 'head') }}
+        dangerouslySetInnerHTML={{ __html: chibiSvg(avatar.look, 'head') }}
       />
     )
   }
@@ -81,7 +81,7 @@ export function AvatarPicker({
 }) {
   const [busy, setBusy] = useState(false)
   const [making, setMaking] = useState(false)
-  const [lastLook, setLastLook] = useState<CharacterLook>(value.kind === 'character' ? value.look : DEFAULT_LOOK)
+  const [lastLook, setLastLook] = useState<ChibiLook>(value.kind === 'character' ? value.look : DEFAULT_LOOK)
   const [error, setError] = useState<string | null>(null)
   const fileId = useId()
 
@@ -171,18 +171,24 @@ export function AvatarPicker({
   )
 }
 
-const MAKER_TABS: { label: string; parts: (keyof CharacterLook)[] }[] = [
+type LookKey = keyof ChibiLook
+const MAKER_TABS: { label: string; parts: LookKey[] }[] = [
+  { label: 'หน้า', parts: ['face', 'skinColor'] },
   { label: 'ผม', parts: ['hair', 'hairColor'] },
-  { label: 'หน้า', parts: ['skin', 'eyes', 'mouth'] },
-  { label: 'แว่น', parts: ['glasses'] },
-  { label: 'เสื้อ', parts: ['shirt', 'logo'] },
-  { label: 'รูปร่าง', parts: ['height'] },
+  { label: 'ตา', parts: ['eyes', 'eyeColor', 'brows'] },
+  { label: 'ปาก', parts: ['mouth', 'nose', 'facialHair'] },
+  { label: 'แว่น/หมวก', parts: ['glasses', 'hat', 'accentColor'] },
+  { label: 'เสื้อ', parts: ['shirtColor', 'logo'] },
 ]
-const PART_LABELS: Record<keyof CharacterLook, string> = {
-  hair: 'ทรงผม', hairColor: 'สีผม', skin: 'สีผิว', eyes: 'ตา', mouth: 'ปาก',
-  glasses: 'แว่น', shirt: 'สีเสื้อ', logo: 'ลายบนอก', height: 'ความสูง',
+const PART_LABELS: Record<LookKey, string> = {
+  face: 'รูปหน้า', skinColor: 'สีผิว', hair: 'ทรงผม', hairColor: 'สีผม', eyes: 'ตา', eyeColor: 'สีตา',
+  brows: 'คิ้ว', mouth: 'ปาก', nose: 'จมูก', facialHair: 'หนวดเครา', glasses: 'แว่น', hat: 'หมวก/ของบนหัว',
+  accentColor: 'สีหมวก/โบว์', shirtColor: 'สีเสื้อ', logo: 'ลายบนอก',
 }
-const COLOUR_PARTS = new Set<keyof CharacterLook>(['skin', 'hairColor', 'shirt'])
+function optionsFor(key: LookKey): { id: string; label: string; colour: boolean }[] {
+  if (key in COLOURS) return COLOURS[key as keyof typeof COLOURS].map((id) => ({ id, label: `#${id}`, colour: true }))
+  return CHIBI_PARTS[key as keyof typeof CHIBI_PARTS].map((part) => ({ id: part.id, label: part.label, colour: false }))
+}
 
 /** Build a character: the figure on top, then one tab of parts at a time. */
 function CharacterMaker({
@@ -190,14 +196,14 @@ function CharacterMaker({
   onChange,
   onDone,
 }: {
-  look: CharacterLook
-  onChange: (look: CharacterLook) => void
+  look: ChibiLook
+  onChange: (look: ChibiLook) => void
   onDone: () => void
 }) {
   const [tab, setTab] = useState(0)
   return (
     <div className="maker">
-      <div className="maker-figure" aria-hidden="true" dangerouslySetInnerHTML={{ __html: characterSvg(look, 'full') }} />
+      <div className="maker-figure" aria-hidden="true" dangerouslySetInnerHTML={{ __html: chibiSvg(look, 'full') }} />
       <div className="chip-row maker-tabs" role="tablist" aria-label="ส่วนของตัวละคร">
         {MAKER_TABS.map((entry, index) => (
           <button
@@ -216,8 +222,8 @@ function CharacterMaker({
         <div key={part} className="maker-part">
           <span className="field-label">{PART_LABELS[part]}</span>
           <div className="maker-opts" role="radiogroup" aria-label={PART_LABELS[part]}>
-            {LOOK_OPTIONS[part].map((option) =>
-              COLOUR_PARTS.has(part) ? (
+            {optionsFor(part).map(({ id: option, label, colour }) =>
+              colour ? (
                 <button
                   key={option}
                   type="button"
@@ -237,7 +243,7 @@ function CharacterMaker({
                   className={`chip${look[part] === option ? ' is-on' : ''}`}
                   onClick={() => onChange({ ...look, [part]: option })}
                 >
-                  {LOOK_LABELS[option] ?? option}
+                  {label}
                 </button>
               ),
             )}
@@ -245,7 +251,7 @@ function CharacterMaker({
         </div>
       ))}
       <div className="actions maker-actions">
-        <button type="button" className="btn-secondary" onClick={() => onChange(randomLook())}>
+        <button type="button" className="btn-secondary" onClick={() => onChange(randomChibi())}>
           🎲 สุ่ม
         </button>
         <button type="button" className="btn-primary" onClick={onDone}>

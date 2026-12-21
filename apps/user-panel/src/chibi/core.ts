@@ -120,5 +120,5 @@ export function figureMarkup(c: DrawCtx, p: HeadParts, logo: Part) {
 }
 
 export function headSvg(c: DrawCtx, p: HeadParts) {
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="18 14 164 164" class="ch ch-headonly">${p.hairBack.draw(c)}${headMarkup(c, p)}</svg>`
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="12 4 176 176" class="ch ch-headonly">${p.hairBack.draw(c)}${headMarkup(c, p)}</svg>`
 }

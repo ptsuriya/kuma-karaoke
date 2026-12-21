@@ -34,7 +34,7 @@ class SubmitSongRequestRequest extends FormRequest
             'extra.avatar' => ['nullable', 'array'],
             'extra.avatar.kind' => ['required_with:extra.avatar', 'string', Rule::in(['preset', 'photo', 'mystery', 'character'])],
             // A built character: part names only (user-panel/src/character.ts); the apps ignore unknown ones.
-            'extra.avatar.look' => ['required_if:extra.avatar.kind,character', 'nullable', 'array', 'max:12'],
+            'extra.avatar.look' => ['required_if:extra.avatar.kind,character', 'nullable', 'array', 'max:20'],
             'extra.avatar.look.*' => ['string', 'max:12', 'regex:/^[a-z0-9]+$/'],
             'extra.avatar.id' => ['required_if:extra.avatar.kind,preset', 'nullable', 'string', 'max:32', 'regex:/^[a-z]+$/'],
             'extra.avatar.data' => [

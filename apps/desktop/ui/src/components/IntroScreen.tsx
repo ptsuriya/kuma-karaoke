@@ -1,7 +1,7 @@
 import type { QueueItem } from "../useQueue";
 import { MYSTERY_NAME } from "../avatars";
 import { AvatarBadge } from "./AvatarBadge";
-import { characterSvg } from "../character";
+import { chibiSvg } from "../chibi";
 
 const POSES = ["wave", "cheer", "sing", "dance", "point", "jump"] as const;
 
@@ -42,7 +42,7 @@ export function IntroScreen({ item }: { item: QueueItem }) {
         {avatar?.kind === "character" ? (
           <div
             className={`intro-character pose-${introPose(item)}`}
-            dangerouslySetInnerHTML={{ __html: characterSvg(avatar.look, "full") }}
+            dangerouslySetInnerHTML={{ __html: chibiSvg(avatar.look, "full") }}
           />
         ) : (
           <AvatarBadge avatar={avatar} name={name} size={260} />
