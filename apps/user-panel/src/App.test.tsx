@@ -42,6 +42,11 @@ function makeFetchMock(overrides?: {
         ],
       })
     }
+    if (url.includes('/youtube-search')) {
+      return jsonResponse({
+        items: [{ video_id: 'abcdefghijk', title: 'Tom &amp; Jerry&#39;s song', channel_title: 'ช่อง', thumbnail_url: null }],
+      })
+    }
     if (url.includes('/library')) {
       return jsonResponse({ items: overrides?.library ?? [] })
     }
@@ -192,7 +197,12 @@ describe('App', () => {
       if (url.includes('/snapshot')) {
         return jsonResponse({ queue_version: 1, now_playing: null, queue: [] })
       }
-      if (url.includes('/library')) {
+      if (url.includes('/youtube-search')) {
+      return jsonResponse({
+        items: [{ video_id: 'abcdefghijk', title: 'Tom &amp; Jerry&#39;s song', channel_title: 'ช่อง', thumbnail_url: null }],
+      })
+    }
+    if (url.includes('/library')) {
         return jsonResponse([{ song_id: 's1', title: 'Song A' }])
       }
       if (url.includes('/requests') && init?.method === 'POST') {
@@ -296,6 +306,24 @@ describe('App', () => {
     const control = calls.find((c) => c.url.endsWith('/requests/r-play/control'))
     expect(JSON.parse(String(control?.init?.body)).action).toBe('guide_off')
     expect(await screen.findByRole('button', { name: 'เปิดทำนองนำ' })).toBeInTheDocument()
+  })
+
+  it('searches YouTube on request and submits the picked clip with its title', async () => {
+    const { fn, calls } = makeFetchMock()
+    vi.stubGlobal('fetch', fn)
+    render(<App />)
+
+    fireEvent.change(await screen.findByPlaceholderText('เช่น โบว์'), { target: { value: 'หมี' } })
+    fireEvent.change(screen.getByPlaceholderText('พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์'), { target: { value: 'ทอม' } })
+    fireEvent.click(await screen.findByRole('button', { name: 'ค้น "ทอม" ใน YouTube' }))
+    fireEvent.click(await screen.findByText("Tom & Jerry's song"))
+    fireEvent.click(screen.getByRole('button', { name: 'ส่งคำขอ' }))
+
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith('/requests') && c.init?.method === 'POST')).toBe(true))
+    const post = calls.find((c) => c.url.endsWith('/requests') && c.init?.method === 'POST')
+    const body = JSON.parse(String(post?.init?.body))
+    expect(body.media_source).toBe('youtube')
+    expect(JSON.stringify(body)).toContain("Tom & Jerry's song")
   })
 
   it('tells the guest where their song is in the queue', async () => {

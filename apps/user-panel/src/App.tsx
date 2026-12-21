@@ -4,8 +4,10 @@ import {
   cancelMyRequest,
   controlMySong,
   fetchLibrary,
+  searchYoutube,
   submitRequest,
   type LibraryItem,
+  type YoutubeResult,
 } from './api'
 import { coverArt, youtubeThumbnail } from './coverArt'
 import { createIdempotencyKey } from './idempotency'
@@ -113,7 +115,7 @@ function NowPlaying({ item }: { item: QueueItem | null }) {
 
 type Picked =
   | { kind: 'midi'; song: LibraryItem }
-  | { kind: 'youtube'; videoId: string; url: string }
+  | { kind: 'youtube'; videoId: string; url: string; title?: string }
 
 function statusLabel(status: string): string {
   const map: Record<string, string> = {
@@ -258,6 +260,30 @@ function RequestSection({
   }, [code, query])
 
   const youtubeFromQuery = useMemo(() => youtubeId(query), [query])
+  const [ytResults, setYtResults] = useState<YoutubeResult[] | null>(null)
+  const [ytBusy, setYtBusy] = useState(false)
+  const [ytError, setYtError] = useState<string | null>(null)
+
+  async function onSearchYoutube() {
+    const q = query.trim()
+    if (q.length < 2 || ytBusy) return
+    setYtBusy(true)
+    setYtError(null)
+    try {
+      setYtResults(await searchYoutube(code, q))
+    } catch (err) {
+      setYtResults(null)
+      setYtError(
+        err instanceof ApiError && err.serverMessage
+          ? err.serverMessage
+          : err instanceof ApiError && err.status === 429
+            ? 'ค้นบ่อยเกินไป รอสักครู่แล้วลองใหม่'
+            : 'ค้น YouTube ไม่สำเร็จ ลองวางลิงก์แทน',
+      )
+    } finally {
+      setYtBusy(false)
+    }
+  }
 
   function pickMidi(song: LibraryItem) {
     setPicked({ kind: 'midi', song })
@@ -265,8 +291,8 @@ function RequestSection({
     setError(null)
   }
 
-  function pickYoutube(videoId: string) {
-    setPicked({ kind: 'youtube', videoId, url: query.trim() })
+  function pickYoutube(videoId: string, title?: string) {
+    setPicked({ kind: 'youtube', videoId, url: query.trim(), title })
     setPitchAdj(0)
     setNotice(null)
     setError(null)
@@ -329,7 +355,7 @@ function RequestSection({
       singerName: name,
       mediaSource: picked.kind,
       songId: picked.kind === 'midi' ? picked.song.song_id : picked.videoId,
-      title: picked.kind === 'midi' ? picked.song.title : `YouTube ${picked.videoId}`,
+      title: picked.kind === 'midi' ? picked.song.title : picked.title || `YouTube ${picked.videoId}`,
       artist: picked.kind === 'midi' ? picked.song.artist : undefined,
       videoId: picked.kind === 'youtube' ? picked.videoId : undefined,
       pitchAdj: picked.kind === 'midi' ? pitchAdj : 0,
@@ -370,6 +396,8 @@ function RequestSection({
           onChange={(e) => {
             setQuery(e.target.value)
             setPicked(null)
+            setYtResults(null)
+            setYtError(null)
             setError(null)
             setNotice(null)
           }}
@@ -405,6 +433,32 @@ function RequestSection({
 
       {!youtubeFromQuery && searching ? <div className="muted">กำลังค้นหา...</div> : null}
 
+      {!youtubeFromQuery && query.trim().length >= 2 && !picked ? (
+        <button type="button" className="btn-secondary yt-search-btn" disabled={ytBusy} onClick={() => void onSearchYoutube()}>
+          {ytBusy ? 'กำลังค้น YouTube...' : `ค้น "${query.trim()}" ใน YouTube`}
+        </button>
+      ) : null}
+      {ytError ? <div className="form-error" role="alert">{ytError}</div> : null}
+      {ytResults && !picked ? (
+        ytResults.length === 0 ? (
+          <div className="muted">ไม่เจอคลิปใน YouTube</div>
+        ) : (
+          <ul className="search-results">
+            {ytResults.map((clip) => (
+              <li key={clip.video_id}>
+                <button type="button" className="search-result yt-result" onClick={() => pickYoutube(clip.video_id, clip.title)}>
+                  {clip.thumbnail_url ? <img src={clip.thumbnail_url} alt="" loading="lazy" /> : null}
+                  <span>
+                    <span className="queue-title">{clip.title}</span>
+                    {clip.channel_title ? <span className="queue-artist"> {clip.channel_title}</span> : null}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )
+      ) : null}
+
       {picked ? (
         <div className="picked-box">
           <div className="picked-head">
@@ -414,7 +468,7 @@ function RequestSection({
             </span>
           </div>
           <div className="pick-title">
-            {picked.kind === 'midi' ? picked.song.title : `YouTube ${picked.videoId}`}
+            {picked.kind === 'midi' ? picked.song.title : picked.title || `YouTube ${picked.videoId}`}
           </div>
           {picked.kind === 'midi' && picked.song.artist ? (
             <div className="queue-artist">{picked.song.artist}</div>

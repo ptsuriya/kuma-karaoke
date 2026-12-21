@@ -758,3 +758,23 @@ h1 {
   justify-content: space-between;
   gap: 12px;
 }
+
+.yt-search-btn {
+  width: 100%;
+  margin-top: 8px;
+}
+
+.yt-result {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+}
+
+.yt-result img {
+  width: 72px;
+  height: 40px;
+  flex: none;
+  border-radius: 6px;
+  object-fit: cover;
+}

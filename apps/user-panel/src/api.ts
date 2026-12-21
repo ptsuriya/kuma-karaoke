@@ -193,3 +193,45 @@ export async function controlMySong(
   if (res.ok) return
   throw await failure(res, 'control')
 }
+
+export interface YoutubeResult {
+  video_id: string
+  title: string
+  channel_title: string
+  thumbnail_url: string | null
+}
+
+/** YouTube's API sends titles HTML-escaped (&#39;, &amp;); show them as text. */
+function unescapeHtml(text: string): string {
+  if (typeof DOMParser === 'undefined') return text
+  return new DOMParser().parseFromString(text, 'text/html').documentElement.textContent ?? text
+}
+
+/** Searches YouTube through the server, which holds the API key and the quota. */
+export async function searchYoutube(code: string, q: string): Promise<YoutubeResult[]> {
+  const params = new URLSearchParams({ q })
+  const res = await fetch(`/api/sessions/${encodeURIComponent(code)}/youtube-search?${params.toString()}`, {
+    headers: { Accept: 'application/json' },
+  })
+  let data: { items?: unknown; message?: unknown } = {}
+  try {
+    data = (await res.json()) as typeof data
+  } catch {
+    // no JSON body
+  }
+  if (!res.ok || !Array.isArray(data.items)) {
+    throw new ApiError(res.status, `youtube ${res.status}`, typeof data.message === 'string' ? data.message : undefined)
+  }
+  return data.items.flatMap((entry) => {
+    const rec = entry as Record<string, unknown>
+    if (typeof rec?.video_id !== 'string' || typeof rec.title !== 'string') return []
+    return [
+      {
+        video_id: rec.video_id,
+        title: unescapeHtml(rec.title),
+        channel_title: typeof rec.channel_title === 'string' ? unescapeHtml(rec.channel_title) : '',
+        thumbnail_url: typeof rec.thumbnail_url === 'string' ? rec.thumbnail_url : null,
+      },
+    ]
+  })
+}
