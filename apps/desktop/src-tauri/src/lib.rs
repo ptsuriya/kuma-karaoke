@@ -25,6 +25,21 @@ const INIT_SCRIPT: &str = concat!(
     "\n})();",
 );
 
+/// Keeps the Mac and its screens awake while the app runs, so a party never
+/// stops because the display slept or the machine idled. `caffeinate -w`
+/// ends by itself when this process exits.
+fn keep_awake() {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("/usr/bin/caffeinate")
+            .args(["-d", "-i", "-m", "-w", &std::process::id().to_string()])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+    }
+}
+
 #[tauri::command]
 fn ping() -> &'static str {
     "pong"
@@ -100,6 +115,8 @@ async fn open_stage_window(app: tauri::AppHandle) -> Result<bool, String> {
         .inner_size(1280.0, 720.0)
         .visible(false)
         .initialization_script_for_all_frames(INIT_SCRIPT)
+        // Keep polling guests and timing lyrics while covered or the screen is locked.
+        .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
         .build()
         .map_err(|error| error.to_string())?;
     let handle = app.clone();
@@ -151,11 +168,14 @@ pub fn run() {
 
     builder
         .setup(|app| {
+            keep_awake();
             let url = app_url().parse().expect("valid url");
             let main = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
                 .title("KUMA Karaoke")
                 .inner_size(1280.0, 800.0)
                 .initialization_script_for_all_frames(INIT_SCRIPT)
+        // Keep polling guests and timing lyrics while covered or the screen is locked.
+        .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
                 .build()?;
             // The stage window must not outlive the console that drives it.
             let handle = app.handle().clone();
