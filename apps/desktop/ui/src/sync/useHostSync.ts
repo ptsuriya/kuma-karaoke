@@ -50,6 +50,22 @@ type Accessors = {
 
 const ADMIN_PIN_KEY = "sync.adminPin";
 
+/** A short hash of the playable songs' ids, titles and artists ("" for none). */
+function libraryFingerprint(songs: SongEntry[]): string {
+  let hash = 0x811c9dc5;
+  let count = 0;
+  for (const song of songs) {
+    if (!song.playable) continue;
+    count += 1;
+    const text = `${song.folder}/${song.id}\u0000${song.title}\u0000${song.artist}\u0001`;
+    for (let i = 0; i < text.length; i += 1) {
+      hash ^= text.charCodeAt(i);
+      hash = Math.imul(hash, 0x01000193);
+    }
+  }
+  return count === 0 ? "" : `${count}:${(hash >>> 0).toString(16)}`;
+}
+
 export function useHostSync(songs: SongEntry[], accessors: Accessors) {
   const [config, setConfigState] = useState<SyncConfig>(() => loadSyncConfig());
   const [online, setOnline] = useState(true);
@@ -254,18 +270,18 @@ export function useHostSync(songs: SongEntry[], accessors: Accessors) {
     return result.ok;
   }, [setOnlineState]);
 
-  // Send the song list to a room once the library is loaded, so guests can
-  // search it. Remembered per room and song count, so a restart doesn't resend.
+  // Send the song list only when it changed since the last good upload. The
+  // server keeps one library for every room, so a new room needs no resend.
   const joinCode = config.joinCode;
-  const songCount = songs.length;
+  const fingerprint = useMemo(() => libraryFingerprint(songs), [songs]);
   useEffect(() => {
-    if (!hasRoom || songCount === 0) return;
-    const mark = `${joinCode}:${songCount}`;
+    if (!hasRoom || !fingerprint) return;
+    const mark = `${config.backendUrl}|${fingerprint}`;
     if (localStorage.getItem("sync.libraryUploaded") === mark) return;
     void uploadLibrary().then((ok) => {
       if (ok) localStorage.setItem("sync.libraryUploaded", mark);
     });
-  }, [hasRoom, joinCode, songCount, uploadLibrary]);
+  }, [hasRoom, fingerprint, config.backendUrl, uploadLibrary]);
 
   /**
    * Sends the guest request limit and, when `pin` is given, the admin PIN

@@ -254,7 +254,7 @@ export type LibraryChunk = {
   upload_id: string;
   chunk: number;
   total: number;
-  items: { song_id: string; title: string; artist: string }[];
+  items: { song_id: string; title: string; artist: string | null }[];
 };
 
 /** Splits the local catalog into the backend's <=5000-item library chunks. */
@@ -267,8 +267,10 @@ export function buildLibraryChunks(
     .filter((song) => song.playable)
     .map((song) => ({
       song_id: songId(song),
-      title: song.title,
-      artist: song.artist,
+      // The server rejects a whole chunk for one empty or over-long title,
+      // and a few NCN files have no title: fall back to the song number.
+      title: (song.title.trim() || song.id).slice(0, 255),
+      artist: song.artist.trim().slice(0, 255) || null,
     }));
   if (items.length === 0) return [];
   const chunks: LibraryChunk[] = [];
