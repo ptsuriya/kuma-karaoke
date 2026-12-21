@@ -6,8 +6,8 @@ import { AvatarBadge } from "./AvatarBadge";
 export const INTRO_MS = 5000;
 
 /**
- * Between songs: the next singer steps up. A slanted band slides in, their
- * avatar lands in a burst of light, and the song is named below.
+ * Between songs: the song's name, then who gets the mic, with their avatar
+ * landing in a burst of light on the right.
  */
 export function IntroScreen({ item }: { item: QueueItem }) {
   const name = item.singerName?.trim() || "";
@@ -18,12 +18,11 @@ export function IntroScreen({ item }: { item: QueueItem }) {
     <div className="intro-screen" role="status" aria-live="polite">
       <div className="intro-rays" aria-hidden="true" />
       <div className="intro-band">
-        <p className="intro-kicker">ผู้ท้าชิงคนต่อไป!</p>
-        <p className="intro-name">{mystery ? MYSTERY_NAME : name}</p>
+        <p className="intro-title">{item.title}</p>
+        <p className="intro-artist">{artist}</p>
         <p className="intro-strip">
-          <span>ส่งไมค์ให้</span>
-          <strong>{item.title}</strong>
-          <small>{artist}</small>
+          <span>ส่งไมค์ให้กับ</span>
+          <strong>{mystery ? MYSTERY_NAME : name}</strong>
         </p>
       </div>
       <div className="intro-avatar">
