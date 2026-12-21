@@ -1,3 +1,7 @@
+/* Kanit (SIL OFL 1.1), the same face as the TV. */
+@font-face { font-family: "Kanit"; font-style: normal; font-weight: 400; font-display: swap; src: url("./assets/fonts/Kanit-Regular.ttf") format("truetype"); }
+@font-face { font-family: "Kanit"; font-style: normal; font-weight: 700; font-display: swap; src: url("./assets/fonts/Kanit-Bold.ttf") format("truetype"); }
+
 :root {
   color-scheme: dark;
   --bg: #120d10;
@@ -21,7 +25,7 @@
   --glow-1: rgba(255, 122, 144, 0.2);
   --glow-2: rgba(255, 176, 107, 0.18);
   --shadow: 0 10px 30px rgba(0, 0, 0, 0.28);
-  font-family: 'Noto Sans Thai', 'Noto Sans', system-ui, -apple-system, sans-serif;
+  font-family: 'Kanit', 'Noto Sans Thai', 'Noto Sans', system-ui, -apple-system, sans-serif;
   line-height: 1.4;
   color: var(--text);
   background: var(--bg);
@@ -845,3 +849,64 @@ h1 {
     --glow-2: color-mix(in srgb, var(--th-accent) 34%, transparent);
   }
 }
+
+/* ───── KUMA look + safety pass (docs/design/UI-REVIEW-2026-12.md P0-6/8/10, P1-1/2) ───── */
+:root {
+  /* Dark mode sits on the TV's bark brown, not a generic near-black. */
+  --bg: #2a1010;
+  --bg-2: #1f0b0b;
+  --panel: #3a1c1c;
+  --panel-2: #45231f;
+  --cta-bg: #ffbf7a;
+  --cta-ink: #2a1608;
+  --edge-color: color-mix(in srgb, var(--text) 80%, transparent);
+}
+:root[data-theme='light'] { --cta-bg: #ffbf7a; --cta-ink: #2a1608; }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme='dark']) { --cta-bg: #ffbf7a; --cta-ink: #2a1608; }
+}
+/* Synced to the TV: the main button takes the TV's accent, which is light with dark ink. */
+:root[data-synced] { --cta-bg: var(--th-accent); --cta-ink: var(--th-ink); }
+
+/* Chunky KUMA cards: a solid edge and an offset shadow, like the TV. */
+.panel {
+  border: 2px solid var(--edge-color);
+  box-shadow: 4px 4px 0 var(--accent);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background-color: color-mix(in srgb, var(--panel) 94%, transparent);
+}
+.btn-primary {
+  background: var(--cta-bg);
+  color: var(--cta-ink);
+  border: 2px solid var(--edge-color);
+  box-shadow: 3px 3px 0 var(--edge-color);
+  transition: transform 80ms ease, box-shadow 80ms ease;
+}
+.btn-primary:active:not(:disabled) { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--edge-color); }
+.btn-primary, .btn-secondary, .btn-step, .chip, .search-result { min-height: 44px; }
+
+/* Focus that can be seen (P0-8). */
+.input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 55%, transparent); }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+/* 44 px touch targets (P0-8). */
+.search-clear { width: 44px; height: 44px; right: 2px; }
+.theme-toggle { min-width: 44px; min-height: 44px; }
+.setting-range { min-height: 44px; }
+
+/* Admin and guest action rows: spaced, delete set apart (P0-6). */
+.admin-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.admin-actions .btn-secondary { min-height: 44px; }
+.admin-actions .btn-danger { margin-left: auto; color: var(--danger); border-color: color-mix(in srgb, var(--danger) 60%, transparent); }
+
+/* Status tints follow the theme tokens (P1-1). */
+.status-pill.status-pending { background: color-mix(in srgb, var(--t-warn) 16%, transparent); }
+.status-pill.status-accepted, .status-pill.status-queued, .status-pill.status-completed { background: color-mix(in srgb, var(--t-ok) 16%, transparent); }
+.status-pill.status-playing, .status-pill.status-ready, .status-pill.status-preparing { background: color-mix(in srgb, var(--t-info) 16%, transparent); }
+.status-pill.status-cancelled, .status-pill.status-failed { background: color-mix(in srgb, var(--t-bad) 16%, transparent); }
+
+/* Thai marks need room (P0-10). */
+h1 { line-height: 1.3; }
+.tag { line-height: 1.4; padding: 3px 10px; }
+.queue-title, .queue-artist { line-height: 1.5; }

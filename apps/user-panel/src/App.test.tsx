@@ -127,7 +127,7 @@ describe('App', () => {
     const result = await screen.findByRole('button', { name: /เพลง MIDI/ })
     fireEvent.click(result)
 
-    expect(screen.getByText('คีย์ (Pitch)')).toBeInTheDocument()
+    expect(screen.getByText('คีย์ · ปรับเสียงสูง-ต่ำ')).toBeInTheDocument()
     const plus = screen.getByRole('button', { name: 'เพิ่มคีย์' })
     fireEvent.click(plus)
     fireEvent.click(plus)
@@ -172,7 +172,7 @@ describe('App', () => {
     const useLink = await screen.findByRole('button', { name: 'ใช้ลิงก์นี้' })
     fireEvent.click(useLink)
 
-    expect(screen.queryByText('คีย์ (Pitch)')).not.toBeInTheDocument()
+    expect(screen.queryByText('คีย์ · ปรับเสียงสูง-ต่ำ')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'เพิ่มคีย์' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'ลดคีย์' })).not.toBeInTheDocument()
 

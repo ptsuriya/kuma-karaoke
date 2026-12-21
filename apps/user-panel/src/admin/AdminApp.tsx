@@ -50,16 +50,6 @@ function AdminRow({
           <button
             type="button"
             className="btn-secondary"
-            disabled={busy || !requestId}
-            onClick={() => {
-              if (requestId && window.confirm(`ลบ "${item.title}" ออกจากคิว?`)) onCommand({ type: 'remove', requestId })
-            }}
-          >
-            ลบ
-          </button>
-          <button
-            type="button"
-            className="btn-secondary"
             disabled={busy || !requestId || index === 0}
             onClick={() => requestId && onCommand({ type: 'move', requestId, toIndex: index - 1 })}
           >
@@ -72,6 +62,16 @@ function AdminRow({
             onClick={() => requestId && onCommand({ type: 'move', requestId, toIndex: index + 1 })}
           >
             เลื่อนลง
+          </button>
+          <button
+            type="button"
+            className="btn-secondary btn-danger"
+            disabled={busy || !requestId}
+            onClick={() => {
+              if (requestId && window.confirm(`ลบ "${item.title}" ออกจากคิว?`)) onCommand({ type: 'remove', requestId })
+            }}
+          >
+            ลบ
           </button>
         </div>
       </div>

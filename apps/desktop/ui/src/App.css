@@ -1,3 +1,11 @@
+/* Kanit (SIL OFL 1.1), bundled so the TV never falls back to another Thai font. */
+@font-face { font-family: "Kanit"; font-style: normal; font-weight: 400; font-display: swap; src: url("./assets/fonts/Kanit-Regular.ttf") format("truetype"); }
+@font-face { font-family: "Kanit"; font-style: normal; font-weight: 500; font-display: swap; src: url("./assets/fonts/Kanit-Medium.ttf") format("truetype"); }
+@font-face { font-family: "Kanit"; font-style: normal; font-weight: 600; font-display: swap; src: url("./assets/fonts/Kanit-SemiBold.ttf") format("truetype"); }
+@font-face { font-family: "Kanit"; font-style: normal; font-weight: 700; font-display: swap; src: url("./assets/fonts/Kanit-Bold.ttf") format("truetype"); }
+@font-face { font-family: "Kanit"; font-style: normal; font-weight: 800; font-display: swap; src: url("./assets/fonts/Kanit-ExtraBold.ttf") format("truetype"); }
+@font-face { font-family: "Kanit"; font-style: normal; font-weight: 900; font-display: swap; src: url("./assets/fonts/Kanit-Black.ttf") format("truetype"); }
+
 /* KUMA Karaoke — "stage and console".
    The stage (left) is what the room sees: a dark bark screen with the
    lyrics, no controls. The console (transport bar + right panel) is the
@@ -45,7 +53,7 @@
   --stage-panel-deep: #2a1612;
   --stage: var(--bark);
   --on-stage: var(--cream);
-  --sung: var(--gold);
+  --sung: #F08C1A;
 
   --font-ui: "Kanit", "Prompt", "Noto Sans Thai UI", "Noto Sans Thai", "Leelawadee UI", "Leelawadee",
     "Thonburi", "Sukhumvit Set", Tahoma, system-ui, sans-serif;
@@ -261,7 +269,7 @@ input.range::-moz-range-thumb, .tp-volume-range::-moz-range-thumb {
 .seg { position: relative; display: inline-block; white-space: pre; }
 .seg::after {
   content: attr(data-text); position: absolute; inset: 0; white-space: pre;
-  color: var(--gold); -webkit-text-stroke: 0.15em var(--bark); paint-order: stroke fill;
+  color: var(--sung); -webkit-text-stroke: 0.15em var(--bark); paint-order: stroke fill;
   text-shadow: 0.05em 0.06em 0 var(--amber-deep);
   clip-path: inset(-0.7em calc((1 - var(--p)) * (100% + 0.3em) - 0.15em) -0.7em -0.15em);
   pointer-events: none;
@@ -1073,3 +1081,27 @@ kbd {
 
 .set-check { display: flex; align-items: center; gap: 10px; font-weight: 700; cursor: pointer; }
 .set-check input { width: 20px; height: 20px; accent-color: var(--bark); }
+
+/* ───── Readability pass (docs/design/UI-REVIEW-2026-12.md, P0-4/5/8/10) ───── */
+/* TV text read from 3-4 m. */
+.stage-upnext-label { font-size: clamp(14px, 1.1cqw, 22px); }
+.stage-upnext-text strong { font-size: clamp(16px, 1.7cqw, 32px); }
+.stage-upnext-text small { font-size: clamp(14px, 1.3cqw, 24px); }
+.np-text strong { font-size: clamp(20px, 2.4cqw, 44px); }
+.np-text small { font-size: clamp(15px, 1.6cqw, 28px); }
+.stage-join-text small { font-size: clamp(14px, 1.1cqw, 22px); }
+.stage-join-qr svg { width: clamp(90px, min(11cqw, 18cqh), 220px); }
+.countdown { font-size: clamp(14px, min(1.3cqw, 2.4cqh), 24px); }
+/* Quick search sits on the TV too. */
+.quick-results li { min-height: 56px; }
+.quick-results strong { font-size: clamp(18px, 1.6vw, 28px); }
+.quick-results small { font-size: clamp(14px, 1.1vw, 20px); }
+.quick-hint { font-size: 14px; }
+.quick-pager button { min-height: 36px; }
+/* A focus ring that shows on white (gold alone is 1.6:1). */
+input:focus, select:focus, textarea:focus { box-shadow: 0 0 0 3px var(--gold), 0 0 0 5px var(--bark); }
+:focus-visible { outline: 3px solid var(--amber-deep); outline-offset: 2px; }
+/* Thai upper marks (นี้ ที่ น้ำ) must not be clipped by overflow: hidden. */
+.np-text strong, .np-text small, .stage-upnext-text strong, .stage-upnext-text small,
+.quick-results strong, .quick-results small, .song-row .song-main strong { line-height: 1.5; }
+.stage-join-text { line-height: 1.4; }

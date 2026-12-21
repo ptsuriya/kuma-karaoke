@@ -119,7 +119,7 @@ type Picked =
 
 function statusLabel(status: string): string {
   const map: Record<string, string> = {
-    Pending: 'รอคิว',
+    Pending: 'รอโฮสต์รับ',
     Accepted: 'รับแล้ว',
     Queued: 'อยู่ในคิว',
     Preparing: 'กำลังเตรียม',
@@ -127,7 +127,7 @@ function statusLabel(status: string): string {
     Playing: 'กำลังเล่น',
     Completed: 'เล่นจบแล้ว',
     Cancelled: 'ยกเลิก',
-    Failed: 'ล้มเหลว',
+    Failed: 'เปิดเพลงไม่ได้',
   }
   return map[status] ?? status
 }
@@ -521,8 +521,8 @@ export function RequestSection({
           ) : null}
 
           {picked.kind === 'midi' ? (
-            <label className="field pitch-field">
-              <span className="field-label">คีย์ (Pitch)</span>
+            <div className="field pitch-field" role="group" aria-labelledby="pitch-label">
+              <span className="field-label" id="pitch-label">คีย์ · ปรับเสียงสูง-ต่ำ</span>
               <div className="pitch-control">
                 <button
                   type="button"
@@ -546,7 +546,7 @@ export function RequestSection({
                   +
                 </button>
               </div>
-            </label>
+            </div>
           ) : null}
         </div>
       ) : null}

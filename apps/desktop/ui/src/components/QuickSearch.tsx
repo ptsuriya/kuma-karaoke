@@ -251,7 +251,7 @@ export function QuickSearch(props: {
                     <span>
                       <strong>{row.song.title}</strong>
                       <small>
-                        {row.lyric && <span className="match-badge">เนื้อร้อง</span>}
+                        {row.lyric && <span className="match-badge">ตรงท่อนร้อง</span>}
                         {row.song.artist} · {row.song.id}
                       </small>
                     </span>

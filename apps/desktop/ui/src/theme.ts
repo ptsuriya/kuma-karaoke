@@ -23,6 +23,11 @@ export type Palette = {
   secondary: string;
   /** Quiet text. */
   muted: string;
+  /**
+   * The sung part of a lyric line: darker and stronger than the light accent,
+   * so the wipe reads against the cream unsung text from across a room.
+   */
+  sung?: string;
 };
 
 export type ThemeId = "kuma" | "christmas" | "newyear" | "ocean" | "sakura" | "neon" | "logo" | "custom";
@@ -46,6 +51,7 @@ export const KUMA_PALETTE: Palette = {
   onStage: "#FDF6EC",
   primary: "#C07B2A",
   accent: "#EEC65D",
+    sung: "#F08C1A",
   secondary: "#C86858",
   muted: "#7A4838",
 };
@@ -62,6 +68,7 @@ export const THEME_PRESETS: ThemePreset[] = [
       onStage: "#FFF8EE",
       primary: "#C8102E",
       accent: "#F2C14E",
+    sung: "#FF6B5A",
       secondary: "#D9383A",
       muted: "#5E5A4C",
     },
@@ -78,6 +85,7 @@ export const THEME_PRESETS: ThemePreset[] = [
       onStage: "#FFF6E0",
       primary: "#D49A00",
       accent: "#FFD166",
+    sung: "#FF8A3D",
       secondary: "#EF476F",
       muted: "#5C5570",
     },
@@ -93,6 +101,7 @@ export const THEME_PRESETS: ThemePreset[] = [
       onStage: "#EFFBFD",
       primary: "#0E7C9A",
       accent: "#8BE6F2",
+    sung: "#1FB5D6",
       secondary: "#F28C6B",
       muted: "#4E6E7A",
     },
@@ -108,6 +117,7 @@ export const THEME_PRESETS: ThemePreset[] = [
       onStage: "#FFF5F7",
       primary: "#D94F7A",
       accent: "#FFC2D4",
+    sung: "#F2649A",
       secondary: "#8E6BBF",
       muted: "#8A6272",
     },
@@ -123,6 +133,7 @@ export const THEME_PRESETS: ThemePreset[] = [
       onStage: "#F6F2FF",
       primary: "#8A2BE2",
       accent: "#FF7AE0",
+    sung: "#E040FB",
       secondary: "#00C2E8",
       muted: "#6B5E8A",
     },
@@ -220,7 +231,7 @@ export function fromFourColours(colours: ThemeSettings["custom"]): Palette {
     primary,
     accent,
     secondary: mix(primary, accent, 0.35),
-    muted: mix(ink, bg, 0.42),
+    muted: readable(mix(ink, bg, 0.42), bg, 4.5),
   };
 }
 
@@ -273,12 +284,12 @@ export function paletteToTokens(p: Palette): Record<string, string> {
     "--white": mix(p.bg, "#FFFFFF", 0.85),
     "--honey": mix(p.bg, p.accent, 0.28),
     "--gold": p.accent,
-    "--sung": p.accent,
+    "--sung": p.sung ?? readable(mix(p.accent, p.primary, 0.45), p.stage, 4.5),
     "--bark": p.ink,
     "--cocoa": mix(p.ink, p.primary, 0.22),
-    "--clay": p.muted,
+    "--clay": readable(p.muted, mix(p.bg, "#FFFFFF", 0.85), 4.5),
     "--amber": p.primary,
-    "--amber-deep": darken(p.primary, 0.28),
+    "--amber-deep": readable(darken(p.primary, 0.28), mix(p.bg, p.accent, 0.28), 4.5),
     "--terra": p.secondary,
     "--terra-deep": darken(p.secondary, 0.22),
     "--line": mix(p.accent, p.bg, 0.55),

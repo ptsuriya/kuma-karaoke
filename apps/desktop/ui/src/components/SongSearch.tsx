@@ -739,7 +739,7 @@ function SongSearchImpl(props: SongSearchProps) {
             )}
             {!props.libraryLoading && lyricRows.length > 0 && (
               <>
-                <h3 className="local-head lyric-head">เจอในเนื้อร้อง · {lyricRows.length} เพลง</h3>
+                <h3 className="local-head lyric-head">เจอคำนี้ในท่อนร้อง ({lyricRows.length} เพลง)</h3>
                 <ul className="songs">
                   {(localExpanded || ytResults.length === 0 ? lyricRows : lyricRows.slice(0, 3)).map((song) => (
                     <SongRow
@@ -748,7 +748,7 @@ function SongSearchImpl(props: SongSearchProps) {
                       cover={{ kind: "midi", seed: `${song.folder}/${song.id}`, title: song.title }}
                       title={song.title}
                       subtitle={`${song.artist} · ${song.id}`}
-                      badge="เนื้อร้อง"
+                      badge="ตรงท่อนร้อง"
                       playDisabled={busy}
                       onPlay={() => requestPlay(song)}
                       onReserve={() => onReserve({ kind: "midi", pitch: 0, ...song })}
