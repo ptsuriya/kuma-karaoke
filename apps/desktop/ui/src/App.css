@@ -1047,3 +1047,6 @@ kbd {
 @media (max-width: 760px) { .quick { flex-direction: column; } .quick-join { display: none; } }
 
 .admin-qr { display: inline-block; margin-top: 8px; padding: 8px; border-radius: 12px; background: #fff; line-height: 0; }
+
+.mixer-notice { margin: 0; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--gold) 22%, transparent); font-size: 13px; font-weight: 600; line-height: 1.5; }
+.mixer-eq.is-inactive { opacity: 0.45; }

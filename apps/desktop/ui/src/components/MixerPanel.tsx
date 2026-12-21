@@ -505,6 +505,7 @@ function MixerPanelImpl(props: MixerPanelProps) {
 
   const hasMelody = props.channels?.some((channel) => channel.is_likely_melody) ?? false;
   const selectedSourceLabel = source === "midi" ? "เพลง MIDI" : "YouTube";
+  const youtubeOnMac = !props.youtubeAudioAvailable && props.playingSource === "youtube";
 
   function updateBand(index: number, value: number) {
     const gain = clampGain(value);
@@ -543,6 +544,14 @@ function MixerPanelImpl(props: MixerPanelProps) {
 
       <LoudnessSwitch value={props.loudness} onChange={props.onLoudnessChange} />
 
+      {youtubeOnMac && (
+        <p className="mixer-notice" role="status">
+          กำลังเล่นคลิป YouTube: บน Mac คลิปใช้เสียงต้นฉบับ ปรับคีย์ ตัดเสียงร้อง และ EQ ไม่ได้
+          ค่าด้านล่างจะใช้กับเพลง MIDI ถัดไป
+        </p>
+      )}
+
+      <div className={youtubeOnMac ? "mixer-eq is-inactive" : "mixer-eq"}>
       <div className="mixer-heading">
         <h2>{props.youtubeAudioAvailable ? "อีควอไลเซอร์" : "อีควอไลเซอร์ · เพลง MIDI"}</h2>
         <span className="eq-actions">
@@ -576,10 +585,8 @@ function MixerPanelImpl(props: MixerPanelProps) {
           onDragEnd={() => { draggingEq.current = false; }}
         />
       </div>
+      </div>
 
-      {!props.youtubeAudioAvailable && props.playingSource === "youtube" && (
-        <p className="mixer-caption">บน Mac คลิป YouTube ใช้เสียงต้นฉบับ ตัดเสียงร้อง ปรับคีย์ และ EQ ใช้กับคลิปไม่ได้</p>
-      )}
 
       {props.youtubeAudioAvailable && source === "youtube" ? (
         <div className="mixer-divider">
