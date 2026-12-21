@@ -4,7 +4,7 @@
 // WebView2 frames go into the YouTube frame of a Chrome window here, so key,
 // EQ and vocal cut work on the Mac.
 import { invoke } from "@tauri-apps/api/core";
-import { availableMonitors, primaryMonitor } from "@tauri-apps/api/window";
+import { availableMonitors, getCurrentWindow, primaryMonitor } from "@tauri-apps/api/window";
 import shim from "../../src-tauri/worklet-shim.js?raw";
 import stretch from "../../src-tauri/vendor/signalsmith-stretch.js?raw";
 import embed from "../../src-tauri/youtube-embed.js?raw";
@@ -245,6 +245,10 @@ export class ChromeStage {
         },
       });
       await this.cdp.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "fullscreen" } });
+    } else {
+      // One screen: lay the clip over the app's own stage area, so the console stays usable.
+      const bounds = await stageAreaOnScreen();
+      if (bounds) await this.cdp.send("Browser.setWindowBounds", { windowId, bounds });
     }
     await this.cdp.send("Target.activateTarget", { targetId: this.targetId }).catch(() => undefined);
   }
@@ -257,6 +261,20 @@ export class ChromeStage {
     await invoke("chrome_stage_stop").catch(() => undefined);
     this.setState("off");
   }
+}
+
+/** The app's stage area in screen points, or null when it cannot be measured. */
+async function stageAreaOnScreen(): Promise<{ left: number; top: number; width: number; height: number } | null> {
+  const area = document.querySelector(".screen")?.getBoundingClientRect();
+  if (!area || area.width < 200) return null;
+  const win = getCurrentWindow();
+  const [position, scale] = await Promise.all([win.innerPosition(), win.scaleFactor()]);
+  return {
+    left: Math.round(position.x / scale + area.left),
+    top: Math.round(position.y / scale + area.top),
+    width: Math.round(area.width),
+    height: Math.round(area.height),
+  };
 }
 
 export const chromeStage = new ChromeStage();
