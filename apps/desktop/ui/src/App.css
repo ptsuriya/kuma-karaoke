@@ -1054,3 +1054,4 @@ kbd {
 .set-card { grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .set-card input { min-width: 0; width: 100%; }
 .set-note { overflow-wrap: anywhere; }
+.quick-ytsearch { display: grid; grid-column: span 2; }

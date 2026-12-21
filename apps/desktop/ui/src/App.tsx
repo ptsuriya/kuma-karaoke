@@ -1441,6 +1441,7 @@ function App() {
             initial={quick}
             joinUrl={joinUrl}
             joinCode={joinCode}
+            ytKey={ytKey}
             busy={busy}
             onReserve={reserve}
             onPlay={(song) => play({ kind: "midi", pitch: 0, ...song })}

@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { QueueItem, SongEntry } from "../useQueue";
 import { youtubeId } from "../youtube";
 import { CoverArt } from "./CoverArt";
-import { normalize } from "./SongSearch";
+import { normalize, quickYouTubeSearch, type YtResult } from "./SongSearch";
 
 const MAX_ROWS = 7;
 /** Closes by itself when nobody types for this long. */
@@ -11,7 +11,9 @@ const IDLE_CLOSE_MS = 45_000;
 
 type Row =
   | { kind: "midi"; song: SongEntry; lyric: boolean }
-  | { kind: "youtube"; videoId: string };
+  | { kind: "youtube"; videoId: string; title?: string; channel?: string }
+  /** "Search YouTube for this": runs the search instead of reserving. */
+  | { kind: "ytsearch" };
 
 type LyricsSearch = { ready: boolean; songs: { folder: string; id: string }[] };
 
@@ -25,6 +27,7 @@ export function QuickSearch(props: {
   initial: string;
   joinUrl: string;
   joinCode: string;
+  ytKey: string;
   busy: boolean;
   onReserve: (item: QueueItem) => void;
   onPlay: (song: SongEntry) => void;
@@ -35,6 +38,9 @@ export function QuickSearch(props: {
   const [selected, setSelected] = useState(0);
   const [lyricKeys, setLyricKeys] = useState<{ needle: string; keys: string[] }>({ needle: "", keys: [] });
   const field = useRef<HTMLInputElement>(null);
+  const [yt, setYt] = useState<{ query: string; results: YtResult[] } | null>(null);
+  const [ytBusy, setYtBusy] = useState(false);
+  const [ytError, setYtError] = useState("");
 
   useEffect(() => {
     field.current?.focus();
@@ -72,8 +78,14 @@ export function QuickSearch(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [needle, videoId]);
 
-  const rows = useMemo<Row[]>(() => {
-    if (videoId) return [{ kind: "youtube", videoId }];
+  const trimmed = query.trim();
+  const ytRows: Row[] =
+    yt && yt.query === trimmed
+      ? yt.results.map((clip) => ({ kind: "youtube", videoId: clip.videoId, title: clip.title, channel: clip.channel }))
+      : Array.from(trimmed).length >= 2 && props.ytKey.trim()
+        ? [{ kind: "ytsearch" }]
+        : [];
+  const localRows = useMemo<Row[]>(() => {
     if (!needle) return [];
     const out: Row[] = [];
     const seen = new Set<string>();
@@ -94,14 +106,35 @@ export function QuickSearch(props: {
       }
     }
     return out;
-  }, [videoId, needle, playable, lyricKeys]);
+  }, [needle, playable, lyricKeys]);
+  const rows: Row[] = videoId ? [{ kind: "youtube", videoId }] : needle ? [...localRows, ...ytRows] : [];
+
+  async function searchYoutube() {
+    if (ytBusy) return;
+    setYtBusy(true);
+    setYtError("");
+    try {
+      const results = await quickYouTubeSearch(trimmed, props.ytKey);
+      setYt({ query: trimmed, results });
+      if (results.length === 0) setYtError(`ไม่พบ “${trimmed}” ใน YouTube`);
+      else setSelected(localRows.length);
+    } catch (error) {
+      setYtError((error as Error).message);
+    } finally {
+      setYtBusy(false);
+    }
+  }
 
   useEffect(() => setSelected(0), [needle]);
 
   function choose(row: Row | undefined, now: boolean) {
     if (!row) return;
+    if (row.kind === "ytsearch") {
+      void searchYoutube();
+      return;
+    }
     if (row.kind === "youtube") {
-      onReserve({ kind: "youtube", videoId: row.videoId, title: "คลิป YouTube" });
+      onReserve({ kind: "youtube", videoId: row.videoId, title: row.title || "คลิป YouTube" });
     } else if (now) {
       if (busy) return;
       onPlay(row.song);
@@ -150,7 +183,7 @@ export function QuickSearch(props: {
           <ul id="quick-results" className="quick-results" role="listbox">
             {rows.map((row, index) => (
               <li
-                key={row.kind === "youtube" ? row.videoId : `${row.song.folder}/${row.song.id}`}
+                key={row.kind === "ytsearch" ? "ytsearch" : row.kind === "youtube" ? row.videoId : `${row.song.folder}/${row.song.id}`}
                 id={`quick-row-${index}`}
                 role="option"
                 aria-selected={index === selected}
@@ -159,12 +192,17 @@ export function QuickSearch(props: {
                 onClick={() => choose(row, false)}
               >
                 <b>{index + 1}</b>
-                {row.kind === "youtube" ? (
+                {row.kind === "ytsearch" ? (
+                  <span className="quick-ytsearch">
+                    <strong>{ytBusy ? "กำลังค้น YouTube…" : `ค้น “${trimmed}” ใน YouTube`}</strong>
+                    <small>{ytError || "กด Enter เพื่อค้น"}</small>
+                  </span>
+                ) : row.kind === "youtube" ? (
                   <>
-                    <CoverArt source={{ kind: "youtube", videoId: row.videoId, title: "YouTube" }} size={44} />
+                    <CoverArt source={{ kind: "youtube", videoId: row.videoId, title: row.title ?? "YouTube" }} size={44} />
                     <span>
-                      <strong>คลิป YouTube</strong>
-                      <small>{row.videoId}</small>
+                      <strong>{row.title || "คลิป YouTube"}</strong>
+                      <small>YouTube{row.channel ? ` · ${row.channel}` : ""}</small>
                     </span>
                   </>
                 ) : (
@@ -186,7 +224,7 @@ export function QuickSearch(props: {
             ))}
           </ul>
         ) : (
-          <p className="quick-empty">{needle ? `ไม่พบ “${query}” ในเครื่อง` : "พิมพ์เพื่อค้นเพลงในเครื่อง หรือวางลิงก์ YouTube"}</p>
+          <p className="quick-empty">{needle ? `ไม่พบ “${query}” ในเครื่อง` : "พิมพ์เพื่อค้นเพลงในเครื่อง ใน YouTube หรือวางลิงก์ YouTube"}</p>
         )}
         <p className="quick-hint">
           <kbd>↑</kbd> <kbd>↓</kbd> เลือก · <kbd>Enter</kbd> จอง · <kbd>Shift</kbd>+<kbd>Enter</kbd> เล่นทันที ·{" "}

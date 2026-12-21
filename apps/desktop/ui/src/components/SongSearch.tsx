@@ -12,7 +12,7 @@ import { youtubeId } from "../youtube";
 import { CoverArt, type CoverSource } from "./CoverArt";
 import { Icon } from "./Icon";
 
-type YtResult = { videoId: string; title: string; channel: string };
+export type YtResult = { videoId: string; title: string; channel: string };
 type YtCache = { at: number; results: YtResult[] };
 type YtState = "idle" | "pending" | "results" | "empty" | "error" | "quota" | "nokey" | "link";
 type YtError = Error & { reason?: string; status?: number };
@@ -117,6 +117,30 @@ async function searchYouTube(query: string, key: string): Promise<YtResult[]> {
     title: decode(item.snippet.title),
     channel: decode(item.snippet.channelTitle),
   }));
+}
+
+/**
+ * One YouTube search for the stage's quick search, with the same cache, daily
+ * count and quota guard as the side panel. Throws a Thai message on failure.
+ */
+export async function quickYouTubeSearch(query: string, key: string): Promise<YtResult[]> {
+  const cached = ytCache.get(query);
+  if (cached && Date.now() - cached.at < YT_TTL_MS) return cached.results;
+  if (!key.trim()) throw new Error("ยังไม่ได้ใส่ YouTube API key ในตั้งค่า");
+  if (isQuotaBlocked()) throw new Error("โควตาค้น YouTube วันนี้หมดแล้ว วางลิงก์แทนได้");
+  incrementSearchCount();
+  try {
+    const found = await searchYouTube(query, key.trim());
+    ytCache.set(query, { at: Date.now(), results: found });
+    return found;
+  } catch (error) {
+    const apiError = error as YtError;
+    if (isQuotaError({ error: { errors: [{ reason: apiError.reason }] } }, apiError.status ?? 0)) {
+      markQuotaBlocked();
+      throw new Error("โควตาค้น YouTube วันนี้หมดแล้ว วางลิงก์แทนได้");
+    }
+    throw new Error("ค้น YouTube ไม่สำเร็จ ลองใหม่อีกครั้ง");
+  }
 }
 
 type SongSearchProps = {
