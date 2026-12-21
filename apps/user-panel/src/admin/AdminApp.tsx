@@ -207,7 +207,7 @@ export function AdminApp({ code, token: hashToken }: { code: string; token: stri
 
       {token && snapshot ? (
         <section className="panel">
-          <p className="panel-label">กำลังเล่น</p>
+          <h2 className="panel-label">กำลังเล่น</h2>
           {snapshot.now_playing ? (
             <div className="admin-now">
               <div className="queue-meta">
@@ -236,7 +236,7 @@ export function AdminApp({ code, token: hashToken }: { code: string; token: stri
       {token && snapshot ? (
         <section className="panel">
           <div className="panel-head">
-            <p className="panel-label">คิวถัดไป</p>
+            <h2 className="panel-label">คิวถัดไป</h2>
             <span className="queue-count">{snapshot.queue.length} เพลง</span>
           </div>
           {snapshot.queue.length === 0 ? (
@@ -267,7 +267,7 @@ export function AdminApp({ code, token: hashToken }: { code: string; token: stri
       ) : null}
 
       <footer className="app-footer">
-        <span>อัปเดตอัตโนมัติทุก 3 วินาที</span>
+        <span>คิวอัปเดตเองทุกไม่กี่วินาที</span>
       </footer>
     </div>
   )

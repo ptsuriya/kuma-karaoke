@@ -273,8 +273,9 @@ export function Stage(props: {
             {playingItem && <CoverArt source={coverFor(playingItem)} size={56} />}
             <span className="np-text">
               <strong>{playing.title}</strong>
-              <small>
-                {playing.artist} · คีย์ {playing.key}
+              <small className="np-meta">
+                <span>{playing.artist}</span>
+                <span className="np-key">คีย์ {playing.key}</span>
               </small>
             </span>
             <Singer name={playingItem?.singerName} />

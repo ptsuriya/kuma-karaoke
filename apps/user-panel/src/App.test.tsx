@@ -83,7 +83,7 @@ describe('App', () => {
 
     render(<App />)
 
-    expect(await screen.findByText('คิวเพลง')).toBeInTheDocument()
+    expect(await screen.findByText('ขอเพลง', { selector: 'h1' })).toBeInTheDocument()
     expect(await screen.findByText('ที่รัก')).toBeInTheDocument()
     expect(screen.getByText('เพลงยูทูบ')).toBeInTheDocument()
     expect(screen.getByText('รหัสห้อง: ROOM1')).toBeInTheDocument()
@@ -133,7 +133,7 @@ describe('App', () => {
     fireEvent.click(plus)
     expect(screen.getByText('+2')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'ส่งคำขอ' }))
+    fireEvent.click(screen.getByRole('button', { name: 'ขอเพลงนี้' }))
 
     await waitFor(() => {
       expect(calls.some((c) => c.url.includes('/requests') && c.init?.method === 'POST')).toBe(true)
@@ -176,7 +176,7 @@ describe('App', () => {
     expect(screen.queryByRole('button', { name: 'เพิ่มคีย์' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'ลดคีย์' })).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'ส่งคำขอ' }))
+    fireEvent.click(screen.getByRole('button', { name: 'ขอเพลงนี้' }))
 
     await waitFor(() => {
       expect(calls.some((c) => c.url.includes('/requests') && c.init?.method === 'POST')).toBe(true)
@@ -228,7 +228,7 @@ describe('App', () => {
       target: { value: 'Song' },
     })
     fireEvent.click(await screen.findByRole('button', { name: /Song A/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'ส่งคำขอ' }))
+    fireEvent.click(screen.getByRole('button', { name: 'ขอเพลงนี้' }))
 
     expect(await screen.findByText('ส่งไม่สำเร็จ กดลองใหม่ได้ (จะไม่ส่งซ้ำ)')).toBeInTheDocument()
     const retry = screen.getByRole('button', { name: 'ลองส่งอีกครั้ง' })
@@ -247,7 +247,7 @@ describe('App', () => {
     fireEvent.change(await screen.findByPlaceholderText('เช่น โบว์'), { target: { value: 'โบว์' } })
     fireEvent.change(screen.getByPlaceholderText('พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์'), { target: { value: 'Song' } })
     fireEvent.click(await screen.findByRole('button', { name: /Song A/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'ส่งคำขอ' }))
+    fireEvent.click(screen.getByRole('button', { name: 'ขอเพลงนี้' }))
 
     await waitFor(() => expect(calls.some((c) => c.init?.method === 'POST')).toBe(true))
     const post = calls.find((c) => c.url.endsWith('/requests') && c.init?.method === 'POST')
@@ -272,7 +272,7 @@ describe('App', () => {
     fireEvent.change(await screen.findByPlaceholderText('เช่น โบว์'), { target: { value: 'โบว์' } })
     fireEvent.change(screen.getByPlaceholderText('พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์'), { target: { value: 'Song' } })
     fireEvent.click(await screen.findByRole('button', { name: /Song A/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'ส่งคำขอ' }))
+    fireEvent.click(screen.getByRole('button', { name: 'ขอเพลงนี้' }))
 
     expect(await screen.findByText('คุณขอเพลงค้างไว้ครบ 3 เพลงแล้ว รอให้เพลงของคุณได้ร้องก่อนนะ')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'ลองส่งอีกครั้ง' })).not.toBeInTheDocument()
@@ -320,7 +320,7 @@ describe('App', () => {
     // The list closes and the pick sits in the search box until cleared.
     expect(screen.queryByRole('button', { name: /Tom & Jerry's song/ })).not.toBeInTheDocument()
     expect(screen.getByDisplayValue("Tom & Jerry's song")).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'ส่งคำขอ' }))
+    fireEvent.click(screen.getByRole('button', { name: 'ขอเพลงนี้' }))
 
     await waitFor(() => expect(calls.some((c) => c.url.endsWith('/requests') && c.init?.method === 'POST')).toBe(true))
     const post = calls.find((c) => c.url.endsWith('/requests') && c.init?.method === 'POST')
@@ -341,7 +341,7 @@ describe('App', () => {
     vi.stubGlobal('fetch', fn)
     render(<App />)
 
-    expect(await screen.findByText('เพลงถัดไปเป็นของคุณ')).toBeInTheDocument()
+    expect(await screen.findByText('เพลงถัดไปเป็นของคุณ เตรียมตัวได้เลย')).toBeInTheDocument()
   })
 
   it('asks for the admin PIN when the admin link has no token', async () => {

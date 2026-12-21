@@ -50,11 +50,14 @@ function CoverArtImpl({ source, size = 44 }: { source: CoverSource; size?: numbe
   }
 
   const seed = source.kind === "midi" ? source.seed : source.videoId;
-  const hue = fnv1a(seed) % 360;
+  const hash = fnv1a(seed);
+  const hue = hash % 360;
+  // A little lightness spread, so a list of covers is not one flat pastel.
+  const light = 74 + ((hash >>> 9) % 11);
   return (
     <span
       className={`cover ${source.kind === "youtube" ? "cover-yt-fallback" : "cover-midi"}`}
-      style={{ ...style, "--cover-hue": hue } as React.CSSProperties}
+      style={{ ...style, "--cover-hue": hue, "--cover-light": `${light}%` } as React.CSSProperties}
       aria-hidden="true"
     >
       {firstGrapheme(source.title)}

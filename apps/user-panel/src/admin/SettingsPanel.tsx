@@ -102,7 +102,7 @@ export function SettingsPanel({
   if (!settings) {
     return (
       <section className="panel">
-        <p className="panel-label">ปรับค่าเครื่อง</p>
+        <h2 className="panel-label">ปรับค่าเครื่อง</h2>
         <div className="empty-state">รอเครื่องคาราโอเกะส่งค่าปัจจุบันมา (ต้องใช้แอป KUMA รุ่นใหม่)</div>
       </section>
     )
@@ -114,7 +114,7 @@ export function SettingsPanel({
   return (
     <section className="panel settings-panel">
       <div className="panel-head">
-        <p className="panel-label">ปรับค่าเครื่อง</p>
+        <h2 className="panel-label">ปรับค่าเครื่อง</h2>
         <span className="queue-count">
           {source === 'midi' ? 'กำลังเล่น MIDI' : source === 'youtube' ? 'กำลังเล่น YouTube' : 'ยังไม่ได้เล่น'}
         </span>

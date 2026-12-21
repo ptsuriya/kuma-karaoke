@@ -86,7 +86,7 @@ function NowPlaying({ item }: { item: QueueItem | null }) {
   if (!item) {
     return (
       <section className="panel now-playing">
-        <p className="panel-label">กำลังเล่น</p>
+        <h2 className="panel-label">กำลังเล่น</h2>
         <div className="empty-state">ยังไม่มีเพลงที่กำลังเล่น</div>
       </section>
     )
@@ -94,7 +94,7 @@ function NowPlaying({ item }: { item: QueueItem | null }) {
 
   return (
     <section className="panel now-playing">
-      <p className="panel-label">กำลังเล่น</p>
+      <h2 className="panel-label">กำลังเล่น</h2>
       <div className="now-playing-card">
         <CoverArt item={item} />
         <div className="queue-meta">
@@ -162,7 +162,9 @@ function RequestRow({
         <div className="queue-title">{req.title}</div>
         {req.artist ? <div className="queue-artist">{req.artist}</div> : null}
         {!playing && position ? (
-          <div className="queue-position">{position === 1 ? 'เพลงถัดไปเป็นของคุณ' : `คิวที่ ${position} (อีก ${position - 1} เพลง)`}</div>
+          <div className="queue-position" aria-live="polite">
+            {position === 1 ? 'เพลงถัดไปเป็นของคุณ เตรียมตัวได้เลย' : `คิวที่ ${position} (อีก ${position - 1} เพลง)`}
+          </div>
         ) : null}
         {playing ? (
           <div className="admin-actions" aria-label="ควบคุมเพลงของฉัน">
@@ -184,6 +186,7 @@ function RequestRow({
         ) : null}
       </div>
       <span className={`status-pill status-${status.toLowerCase()}`}>{statusLabel(status)}</span>
+      {req.status === 'Failed' ? <span className="status-hint">ลองขอเพลงอื่น หรือขอเวอร์ชันอื่นของเพลงนี้</span> : null}
       {!playing && CANCELLABLE.has(req.status) ? (
         <button type="button" className="btn-secondary" disabled={busy} onClick={onCancel}>
           ยกเลิก
@@ -345,7 +348,7 @@ export function RequestSection({
       setQuery('')
       setResults([])
       setPitchAdj(0)
-      setNotice('ส่งคำขอแล้ว')
+      setNotice('ขอเพลงแล้ว')
       await onSubmitted()
     } catch (err) {
       if (err instanceof ApiError && err.status === 429 && err.serverMessage) {
@@ -397,7 +400,7 @@ export function RequestSection({
 
   return (
     <section className="panel">
-      <p className="panel-label">ขอเพลง</p>
+      <h2 className="panel-label">ขอเพลง</h2>
 
       <label className="field">
         <span className="field-label">ชื่อผู้ร้อง</span>
@@ -556,7 +559,7 @@ export function RequestSection({
 
       <div className="actions">
         <button type="button" className="btn-primary" onClick={() => void onSubmit()} disabled={!canSubmit}>
-          {submitting ? 'กำลังส่ง...' : 'ส่งคำขอ'}
+          {submitting ? 'กำลังขอเพลง...' : 'ขอเพลงนี้'}
         </button>
         {pendingAttempt && !submitting ? (
           <button type="button" className="btn-secondary" onClick={() => void onRetry()}>
@@ -566,6 +569,15 @@ export function RequestSection({
       </div>
     </section>
   )
+}
+
+/** A short buzz when one of this phone's songs becomes next. */
+function useNextBuzz(isNext: boolean) {
+  const was = useRef(isNext)
+  useEffect(() => {
+    if (isNext && !was.current) navigator.vibrate?.(80)
+    was.current = isNext
+  }, [isNext])
 }
 
 function positionOf(queue: QueueItem[], requestId: string): number | null {
@@ -613,11 +625,12 @@ function MyRequestsPanel({
   }
 
   const requests = mine?.requests ?? []
+  useNextBuzz(requests.some((req) => positionOf(queue, req.id) === 1))
   const left = mine ? Math.max(0, mine.limit - mine.waiting) : null
   return (
     <section className="panel">
       <div className="panel-head">
-        <p className="panel-label">เพลงของฉัน</p>
+        <h2 className="panel-label">เพลงของฉัน</h2>
         {left !== null ? (
           <span className="queue-count">{left > 0 ? `ขอได้อีก ${left} เพลง` : 'รอเพลงของคุณก่อน'}</span>
         ) : null}
@@ -659,7 +672,7 @@ function JoinCodeForm() {
 
   return (
     <section className="panel">
-      <p className="panel-label">เข้าห้อง</p>
+      <h2 className="panel-label">เข้าห้อง</h2>
       <form
         onSubmit={(e) => {
           e.preventDefault()
@@ -711,7 +724,7 @@ function App() {
     <div className="app">
       <header className="app-header">
         <p className="brand">KUMA Karaoke</p>
-        <h1>คิวเพลง</h1>
+        <h1>ขอเพลง</h1>
         {code ? <p className="session-code">รหัสห้อง: {code}</p> : null}
       </header>
 
@@ -739,7 +752,7 @@ function App() {
           <NowPlaying item={snapshot.now_playing} />
           <section className="panel">
             <div className="panel-head">
-              <p className="panel-label">คิวถัดไป</p>
+              <h2 className="panel-label">คิวถัดไป</h2>
               <span className="queue-count">{snapshot.queue.length} เพลง</span>
             </div>
             {snapshot.queue.length === 0 ? (
@@ -756,7 +769,7 @@ function App() {
       ) : null}
 
       <footer className="app-footer">
-        <span>อัปเดตอัตโนมัติทุก 3 วินาที</span>
+        <span>คิวอัปเดตเองทุกไม่กี่วินาที</span>
       </footer>
     </div>
   )
