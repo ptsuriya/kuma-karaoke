@@ -531,6 +531,41 @@ function MyRequestsPanel({
   )
 }
 
+/** No room code in the link: let the guest type the code shown on the TV. */
+function JoinCodeForm() {
+  const [value, setValue] = useState('')
+  const trimmed = value.trim().toUpperCase()
+
+  return (
+    <section className="panel">
+      <p className="panel-label">เข้าห้อง</p>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (trimmed) window.location.hash = `#/j/${encodeURIComponent(trimmed)}`
+        }}
+      >
+        <label className="field">
+          <span className="field-label">สแกน QR Code บนจอ หรือพิมพ์รหัสห้อง</span>
+          <input
+            className="input"
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            placeholder="เช่น N9H2LT"
+            autoComplete="off"
+            autoCapitalize="characters"
+            spellCheck={false}
+            maxLength={12}
+          />
+        </label>
+        <button type="submit" className="btn-primary" disabled={!trimmed}>
+          เข้าห้อง
+        </button>
+      </form>
+    </section>
+  )
+}
+
 function App() {
   const [code, setCode] = useState<string | null>(() => currentJoinCode())
   const [admin, setAdmin] = useState<AdminRoute | null>(() => parseAdminHash(window.location.hash))
@@ -561,11 +596,7 @@ function App() {
 
       {offline ? <div className="offline-banner" role="status">ออฟไลน์ - กำลังเชื่อมต่อใหม่...</div> : null}
 
-      {!code ? (
-        <section className="panel">
-          <div className="empty-state">ไม่พบรหัสห้อง กรุณาสแกน QR Code อีกครั้ง</div>
-        </section>
-      ) : null}
+      {!code ? <JoinCodeForm /> : null}
 
       {code ? <RequestSection code={code} guestId={guestId} onSubmitted={refresh} /> : null}
       {code ? <MyRequestsPanel code={code} guestId={guestId} mine={mine} refresh={refresh} /> : null}

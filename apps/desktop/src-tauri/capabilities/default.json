@@ -37,6 +37,8 @@
       "allow": [
         { "url": "http://mhee-dev.rbru.ac.th/*" },
         { "url": "https://*.trycloudflare.com/*" },
+        { "url": "https://karaoke.kumadesign.dev/*" },
+        { "url": "https://queue-production-db7470e8.up.railway.app/*" },
         { "url": "http://localhost:8000/*" }
       ]
     }

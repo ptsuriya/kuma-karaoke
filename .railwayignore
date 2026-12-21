@@ -1,0 +1,27 @@
+# Only the song-queue backend and the guest SPA go to Railway (see railway.json).
+# Never upload songs, SoundFonts, AI models or local env files.
+crates/
+docs/
+prototypes/
+scripts/
+supabase/
+apps/desktop/
+apps/admin-panel/
+apps/remote-web/
+.claude/
+.github/
+**/node_modules/
+**/vendor/
+target/
+apps/backend-laravel/tests/
+apps/backend-laravel/storage/logs/
+apps/backend-laravel/public/guest/
+.env
+.env.*
+**/.env
+**/.env.*
+*.zip
+*.sf2
+*.SF2
+*.mid
+*.onnx

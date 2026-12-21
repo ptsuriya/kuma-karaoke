@@ -44,9 +44,15 @@ export async function fetchLibrary(
   )
   if (!res.ok) throw new Error(`library ${res.status}`)
   const data: unknown = await res.json()
-  if (!Array.isArray(data)) throw new Error('invalid library')
+  // The backend answers { items: [...] }; a bare array is accepted too.
+  const list = Array.isArray(data)
+    ? data
+    : Array.isArray((data as { items?: unknown } | null)?.items)
+      ? (data as { items: unknown[] }).items
+      : null
+  if (list === null) throw new Error('invalid library')
   const items: LibraryItem[] = []
-  for (const entry of data) {
+  for (const entry of list) {
     const parsed = parseLibraryItem(entry)
     if (parsed) items.push(parsed)
   }

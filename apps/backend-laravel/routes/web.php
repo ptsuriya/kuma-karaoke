@@ -11,5 +11,7 @@ Route::get('/', function () {
 // catch-all only covers client-side routes (e.g. /guest/admin) so a
 // refresh or direct link doesn't 404 before React Router sees the path.
 Route::get('/guest/{any?}', function () {
-    return response()->file(public_path('guest/index.html'));
+    // no-cache: phones must pick up a new build at once; the hashed
+    // assets it points to are still cached as usual.
+    return response()->file(public_path('guest/index.html'), ['Cache-Control' => 'no-cache']);
 })->where('any', '.*');

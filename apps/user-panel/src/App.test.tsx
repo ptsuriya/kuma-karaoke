@@ -43,7 +43,7 @@ function makeFetchMock(overrides?: {
       })
     }
     if (url.includes('/library')) {
-      return jsonResponse(overrides?.library ?? [])
+      return jsonResponse({ items: overrides?.library ?? [] })
     }
     if (url.includes('/guests/')) {
       return jsonResponse(
@@ -85,11 +85,14 @@ describe('App', () => {
     expect(screen.getByText('กำลังเล่น')).toBeInTheDocument()
   })
 
-  it('shows missing-code message for invalid route', async () => {
+  it('asks for the room code when the link has none, and joins with it', async () => {
     window.location.hash = '#/bad'
     vi.stubGlobal('fetch', vi.fn())
     render(<App />)
-    expect(await screen.findByText('ไม่พบรหัสห้อง กรุณาสแกน QR Code อีกครั้ง')).toBeInTheDocument()
+    const input = await screen.findByPlaceholderText('เช่น N9H2LT')
+    fireEvent.change(input, { target: { value: ' ab12cd ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'เข้าห้อง' }))
+    expect(window.location.hash).toBe('#/j/AB12CD')
   })
 
   it('shows pitch control for MIDI pick and submits with idempotency key', async () => {
