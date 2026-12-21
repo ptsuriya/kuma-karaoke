@@ -5,7 +5,9 @@ import { youtubeId } from "../youtube";
 import { CoverArt } from "./CoverArt";
 import { normalize, quickYouTubeSearch, type YtResult } from "./SongSearch";
 
-const MAX_ROWS = 7;
+/** Few rows, so the box stays above the lyrics on the stage. */
+const MAX_ROWS = 4;
+const MAX_CLIPS = 5;
 /** Closes by itself when nobody types for this long. */
 const IDLE_CLOSE_MS = 45_000;
 
@@ -81,7 +83,7 @@ export function QuickSearch(props: {
   const trimmed = query.trim();
   const ytRows: Row[] =
     yt && yt.query === trimmed
-      ? yt.results.map((clip) => ({ kind: "youtube", videoId: clip.videoId, title: clip.title, channel: clip.channel }))
+      ? yt.results.slice(0, MAX_CLIPS).map((clip) => ({ kind: "youtube", videoId: clip.videoId, title: clip.title, channel: clip.channel }))
       : Array.from(trimmed).length >= 2 && props.ytKey.trim()
         ? [{ kind: "ytsearch" }]
         : [];
@@ -199,7 +201,7 @@ export function QuickSearch(props: {
                   </span>
                 ) : row.kind === "youtube" ? (
                   <>
-                    <CoverArt source={{ kind: "youtube", videoId: row.videoId, title: row.title ?? "YouTube" }} size={44} />
+                    <CoverArt source={{ kind: "youtube", videoId: row.videoId, title: row.title ?? "YouTube" }} size={32} />
                     <span>
                       <strong>{row.title || "คลิป YouTube"}</strong>
                       <small>YouTube{row.channel ? ` · ${row.channel}` : ""}</small>
@@ -209,7 +211,7 @@ export function QuickSearch(props: {
                   <>
                     <CoverArt
                       source={{ kind: "midi", seed: `${row.song.folder}/${row.song.id}`, title: row.song.title }}
-                      size={44}
+                      size={32}
                     />
                     <span>
                       <strong>{row.song.title}</strong>

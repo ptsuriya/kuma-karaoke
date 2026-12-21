@@ -1055,3 +1055,13 @@ kbd {
 .set-card input { min-width: 0; width: 100%; }
 .set-note { overflow-wrap: anywhere; }
 .quick-ytsearch { display: grid; grid-column: span 2; }
+
+/* Compact quick search: it must not cover the lyrics. */
+.quick { width: min(900px, calc(100% - 32px)); }
+.quick-main { gap: 6px; padding: 10px; border-radius: 22px; }
+.quick-field { min-height: 48px; font-size: clamp(18px, 1.8vw, 24px); }
+.quick-results { gap: 2px; }
+.quick-results li { grid-template-columns: 22px 32px minmax(0, 1fr); gap: 10px; min-height: 44px; padding: 3px 10px; border-radius: 12px; }
+.quick-results strong { font-size: clamp(15px, 1.3vw, 18px); }
+.quick-results small { font-size: 12px; }
+.quick-hint { font-size: 12px; }
