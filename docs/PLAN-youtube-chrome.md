@@ -1,6 +1,6 @@
 # Plan: play YouTube through Chrome on the Mac (key, EQ, vocal cut)
 
-Status: plan, not started. Target: in use for the 25 Dec 2026 event.
+Status: built (phases 0–4) and checked end to end on the Mac: the app starts Chrome, injects the embed scripts, and a +2 key reaches the clip. Phase 5 (rehearsal on the TV and speakers) is in docs/RUNBOOK-event.md. Target: in use for the 25 Dec 2026 event.
 
 ## Why
 
