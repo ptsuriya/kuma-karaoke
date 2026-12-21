@@ -193,6 +193,11 @@ function RequestRow({
   )
 }
 
+function pickedLabel(picked: Picked): string {
+  if (picked.kind === 'midi') return picked.song.artist ? `${picked.song.title} - ${picked.song.artist}` : picked.song.title
+  return picked.title || `YouTube ${picked.videoId}`
+}
+
 function RequestSection({
   code,
   guestId,
@@ -390,9 +395,11 @@ function RequestSection({
 
       <label className="field">
         <span className="field-label">ค้นหาเพลง หรือวางลิงก์ YouTube</span>
+        <div className="search-box">
         <input
           className="input"
-          value={query}
+          value={picked ? pickedLabel(picked) : query}
+          readOnly={!!picked}
           onChange={(e) => {
             setQuery(e.target.value)
             setPicked(null)
@@ -404,9 +411,27 @@ function RequestSection({
           placeholder="พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์"
           autoComplete="off"
         />
+        {query || picked ? (
+          <button
+            type="button"
+            className="search-clear"
+            aria-label="ล้างการค้นหา"
+            onClick={() => {
+              setQuery('')
+              setPicked(null)
+              setResults([])
+              setYtResults(null)
+              setYtError(null)
+              setError(null)
+            }}
+          >
+            ×
+          </button>
+        ) : null}
+        </div>
       </label>
 
-      {youtubeFromQuery ? (
+      {youtubeFromQuery && !picked ? (
         <div className="pick-box">
           <div className="pick-info">
             <span className="tag tag-youtube">YouTube</span>
@@ -418,7 +443,7 @@ function RequestSection({
         </div>
       ) : null}
 
-      {!youtubeFromQuery && query.trim() && results.length > 0 ? (
+      {!youtubeFromQuery && !picked && query.trim() && results.length > 0 ? (
         <ul className="search-results">
           {results.map((song) => (
             <li key={song.song_id}>
@@ -431,7 +456,7 @@ function RequestSection({
         </ul>
       ) : null}
 
-      {!youtubeFromQuery && searching ? <div className="muted">กำลังค้นหา...</div> : null}
+      {!youtubeFromQuery && !picked && searching ? <div className="muted">กำลังค้นหา...</div> : null}
 
       {!youtubeFromQuery && query.trim().length >= 2 && !picked ? (
         <button type="button" className="btn-secondary yt-search-btn" disabled={ytBusy} onClick={() => void onSearchYoutube()}>

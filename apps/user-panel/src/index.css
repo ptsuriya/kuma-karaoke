@@ -778,3 +778,31 @@ h1 {
   border-radius: 6px;
   object-fit: cover;
 }
+
+.search-box {
+  position: relative;
+}
+
+.search-box .input {
+  padding-right: 44px;
+}
+
+.search-box .input[readonly] {
+  font-weight: 700;
+}
+
+.search-clear {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  width: 36px;
+  height: 36px;
+  transform: translateY(-50%);
+  border: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--fg) 14%, transparent);
+  color: var(--fg);
+  font-size: 1.3rem;
+  line-height: 1;
+  cursor: pointer;
+}

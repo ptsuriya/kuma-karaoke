@@ -317,6 +317,9 @@ describe('App', () => {
     fireEvent.change(screen.getByPlaceholderText('พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์'), { target: { value: 'ทอม' } })
     fireEvent.click(await screen.findByRole('button', { name: 'ค้น "ทอม" ใน YouTube' }))
     fireEvent.click(await screen.findByText("Tom & Jerry's song"))
+    // The list closes and the pick sits in the search box until cleared.
+    expect(screen.queryByRole('button', { name: /Tom & Jerry's song/ })).not.toBeInTheDocument()
+    expect(screen.getByDisplayValue("Tom & Jerry's song")).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'ส่งคำขอ' }))
 
     await waitFor(() => expect(calls.some((c) => c.url.endsWith('/requests') && c.init?.method === 'POST')).toBe(true))
