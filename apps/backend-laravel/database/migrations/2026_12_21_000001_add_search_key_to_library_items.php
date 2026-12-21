@@ -10,16 +10,25 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::table('library_items', function (Blueprint $table) {
-            $table->string('search_key', 1024)->nullable();
-        });
+        // A run stopped part-way may already have added the column.
+        if (! Schema::hasColumn('library_items', 'search_key')) {
+            Schema::table('library_items', function (Blueprint $table) {
+                $table->string('search_key', 1024)->nullable();
+            });
+        }
 
-        DB::table('library_items')->orderBy('id')->chunk(1000, function ($rows): void {
-            foreach ($rows as $row) {
-                DB::table('library_items')->where('id', $row->id)->update([
-                    'search_key' => SearchFold::libraryKey((string) $row->song_id, (string) $row->title, $row->artist),
-                ]);
-            }
+        // One transaction: SQLite would otherwise sync to disk once per row,
+        // which takes minutes for a 75,000-song library.
+        DB::transaction(function (): void {
+            DB::table('library_items')->whereNull('search_key')->orderBy('id')
+                ->select(['id', 'song_id', 'title', 'artist'])
+                ->chunkById(2000, function ($rows): void {
+                    foreach ($rows as $row) {
+                        DB::table('library_items')->where('id', $row->id)->update([
+                            'search_key' => SearchFold::libraryKey((string) $row->song_id, (string) $row->title, $row->artist),
+                        ]);
+                    }
+                });
         });
     }
 
