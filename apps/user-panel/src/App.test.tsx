@@ -71,6 +71,7 @@ describe('App', () => {
     window.location.hash = '#/j/ROOM1'
     localStorage.clear()
     vi.restoreAllMocks()
+    window.confirm = () => true
   })
 
   afterEach(() => {

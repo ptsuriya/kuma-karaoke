@@ -71,11 +71,11 @@ function Stepper(props: {
     <div className="setting-row">
       <span className="setting-label">{props.label}</span>
       <div className="pitch-control">
-        <button type="button" className="btn-step" disabled={props.disabled || !props.canDown} onClick={props.onDown}>
+        <button type="button" className="btn-step" disabled={props.disabled || !props.canDown} onClick={props.onDown} aria-label={`ลด${props.label}`}>
           −
         </button>
         <span className="pitch-value">{props.text}</span>
-        <button type="button" className="btn-step" disabled={props.disabled || !props.canUp} onClick={props.onUp}>
+        <button type="button" className="btn-step" disabled={props.disabled || !props.canUp} onClick={props.onUp} aria-label={`เพิ่ม${props.label}`}>
           +
         </button>
       </div>

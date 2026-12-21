@@ -1277,6 +1277,8 @@ function App() {
         tag === "TEXTAREA" ||
         tag === "SELECT" ||
         !!target?.isContentEditable;
+      // An open dialog owns the keyboard: no skipping or leaving fullscreen behind it.
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
       if (event.key === "Escape") {
         if (typing) return;
         if (tvRef.current) setTv(false);
@@ -1512,6 +1514,7 @@ function App() {
             joinCode={joinCode}
             ytKey={ytKey}
             busy={busy}
+            playing={!!video || !!currentMidi}
             onReserve={reserve}
             onPlay={(song) => play({ kind: "midi", pitch: 0, ...song })}
             onClose={closeQuick}

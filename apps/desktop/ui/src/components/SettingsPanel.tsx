@@ -65,6 +65,7 @@ export function SettingsPanel(props: {
   const [showKey, setShowKey] = useState(false);
   const [guestLimit, setGuestLimit] = useState(String(props.sync.config.guestLimit));
   const [pin, setPin] = useState("");
+  const [armNewRoom, setArmNewRoom] = useState(false);
   const adminUrl =
     props.sync.config.guestBaseUrl && props.sync.config.joinCode
       ? `${props.sync.config.guestBaseUrl.replace(/\/+$/, "")}/#/admin/${props.sync.config.joinCode}`
@@ -221,8 +222,21 @@ export function SettingsPanel(props: {
           />
         </label>
         <div className="set-row">
-          <button type="button" onClick={() => void sync.createSession()}>
-            สร้างรอบ
+          <button
+            type="button"
+            className={armNewRoom ? "is-armed" : undefined}
+            onClick={() => {
+              // A new room changes the QR and join code for every phone: ask once.
+              if (sync.hasSession && !armNewRoom) {
+                setArmNewRoom(true);
+                window.setTimeout(() => setArmNewRoom(false), 6000);
+                return;
+              }
+              setArmNewRoom(false);
+              void sync.createSession();
+            }}
+          >
+            {armNewRoom ? "กดอีกครั้ง: สร้างรอบใหม่ (QR และรหัสเดิมจะใช้ไม่ได้)" : sync.hasSession ? "สร้างรอบใหม่" : "สร้างรอบ"}
           </button>
           <button type="button" disabled={!sync.hasSession} onClick={() => void sync.uploadLibrary()}>
             อัปโหลดรายชื่อเพลง
@@ -255,7 +269,7 @@ export function SettingsPanel(props: {
             <small className="set-note">เกินแล้วมือถือจะบอกให้รอเพลงตัวเองได้ร้องก่อน แขกยกเลิกเพลงตัวเองได้</small>
           </label>
           <label>
-            PIN ผู้ดูแล (ตัวเลข 4-8 หลัก) {sync.config.adminPinSet ? "(ตั้งแล้ว)" : "(ยังไม่ได้ตั้ง)"}
+            PIN ผู้ดูแล (ตัวเลข 4–8 หลัก) {sync.config.adminPinSet ? "(ตั้งแล้ว)" : "(ยังไม่ได้ตั้ง)"}
             <span className="set-inline">
               <input
                 type="password"
@@ -292,14 +306,14 @@ export function SettingsPanel(props: {
                 ? `ผู้ดูแลสแกน QR นี้ หรือเปิด ${adminUrl} แล้วใส่ PIN เพื่อจัดคิวจากมือถือ`
                 : "สร้างรอบก่อน แล้วผู้ดูแลใส่ PIN ในหน้าผู้ดูแลบนมือถือเพื่อจัดคิว"}
             </small>
-            {adminUrl && (
-              <span className="admin-qr">
-                <QRCodeSVG value={adminUrl} size={160} marginSize={1} />
-              </span>
-            )}
           </label>
+          {adminUrl && (
+            <span className="admin-qr" aria-label="QR หน้าผู้ดูแล">
+              <QRCodeSVG value={adminUrl} size={160} marginSize={1} />
+            </span>
+          )}
         </div>
-        {sync.status && <p className="set-note">{sync.status}</p>}
+        <p className="set-note" role="status" aria-live="polite">{sync.status}</p>
       </div>
 
       <div className="set-card">

@@ -31,6 +31,8 @@ export function QuickSearch(props: {
   joinCode: string;
   ytKey: string;
   busy: boolean;
+  /** A song is playing: playing another now asks first. */
+  playing: boolean;
   onReserve: (item: QueueItem) => void;
   onPlay: (song: SongEntry) => void;
   onClose: () => void;
@@ -43,6 +45,8 @@ export function QuickSearch(props: {
   const [yt, setYt] = useState<{ query: string; results: YtResult[] } | null>(null);
   const [ytBusy, setYtBusy] = useState(false);
   const [ytError, setYtError] = useState("");
+  // Shift+Enter over a playing song must be pressed twice (it cuts the singer off).
+  const [armedNow, setArmedNow] = useState<string | null>(null);
 
   useEffect(() => {
     field.current?.focus();
@@ -143,6 +147,7 @@ export function QuickSearch(props: {
   useEffect(() => {
     setSelected(0);
     setPage(0);
+    setArmedNow(null);
   }, [needle]);
 
   function turnPage(delta: number) {
@@ -162,6 +167,11 @@ export function QuickSearch(props: {
       onReserve({ kind: "youtube", videoId: row.videoId, title: row.title || "คลิป YouTube" });
     } else if (now) {
       if (busy) return;
+      const key = `${row.song.folder}/${row.song.id}`;
+      if (props.playing && armedNow !== key) {
+        setArmedNow(key);
+        return;
+      }
       onPlay(row.song);
     } else {
       onReserve({ kind: "midi", pitch: 0, ...row.song });
@@ -265,16 +275,21 @@ export function QuickSearch(props: {
         )}
         {pages > 1 && (
           <div className="quick-pager">
-            <button type="button" disabled={shownPage === 0} onMouseDown={(event) => event.preventDefault()} onClick={() => turnPage(-1)}>
+            <button type="button" aria-label="หน้าก่อน" disabled={shownPage === 0} onMouseDown={(event) => event.preventDefault()} onClick={() => turnPage(-1)}>
               ◀
             </button>
             <span>
               หน้า {shownPage + 1}/{pages} · {allItems.length} รายการ
             </span>
-            <button type="button" disabled={shownPage >= pages - 1} onMouseDown={(event) => event.preventDefault()} onClick={() => turnPage(1)}>
+            <button type="button" aria-label="หน้าถัดไป" disabled={shownPage >= pages - 1} onMouseDown={(event) => event.preventDefault()} onClick={() => turnPage(1)}>
               ▶
             </button>
           </div>
+        )}
+        {armedNow && (
+          <p className="quick-warn" role="alert">
+            มีเพลงกำลังเล่นอยู่ กด Shift+Enter อีกครั้งเพื่อตัดเพลงนั้นแล้วเล่นเพลงนี้ทันที (Enter = จองต่อคิว)
+          </p>
         )}
         <p className="quick-hint">
           <kbd>↑</kbd> <kbd>↓</kbd> เลือก (เลยแถวสุดท้าย = หน้าถัดไป) · <kbd>PgDn</kbd> <kbd>PgUp</kbd> เปลี่ยนหน้า · <kbd>Enter</kbd> จอง · <kbd>Shift</kbd>+<kbd>Enter</kbd> เล่นทันที ·{" "}

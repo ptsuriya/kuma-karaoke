@@ -55,6 +55,16 @@ function pacificDate() {
   }).format(new Date());
 }
 
+/** When YouTube's daily quota resets (midnight Pacific), as a local HH:MM. */
+function quotaResetTime(): string {
+  const now = new Date();
+  const pacific = new Date(now.toLocaleString("en-US", { timeZone: "America/Los_Angeles" }));
+  const offsetMs = now.getTime() - pacific.getTime();
+  const nextMidnight = new Date(pacific);
+  nextMidnight.setHours(24, 0, 0, 0);
+  return new Date(nextMidnight.getTime() + offsetMs).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" });
+}
+
 function searchCount() {
   const value = Number.parseInt(localStorage.getItem(`ytSearches:${pacificDate()}`) ?? "0", 10);
   return Number.isFinite(value) ? value : 0;
@@ -365,7 +375,7 @@ function YouTubeStatusBar(props: {
       <span className="yt-status-copy">
         {text}
         {state === "quota" && (
-          <small>เพลงในเครื่องยังค้นได้ตามปกติ · โควต้าจะกลับมาราว 15:00 น.</small>
+          <small>เพลงในเครื่องยังค้นได้ตามปกติ · โควต้าจะกลับมาราว {quotaResetTime()} น.</small>
         )}
       </span>
       {countLabel && (
@@ -811,12 +821,20 @@ function SongSearchImpl(props: SongSearchProps) {
       )}
 
       {pendingPlay && (
-        <div className="confirm-overlay">
-          <div className="confirm-box">
-            <p>หยุดเพลงที่กำลังร้อง แล้วเล่นเพลงนี้ทันที?</p>
+        <div
+          className="confirm-overlay"
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.stopPropagation();
+              setPendingPlay(null);
+            }
+          }}
+        >
+          <div className="confirm-box" role="dialog" aria-modal="true" aria-labelledby="play-now-title">
+            <p id="play-now-title">หยุดเพลงที่กำลังร้อง แล้วเล่นเพลงนี้ทันที?</p>
             <p className="hint">ถ้าแค่ต้องการต่อคิว ให้กด “จอง”</p>
             <div className="confirm-actions">
-              <button type="button" onClick={() => setPendingPlay(null)}>ยกเลิก</button>
+              <button type="button" autoFocus onClick={() => setPendingPlay(null)}>ยกเลิก</button>
               <button
                 type="button"
                 className="primary"

@@ -191,6 +191,40 @@ export function QueuePanel(props: {
     return undefined;
   }
 
+  // The last removed song, for one-click undo (a mis-click must not lose a guest's request).
+  const [removed, setRemoved] = useState<{ item: QueueItem; index: number } | null>(null);
+  useEffect(() => {
+    if (!removed) return;
+    const timer = window.setTimeout(() => setRemoved(null), 8000);
+    return () => window.clearTimeout(timer);
+  }, [removed]);
+
+  function removeAt(index: number) {
+    const item = queue[index];
+    if (!item) return;
+    setRemoved({ item, index });
+    updateQueue((items) => items.filter((_, i) => i !== index));
+  }
+
+  function undoRemove() {
+    if (!removed) return;
+    const { item, index } = removed;
+    setRemoved(null);
+    updateQueue((items) => [...items.slice(0, index), item, ...items.slice(index)]);
+  }
+
+  /** Alt+↑ / Alt+↓ on a focused row moves it one place (keyboard reorder). */
+  function moveBy(index: number, delta: number) {
+    const target = index + delta;
+    if (target < 0 || target >= queue.length) return;
+    updateQueue((items) => {
+      const next = items.slice();
+      const [item] = next.splice(index, 1);
+      next.splice(target, 0, item);
+      return next;
+    });
+  }
+
   function moveToTop(index: number) {
     updateQueue((items) => {
       if (index <= 0 || index >= items.length) return items;
@@ -209,6 +243,14 @@ export function QueuePanel(props: {
         </h2>
         {transitionStatus && <span className="queue-transition">{transitionStatus}</span>}
       </header>
+      {removed && (
+        <p className="queue-undo" role="status">
+          ลบ “{label(removed.item)}” แล้ว
+          <button type="button" onClick={undoRemove}>
+            เลิกทำ
+          </button>
+        </p>
+      )}
       {queue.length === 0 ? (
         <p className="queue-empty">ยังไม่มีเพลงในคิว · กด “จอง” ที่เพลงด้านล่าง</p>
       ) : (
@@ -221,7 +263,13 @@ export function QueuePanel(props: {
               key={`${item.requestId ?? ""}${index}`}
               className={`q-item${index === 0 ? " is-next" : ""}${drag?.from === index ? " is-lifted" : ""}`}
               style={rowStyle(index)}
-              title="ลากเพื่อเลื่อนลำดับ"
+              title="ลากเพื่อเลื่อนลำดับ · หรือเลือกแล้วกด Alt+↑ / Alt+↓"
+              tabIndex={0}
+              onKeyDown={(event) => {
+                if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+                event.preventDefault();
+                moveBy(index, event.key === "ArrowUp" ? -1 : 1);
+              }}
               onPointerDown={(event) => onPointerDown(event, index)}
               onPointerMove={onPointerMove}
               onPointerUp={onPointerUp}
@@ -270,7 +318,7 @@ export function QueuePanel(props: {
                   className="q-remove"
                   aria-label={`ลบ ${label(item)}`}
                   title="ลบออกจากคิว"
-                  onClick={() => updateQueue((items) => items.filter((_, i) => i !== index))}
+                  onClick={() => removeAt(index)}
                 >
                   <Icon name="close" size={16} />
                 </button>

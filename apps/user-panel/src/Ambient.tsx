@@ -1,5 +1,5 @@
 import type { ThemeColors } from './types'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
 // The moving "aquarium" behind the page: bubbles rise and sway, music notes
 // swim across. Only transform/opacity animate, it ignores the pointer, and
@@ -113,4 +113,25 @@ export function applyHostColors(colours: ThemeColors | undefined): void {
   root.style.setProperty('--th-bg', colours.bg ?? '#fdf6ec')
   root.style.setProperty('--th-ink', colours.ink ?? '#2a1418')
   root.dataset.synced = '1'
+}
+
+const MOTION_KEY = 'kuma-guest-motion'
+
+/** Lets a guest stop the background animation (WCAG 2.2.2), remembered on this phone. */
+export function MotionToggle() {
+  const [still, setStill] = useState(() => localStorage.getItem(MOTION_KEY) === 'off')
+  useEffect(() => {
+    document.documentElement.dataset.motion = still ? 'off' : 'on'
+    localStorage.setItem(MOTION_KEY, still ? 'off' : 'on')
+  }, [still])
+  return (
+    <button
+      type="button"
+      className="theme-toggle motion-toggle"
+      aria-pressed={still}
+      onClick={() => setStill((value) => !value)}
+    >
+      {still ? '▶ เปิดภาพเคลื่อนไหว' : '❚❚ หยุดภาพเคลื่อนไหว'}
+    </button>
+  )
 }

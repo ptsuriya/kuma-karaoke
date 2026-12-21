@@ -32,7 +32,7 @@ function KeyControl(props: {
       </button>
       <span className="tp-key-value" aria-live="polite">
         <b>{pitch === null ? "–" : value > 0 ? `+${value}` : value}</b>
-        {keyName && <small>{keyName}</small>}
+        {off && note ? <small className="tp-off-note">{note}</small> : keyName && <small>{keyName}</small>}
       </span>
       <button
         type="button"

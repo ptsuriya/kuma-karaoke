@@ -108,6 +108,8 @@ input::placeholder { color: var(--faint); }
 input:focus { outline: none; box-shadow: 0 0 0 3px var(--gold); }
 :focus-visible { outline: 2px solid var(--amber-deep); outline-offset: 3px; }
 input:focus-visible { outline: none; }
+/* Range sliders show focus too (their own rule clears the box shadow). */
+input[type="range"]:focus-visible { outline: 3px solid var(--amber-deep); outline-offset: 3px; }
 label { display: grid; gap: 6px; color: var(--clay); font-size: 14px; font-weight: 600; }
 .hint { color: var(--clay); font-size: 14px; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
@@ -1133,3 +1135,10 @@ input:focus, select:focus, textarea:focus { box-shadow: 0 0 0 3px var(--gold), 0
 .idle-banner, .paused-badge { border-radius: var(--r-sticker); }
 .np-meta { display: inline-flex; align-items: center; gap: 8px; }
 .np-key { padding: 0 8px; border-radius: 999px; background: var(--honey); color: var(--bark); font-size: 0.85em; font-weight: 700; }
+.tp-off-note { max-width: 120px; overflow: hidden; color: var(--clay); font-size: 11px; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
+.quick-warn { margin: 0 8px; padding: 8px 12px; border-radius: var(--r-control); background: var(--honey); color: var(--amber-deep); font-size: 15px; font-weight: 700; }
+.set-row button.is-armed { background: var(--terra); color: var(--bark); }
+.queue-undo { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 8px; padding: 6px 10px; border-radius: var(--r-control); background: var(--honey); color: var(--bark); font-size: 14px; font-weight: 600; }
+.queue-undo button { min-height: 32px; padding: 0 12px; }
+input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
+.admin-qr { justify-self: start; }

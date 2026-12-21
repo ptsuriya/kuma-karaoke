@@ -40,7 +40,7 @@ function AdminRow({
 }) {
   const requestId = item.request_id
   return (
-    <li className="queue-row">
+    <li className="queue-row admin-row">
       <div className="queue-index">{index + 1}</div>
       <div className="queue-meta">
         <div className="queue-title">{item.title}</div>
@@ -114,13 +114,14 @@ function PinLogin({ code, onToken }: { code: string; onToken: (token: string) =>
           id="admin-pin"
           className="input"
           inputMode="numeric"
-          autoComplete="one-time-code"
+          type="password"
+          autoComplete="off"
           maxLength={8}
           value={pin}
           onChange={(event) => setPin(event.target.value.replace(/\D/g, '').slice(0, 8))}
         />
         <button type="submit" className="btn-primary" disabled={busy || pin.length < 4}>
-          {busy ? 'กำลังตรวจ...' : 'เข้าสู่ระบบ'}
+          {busy ? 'กำลังตรวจ…' : 'เข้าสู่ระบบ'}
         </button>
         {failure ? <div className="form-error" role="alert">{failure}</div> : null}
         <p className="empty-state">ขอ PIN จากโฮสต์ หรือสแกน QR Code ผู้ดูแลจากหน้าตั้งค่าโฮสต์</p>
@@ -161,7 +162,14 @@ export function AdminApp({ code, token: hashToken }: { code: string; token: stri
         saveAdminToken(code, null)
         setPinToken(null)
       }
-      setFailure('ส่งคำสั่งไม่สำเร็จ')
+      setFailure(
+        err instanceof AdminApiError && err.status === 409
+          ? 'คิวเพิ่งเปลี่ยน ลองกดอีกครั้ง'
+          : err instanceof AdminApiError && err.status === 401
+            ? 'หมดเวลาเข้าระบบ ใส่ PIN อีกครั้ง'
+            : 'ส่งคำสั่งไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง',
+      )
+      window.setTimeout(() => setFailure(null), 5000)
     } finally {
       setBusy(false)
     }
@@ -175,7 +183,7 @@ export function AdminApp({ code, token: hashToken }: { code: string; token: stri
         <p className="session-code">รหัสห้อง: {code}</p>
       </header>
 
-      {offline ? <div className="offline-banner" role="status">ออฟไลน์ - กำลังเชื่อมต่อใหม่...</div> : null}
+      {offline ? <div className="offline-banner" role="status">ออฟไลน์ - กำลังเชื่อมต่อใหม่…</div> : null}
 
       {!token ? (
         <PinLogin
@@ -189,7 +197,7 @@ export function AdminApp({ code, token: hashToken }: { code: string; token: stri
 
       {token && loading && !snapshot ? (
         <section className="panel">
-          <div className="empty-state">กำลังโหลดคิวเพลง...</div>
+          <div className="empty-state">กำลังโหลดคิวเพลง…</div>
         </section>
       ) : null}
 

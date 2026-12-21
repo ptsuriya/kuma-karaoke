@@ -68,7 +68,7 @@ function QueueRow({ item, index }: { item: QueueItem; index: number }) {
       <div className="queue-index">{index + 1}</div>
       <CoverArt item={item} />
       <div className="queue-meta">
-        <div className="queue-title">{item.title}</div>
+        <div className="queue-title" translate="no">{item.title}</div>
         {item.artist ? <div className="queue-artist">{item.artist}</div> : null}
         <div className="queue-tags">
           <span className={`tag tag-${item.media_source}`}>
@@ -159,7 +159,7 @@ function RequestRow({
   return (
     <li className="my-request-row">
       <div className="my-request-main">
-        <div className="queue-title">{req.title}</div>
+        <div className="queue-title" translate="no">{req.title}</div>
         {req.artist ? <div className="queue-artist">{req.artist}</div> : null}
         {!playing && position ? (
           <div className="queue-position" aria-live="polite">
@@ -179,7 +179,14 @@ function RequestRow({
             >
               {guideOff ? 'เปิดทำนองนำ' : 'ปิดทำนองนำ'}
             </button>
-            <button type="button" className="btn-secondary" disabled={busy} onClick={() => onControl('end')}>
+            <button
+              type="button"
+              className="btn-secondary btn-danger"
+              disabled={busy}
+              onClick={() => {
+                if (window.confirm('จบเพลงของคุณตอนนี้เลย?')) onControl('end')
+              }}
+            >
               จบเพลง
             </button>
           </div>
@@ -188,7 +195,14 @@ function RequestRow({
       <span className={`status-pill status-${status.toLowerCase()}`}>{statusLabel(status)}</span>
       {req.status === 'Failed' ? <span className="status-hint">ลองขอเพลงอื่น หรือขอเวอร์ชันอื่นของเพลงนี้</span> : null}
       {!playing && CANCELLABLE.has(req.status) ? (
-        <button type="button" className="btn-secondary" disabled={busy} onClick={onCancel}>
+        <button
+          type="button"
+          className="btn-secondary"
+          disabled={busy}
+          onClick={() => {
+            if (window.confirm(`ยกเลิก "${req.title}"?`)) onCancel()
+          }}
+        >
           ยกเลิก
         </button>
       ) : null}
@@ -477,11 +491,14 @@ export function RequestSection({
         </ul>
       ) : null}
 
-      {!youtubeFromQuery && !picked && searching ? <div className="muted">กำลังค้นหา...</div> : null}
+      {!youtubeFromQuery && !picked && searching ? <div className="muted">กำลังค้นหา…</div> : null}
+      {!youtubeFromQuery && !picked && !searching && query.trim().length >= 2 && results.length === 0 && !ytResults ? (
+        <div className="muted">ไม่พบ “{query.trim()}” ในเพลง MIDI ลองค้นใน YouTube ด้านล่าง</div>
+      ) : null}
 
       {!youtubeFromQuery && query.trim().length >= 2 && !picked ? (
         <button type="button" className="btn-secondary yt-search-btn" disabled={ytBusy} onClick={() => void onSearchYoutube()}>
-          {ytBusy ? 'กำลังค้น YouTube...' : `ค้น "${query.trim()}" ทั่ว YouTube`}
+          {ytBusy ? 'กำลังค้น YouTube…' : `ค้น "${query.trim()}" ทั่ว YouTube`}
         </button>
       ) : null}
       {ytError ? <div className="form-error" role="alert">{ytError}</div> : null}
@@ -558,8 +575,9 @@ export function RequestSection({
       {notice ? <div className="form-notice" role="status">{notice}</div> : null}
 
       <div className="actions">
-        <button type="button" className="btn-primary" onClick={() => void onSubmit()} disabled={!canSubmit}>
-          {submitting ? 'กำลังขอเพลง...' : 'ขอเพลงนี้'}
+        {/* Enabled while idle, so a missing name or song gets its message instead of a dead button. */}
+        <button type="button" className="btn-primary" onClick={() => void onSubmit()} disabled={submitting} aria-disabled={!canSubmit}>
+          {submitting ? 'กำลังขอเพลง…' : 'ขอเพลงนี้'}
         </button>
         {pendingAttempt && !submitting ? (
           <button type="button" className="btn-secondary" onClick={() => void onRetry()}>
@@ -725,10 +743,10 @@ function App() {
       <header className="app-header">
         <p className="brand">KUMA Karaoke</p>
         <h1>ขอเพลง</h1>
-        {code ? <p className="session-code">รหัสห้อง: {code}</p> : null}
+        {code ? <p className="session-code" translate="no">รหัสห้อง: {code}</p> : null}
       </header>
 
-      {offline ? <div className="offline-banner" role="status">ออฟไลน์ - กำลังเชื่อมต่อใหม่...</div> : null}
+      {offline ? <div className="offline-banner" role="status">ออฟไลน์ - กำลังเชื่อมต่อใหม่…</div> : null}
 
       {!code ? <JoinCodeForm /> : null}
 
@@ -737,7 +755,7 @@ function App() {
 
       {code && loading && !snapshot ? (
         <section className="panel">
-          <div className="empty-state">กำลังโหลดคิวเพลง...</div>
+          <div className="empty-state">กำลังโหลดคิวเพลง…</div>
         </section>
       ) : null}
 
