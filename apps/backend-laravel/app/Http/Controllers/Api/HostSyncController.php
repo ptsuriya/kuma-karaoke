@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\LibraryItem;
+use App\Support\SearchFold;
 use App\Models\Session;
 use App\Support\HostSettings;
 use Illuminate\Http\JsonResponse;
@@ -145,6 +146,11 @@ class HostSyncController extends Controller
                 'title' => (string) $item['title'],
                 'artist' => isset($item['artist']) ? (string) $item['artist'] : null,
                 'media_source' => $this->mediaSourceForSongId($songId),
+                'search_key' => SearchFold::libraryKey(
+                    $songId,
+                    (string) $item['title'],
+                    isset($item['artist']) ? (string) $item['artist'] : null,
+                ),
                 'metadata' => null,
                 'last_upload_id' => $data['upload_id'],
             ];
@@ -155,7 +161,7 @@ class HostSyncController extends Controller
                 LibraryItem::upsert(
                     $batch,
                     ['song_id'],
-                    ['title', 'artist', 'media_source', 'last_upload_id']
+                    ['title', 'artist', 'media_source', 'search_key', 'last_upload_id']
                 );
             }
 
@@ -200,9 +206,15 @@ class HostSyncController extends Controller
 
         if ($q !== '') {
             $escaped = $this->escapeLike($q);
-            $query->where(function ($builder) use ($escaped) {
+            $folded = SearchFold::fold($q);
+            $foldedEscaped = $this->escapeLike($folded);
+            $query->where(function ($builder) use ($escaped, $folded, $foldedEscaped) {
                 $builder->where('title', 'like', "%{$escaped}%")
                     ->orWhere('artist', 'like', "%{$escaped}%");
+                // Spaces, dots and tone marks ignored, as on the desktop.
+                if ($folded !== '') {
+                    $builder->orWhere('search_key', 'like', "%{$foldedEscaped}%");
+                }
             });
         }
 

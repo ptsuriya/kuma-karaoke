@@ -239,6 +239,31 @@ class HostSyncApiTest extends TestCase
         $thaiTitle->assertJsonPath('items.0.song_id', 'THAI001/เพลงรัก');
     }
 
+    public function test_library_search_ignores_spaces_dots_and_tone_marks(): void
+    {
+        $session = $this->makeSession();
+
+        $this->putJson(
+            "/api/sessions/{$session->join_code}/library",
+            [
+                'upload_id' => (string) Str::uuid(),
+                'chunk' => 0,
+                'total' => 1,
+                'items' => [
+                    ['song_id' => 'NCN/43922', 'title' => 'ไม่รัก...ไม่ต้อง', 'artist' => 'นิว_จิ๋ว'],
+                    ['song_id' => 'NCN/10001', 'title' => 'ขอใจเธอแลกเบอร์โทร', 'artist' => 'หญิงลี'],
+                ],
+            ],
+            $this->hostAuth(),
+        )->assertOk();
+
+        foreach (['ไม่รักไม่ต้อง', 'ไม่รัก ไม่ต้อง', 'ขอใจเธอแลกเบอรโทร', 'นิวจิ๋ว', '43922'] as $q) {
+            $res = $this->getJson("/api/sessions/{$session->join_code}/library?".http_build_query(['q' => $q]));
+            $res->assertOk();
+            $this->assertCount(1, $res->json('items'), "query: {$q}");
+        }
+    }
+
     public function test_guest_song_request_rate_limit_triggers_429_on_21st_request(): void
     {
         $session = $this->makeSession();
