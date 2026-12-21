@@ -1,5 +1,6 @@
 import { useState, type CSSProperties } from "react";
 import type { SyncConfig } from "../sync/config";
+import { QRCodeSVG } from "qrcode.react";
 import { ThemePanel } from "./ThemePanel";
 
 export type TransitionMode = "Off" | "Gapless" | "SmartNonstop";
@@ -62,6 +63,10 @@ export function SettingsPanel(props: {
   const [showKey, setShowKey] = useState(false);
   const [guestLimit, setGuestLimit] = useState(String(props.sync.config.guestLimit));
   const [pin, setPin] = useState("");
+  const adminUrl =
+    props.sync.config.guestBaseUrl && props.sync.config.joinCode
+      ? `${props.sync.config.guestBaseUrl.replace(/\/+$/, "")}/#/admin/${props.sync.config.joinCode}`
+      : "";
   const { sync } = props;
   const fade = props.crossfadeSeconds;
 
@@ -260,10 +265,15 @@ export function SettingsPanel(props: {
               )}
             </span>
             <small className="set-note">
-              {sync.config.guestBaseUrl && sync.config.joinCode
-                ? `ผู้ดูแลเปิด ${sync.config.guestBaseUrl.replace(/\/+$/, "")}#/admin/${sync.config.joinCode} แล้วใส่ PIN เพื่อจัดคิวจากมือถือ`
-                : "ผู้ดูแลใส่ PIN ในหน้าผู้ดูแลบนมือถือเพื่อจัดคิว"}
+              {adminUrl
+                ? `ผู้ดูแลสแกน QR นี้ หรือเปิด ${adminUrl} แล้วใส่ PIN เพื่อจัดคิวจากมือถือ`
+                : "สร้างรอบก่อน แล้วผู้ดูแลใส่ PIN ในหน้าผู้ดูแลบนมือถือเพื่อจัดคิว"}
             </small>
+            {adminUrl && (
+              <span className="admin-qr">
+                <QRCodeSVG value={adminUrl} size={160} marginSize={1} />
+              </span>
+            )}
           </label>
         </div>
         {sync.status && <p className="set-note">{sync.status}</p>}

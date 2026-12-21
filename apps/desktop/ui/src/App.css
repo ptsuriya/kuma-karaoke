@@ -1045,3 +1045,5 @@ kbd {
 }
 .app.is-asleep .quick-chip { opacity: 0; }
 @media (max-width: 760px) { .quick { flex-direction: column; } .quick-join { display: none; } }
+
+.admin-qr { display: inline-block; margin-top: 8px; padding: 8px; border-radius: 12px; background: #fff; line-height: 0; }

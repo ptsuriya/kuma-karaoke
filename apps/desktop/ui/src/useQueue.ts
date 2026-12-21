@@ -122,6 +122,8 @@ export function useQueue(params: {
       );
       return fresh.length > 0 ? [...current, ...fresh] : current;
     });
+    // Nothing playing: start the guest's song right away, as the host would.
+    if (!playing && !video && !starting.current) void next();
   }
 
   function reserve(item: QueueItem) {
