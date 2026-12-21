@@ -1,0 +1,99 @@
+import { useEffect, useRef, useState } from "react";
+import { chromeStage, ChromeYouTube } from "../chromeStage";
+import { effectiveLevel, rampYouTubeVolume, YouTubeScreen, type YouTubeController } from "../youtube";
+import { Icon } from "./Icon";
+
+type Props = {
+  videoId: string;
+  title: string;
+  onEnded: () => void;
+  onError: (message: string) => void;
+  rampOnReady?: boolean;
+  startSeconds?: number;
+  startPaused?: boolean;
+  onReady?: (player: YouTubeController) => void;
+  onPlayingChange?: (playing: boolean) => void;
+};
+
+let generation = 0;
+
+/**
+ * Plays the clip in the Chrome window (chromeStage.ts) and shows a note in
+ * its place here. Falls back to the built-in player if Chrome cannot start.
+ */
+export function ChromeYouTubeScreen(props: Props) {
+  const handlers = useRef(props);
+  handlers.current = props;
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    if (failed) return;
+    const mine = ++generation;
+    const player = new ChromeYouTube();
+    let ready = false;
+    const unsubscribe = chromeStage.subscribe((event) => {
+      if (mine !== generation) return;
+      player.update(event);
+      if (event.type === "ready" && !ready) {
+        ready = true;
+        void chromeStage.show(true).catch(() => undefined);
+        handlers.current.onReady?.(player);
+        if (handlers.current.rampOnReady) void rampYouTubeVolume(player, 0, 100).catch(() => undefined);
+      } else if (event.type === "state") {
+        if (event.state === 1) handlers.current.onPlayingChange?.(true);
+        if (event.state === 2) handlers.current.onPlayingChange?.(false);
+      } else if (event.type === "ended") {
+        handlers.current.onEnded();
+      } else if (event.type === "error") {
+        handlers.current.onError(
+          [101, 150].includes(event.code)
+            ? "เจ้าของคลิปไม่อนุญาตให้เล่นนอก YouTube เลือกคลิปอื่น"
+            : event.code === -1
+              ? "ต่อ YouTube ไม่ได้ ตรวจอินเทอร์เน็ต"
+              : `YouTube เล่นคลิปนี้ไม่ได้ (รหัส ${event.code})`,
+        );
+      } else if (event.type === "embed") {
+        // Hand the embed's status to the same listener the built-in player uses.
+        window.postMessage(event.status, "*");
+      }
+    });
+    chromeStage
+      .start()
+      .then(() =>
+        chromeStage.call(
+          "load",
+          props.videoId,
+          props.startSeconds ?? 0,
+          !!props.startPaused,
+          props.rampOnReady ? 0 : effectiveLevel(),
+        ),
+      )
+      .catch(() => {
+        if (mine === generation) setFailed(true);
+      });
+    return () => {
+      unsubscribe();
+      // Put Chrome away unless another clip starts right after this one.
+      window.setTimeout(() => {
+        if (mine !== generation) return;
+        void chromeStage.call("stop").catch(() => undefined);
+        void chromeStage.show(false).catch(() => undefined);
+      }, 400);
+    };
+    // A new clip is a new mount (keyed by run); the start point only matters then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.videoId, failed]);
+
+  if (failed) {
+    const { title: _title, ...rest } = props;
+    return <YouTubeScreen {...rest} />;
+  }
+  return (
+    <div className="video-elsewhere" role="status">
+      <strong>{props.title}</strong>
+      <span>
+        <Icon name="tv" size={20} /> คลิปเล่นอยู่ในหน้าต่าง Chrome (ปรับคีย์ EQ ตัดเสียงร้องได้)
+      </span>
+    </div>
+  );
+}

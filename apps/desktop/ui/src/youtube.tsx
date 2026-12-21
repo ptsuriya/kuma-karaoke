@@ -23,10 +23,16 @@ const EMBED_CMD_SOURCE = "kuma-yt-embed-cmd";
 const EMBED_STATUS_SOURCE = "kuma-yt-embed-status";
 
 /**
- * Whether the webview lets Web Audio hear a YouTube clip. WebKit (macOS) gives
- * silence for Media Source video, so only Chromium (WebView2 on Windows) can.
+ * Whether key, EQ and vocal cut can reach a YouTube clip. WebKit (macOS) gives
+ * silence for Media Source video, so only Chromium can: WebView2 on Windows,
+ * or the Chrome window on the Mac once it is ready (chromeStage.ts). A live
+ * binding: it changes when the Chrome window starts or stops.
  */
-export const YOUTUBE_AUDIO_AVAILABLE = navigator.userAgent.includes("Chrome/");
+export let YOUTUBE_AUDIO_AVAILABLE = navigator.userAgent.includes("Chrome/");
+
+export function setYouTubeAudioAvailable(available: boolean) {
+  YOUTUBE_AUDIO_AVAILABLE = navigator.userAgent.includes("Chrome/") || available;
+}
 
 type EqGains = number[];
 
@@ -123,7 +129,7 @@ export const YOUTUBE_LOUDNESS_TRIM = 10 ** (-2 / 20);
 let trim = 1;
 
 /** The volume actually sent to the player: host level times the trim. */
-function effectiveLevel() {
+export function effectiveLevel() {
   return Math.round(level * trim);
 }
 

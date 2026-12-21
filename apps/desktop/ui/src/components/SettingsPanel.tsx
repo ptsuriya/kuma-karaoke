@@ -44,6 +44,8 @@ export function SettingsPanel(props: {
   onLoad: () => void;
   ytKey: string;
   setYtKey: (value: string) => void;
+  /** Mac only: play clips through Chrome (chromeStage.ts). */
+  chrome?: { wanted: boolean; setWanted: (value: boolean) => void; state: string; error: string };
   transitionMode: TransitionMode;
   setTransitionMode: (mode: TransitionMode) => void;
   crossfadeSeconds: number;
@@ -131,6 +133,27 @@ export function SettingsPanel(props: {
         <p className="set-note">
           ใช้ค้นคลิปจากช่องค้นหา ค้นได้ราว 100 ครั้งต่อวัน (ใช้ร่วมกับมือถือแขก) วางลิงก์ YouTube ไม่เสียโควตา
         </p>
+        {props.chrome && (
+          <label className="set-check">
+            <input
+              type="checkbox"
+              checked={props.chrome.wanted}
+              onChange={(event) => props.chrome?.setWanted(event.target.checked)}
+            />
+            เล่น YouTube ผ่าน Chrome (ปรับคีย์ EQ ตัดเสียงร้องได้)
+          </label>
+        )}
+        {props.chrome?.wanted && (
+          <p className="set-note" role="status">
+            {props.chrome.state === "ready"
+              ? "Chrome พร้อม: คลิปจะขึ้นเต็มจอบนทีวีในหน้าต่าง Chrome"
+              : props.chrome.state === "starting"
+                ? "กำลังเปิด Chrome…"
+                : props.chrome.state === "error"
+                  ? `ใช้ Chrome ไม่ได้: ${props.chrome.error} · คลิปเล่นในแอปแบบเดิม`
+                  : "Chrome ยังไม่เปิด"}
+          </p>
+        )}
       </div>
 
       <div className="set-card">

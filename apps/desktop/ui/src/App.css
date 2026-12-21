@@ -1070,3 +1070,6 @@ kbd {
 .quick-pager button { min-width: 36px; min-height: 28px; border: var(--edge); border-radius: 999px; background: var(--white); color: var(--bark); font: inherit; cursor: pointer; }
 .quick-pager button:disabled { opacity: 0.35; cursor: default; }
 .quick-results li span.match-badge { display: inline-block; margin-right: 6px; padding: 0 8px; vertical-align: 1px; }
+
+.set-check { display: flex; align-items: center; gap: 10px; font-weight: 700; cursor: pointer; }
+.set-check input { width: 20px; height: 20px; accent-color: var(--bark); }

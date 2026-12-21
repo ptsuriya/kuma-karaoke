@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>KUMA Karaoke · YouTube</title>
+<style>
+  :root { --stage: #2a1010; --accent: #eec65d; --ink: #2a1418; --cream: #fdf6ec; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--stage); color: #fff;
+    font-family: "Prompt", "Kanit", "Noto Sans Thai", system-ui, sans-serif; cursor: none; }
+  #player, #player iframe { position: fixed; inset: 0; width: 100vw; height: 100vh; border: 0; }
+  .card { position: fixed; z-index: 2; display: flex; align-items: center; gap: 12px; padding: 10px 16px;
+    border: 3px solid var(--ink); border-radius: 18px; background: var(--cream); color: var(--ink);
+    box-shadow: 5px 5px 0 var(--accent); transition: opacity 300ms ease; }
+  .card[hidden] { display: none; }
+  #now { top: 2.4vh; left: 2vw; max-width: 40vw; }
+  #join { top: 2.4vh; right: 2vw; flex-direction: column; gap: 4px; padding: 8px; }
+  #join .qr { width: clamp(72px, 9vw, 150px); line-height: 0; background: #fff; border-radius: 10px; padding: 4px; }
+  #join .qr svg { width: 100%; height: auto; }
+  #join small { font-size: clamp(11px, 1vw, 15px); font-weight: 700; }
+  #join b { font-size: clamp(14px, 1.4vw, 22px); letter-spacing: 0.1em; }
+  #next { bottom: 3vh; right: 2vw; max-width: 36vw; }
+  .text { display: grid; min-width: 0; line-height: 1.35; }
+  .text strong { overflow: hidden; font-size: clamp(16px, 1.6vw, 26px); text-overflow: ellipsis; white-space: nowrap; }
+  .text small { overflow: hidden; font-size: clamp(12px, 1.1vw, 18px); opacity: 0.75; text-overflow: ellipsis; white-space: nowrap; }
+  .label { padding: 2px 10px; border-radius: 999px; background: var(--accent); color: var(--ink); font-size: 13px; font-weight: 800; }
+  #paused { position: fixed; z-index: 3; left: 50%; top: 45%; transform: translate(-50%, -50%); padding: 14px 28px;
+    border: 3px solid var(--ink); border-radius: 22px; background: var(--cream); color: var(--ink);
+    font-size: clamp(20px, 2.4vw, 40px); font-weight: 800; }
+</style>
+</head>
+<body>
+<div id="player"></div>
+<div id="now" class="card" hidden><span class="text"><strong></strong><small></small></span></div>
+<div id="join" class="card" hidden><div class="qr"></div><small>สแกนขอเพลง</small><b></b></div>
+<div id="next" class="card" hidden><span class="label">ต่อไป</span><span class="text"><strong></strong><small></small></span></div>
+<div id="paused" hidden>พักเพลง</div>
+<script>
+// Driven by the KUMA desktop app over the Chrome DevTools Protocol: it calls
+// window.kuma.* and listens to window.kumaEmit (a DevTools binding). The
+// app injects its audio scripts into the YouTube frame itself.
+(() => {
+  const queue = [];
+  function emit(event) {
+    const text = JSON.stringify(event);
+    if (typeof window.kumaEmit === "function") {
+      while (queue.length) window.kumaEmit(queue.shift());
+      window.kumaEmit(text);
+    } else if (queue.length < 50) queue.push(text);
+  }
+
+  let player = null, apiReady = null, loaded = null, timer = 0;
+  function api() {
+    apiReady ??= new Promise((resolve) => {
+      window.onYouTubeIframeAPIReady = () => resolve(window.YT);
+      const tag = document.createElement("script");
+      tag.src = "https://www.youtube.com/iframe_api";
+      tag.onerror = () => emit({ type: "error", code: -1 });
+      document.head.appendChild(tag);
+    });
+    return apiReady;
+  }
+
+  function report() {
+    if (!player || !player.getCurrentTime) return;
+    emit({ type: "time", current: player.getCurrentTime() || 0, duration: player.getDuration() || 0,
+      state: player.getPlayerState(), rate: player.getPlaybackRate() });
+  }
+
+  // The embed's own audio scripts answer on window "message"; pass them to the app.
+  window.addEventListener("message", (event) => {
+    const data = event.data;
+    if (data && typeof data === "object" && data.source === "kuma-yt-embed-status") emit({ type: "embed", status: data });
+  });
+
+  function setCard(id, title, sub) {
+    const card = document.getElementById(id);
+    card.hidden = !title;
+    if (!title) return;
+    card.querySelector("strong").textContent = title;
+    card.querySelector("small").textContent = sub || "";
+  }
+
+  window.kuma = {
+    async load(videoId, start = 0, paused = false, volume = 100) {
+      const YT = await api();
+      clearInterval(timer);
+      if (player) { player.destroy(); player = null; }
+      const target = document.createElement("div");
+      document.getElementById("player").replaceChildren(target);
+      const run = (loaded = {});
+      player = new YT.Player(target, {
+        host: "https://www.youtube-nocookie.com",
+        videoId, width: "100%", height: "100%",
+        playerVars: { autoplay: 1, rel: 0, playsinline: 1, start: Math.floor(start), origin: location.origin },
+        events: {
+          onReady: (e) => {
+            if (run !== loaded) return;
+            e.target.setVolume(volume);
+            if (start > 0) e.target.seekTo(start, true);
+            if (paused) e.target.pauseVideo(); else e.target.playVideo();
+            emit({ type: "ready", duration: e.target.getDuration() || 0, rates: e.target.getAvailablePlaybackRates() });
+            timer = setInterval(report, 250);
+          },
+          onStateChange: (e) => {
+            if (run !== loaded) return;
+            emit({ type: "state", state: e.data });
+            if (e.data === 0) emit({ type: "ended" });
+          },
+          onError: (e) => { if (run === loaded) emit({ type: "error", code: e.data }); },
+        },
+      });
+      return true;
+    },
+    stop() {
+      clearInterval(timer);
+      loaded = null;
+      if (player) { player.destroy(); player = null; }
+      document.getElementById("player").replaceChildren();
+      return true;
+    },
+    play() { player?.playVideo(); document.getElementById("paused").hidden = true; return true; },
+    pause() { player?.pauseVideo(); document.getElementById("paused").hidden = false; return true; },
+    seek(seconds) { player?.seekTo(seconds, true); return true; },
+    setVolume(volume) { player?.setVolume(volume); return true; },
+    setRate(rate) { player?.setPlaybackRate(rate); return true; },
+    embed(type, payload) {
+      const frame = document.querySelector("#player iframe");
+      frame?.contentWindow?.postMessage({ source: "kuma-yt-embed-cmd", type, ...payload }, "*");
+      return !!frame;
+    },
+    overlay(data) {
+      const root = document.documentElement.style;
+      if (data.colors) for (const [name, value] of Object.entries(data.colors)) root.setProperty(`--${name}`, value);
+      setCard("now", data.now?.title, data.now?.sub);
+      setCard("next", data.next?.title, data.next?.sub);
+      const join = document.getElementById("join");
+      join.hidden = !data.qrSvg;
+      if (data.qrSvg) {
+        join.querySelector(".qr").innerHTML = data.qrSvg;
+        join.querySelector("b").textContent = data.joinCode || "";
+      }
+      return true;
+    },
+  };
+  emit({ type: "page" });
+})();
+</script>
+</body>
+</html>

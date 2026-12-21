@@ -5,6 +5,7 @@
 //! the audience sees (`?view=stage`, docs/PLAN-gaps.md G1); closing it puts
 //! the stage back into the main window.
 
+mod chrome_stage;
 mod player;
 
 use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
@@ -140,7 +141,8 @@ pub fn run() {
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_http::init())
-        .manage(player::Player::default());
+        .manage(player::Player::default())
+        .manage(chrome_stage::ChromeStage::default());
 
     #[cfg(not(debug_assertions))]
     {
@@ -188,10 +190,18 @@ pub fn run() {
             player::set_volume,
             player::set_loudness,
             player::stop_song,
-            player::position
+            player::position,
+            chrome_stage::chrome_stage_start,
+            chrome_stage::chrome_stage_stop,
+            chrome_stage::chrome_stage_available
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                app.state::<chrome_stage::ChromeStage>().shutdown();
+            }
+        });
 }
 
 #[cfg(test)]

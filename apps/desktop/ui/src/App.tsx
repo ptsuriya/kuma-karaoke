@@ -40,6 +40,7 @@ import {
   rampYouTubeVolume,
   sendEmbedCommand,
   setEmbedSink,
+  setYouTubeAudioAvailable,
   setYouTubeLevel,
   setYouTubeLoudness,
   YOUTUBE_AUDIO_AVAILABLE,
@@ -52,6 +53,9 @@ import {
 import { connectAi, setAiAmount, startAi, watchAi, type AiState } from "./aiVocal";
 import { emitStage, listenStage, type StageState, type StageStatus } from "./stage/bus";
 import { RemoteYouTube } from "./stage/remote";
+import { CHROME_STAGE_USEFUL, chromeStage, type ChromeState } from "./chromeStage";
+import { renderToStaticMarkup } from "react-dom/server";
+import { QRCodeSVG } from "qrcode.react";
 import "./App.css";
 
 type PlaybackInfo = NowPlaying & {
@@ -225,6 +229,16 @@ function App() {
   const [stageOpen, setStageOpen] = useState(false);
   const stageOpenRef = useRef(false);
   const [stageAi, setStageAi] = useState<AiState>("off");
+  // On the Mac, clips play in a Chrome window so key, EQ and vocal cut work
+  // (docs/PLAN-youtube-chrome.md). Off, or Chrome missing: the built-in player.
+  const [chromeWanted, setChromeWanted] = useState(
+    () => CHROME_STAGE_USEFUL && localStorage.getItem("youtubeViaChrome") !== "false",
+  );
+  const [chromeState, setChromeState] = useState<ChromeState>("off");
+  const chromeActive = chromeWanted && chromeState !== "error";
+  const chromeActiveRef = useRef(chromeActive);
+  chromeActiveRef.current = chromeActive;
+  setYouTubeAudioAvailable(chromeActive);
   const videoRef = useRef(video);
   videoRef.current = video;
   const pausedRef = useRef(paused);
@@ -543,7 +557,8 @@ function App() {
   }, [vocalAi]);
 
   // Loading takes a GPU and 40 MB, so wait until someone asks for a cut.
-  const aiWanted = YOUTUBE_AUDIO_AVAILABLE && vocalAi && vocalCut > 0 && !!video;
+  // The AI vocal remover needs a port into the clip's frame; the Chrome window has none.
+  const aiWanted = YOUTUBE_AUDIO_AVAILABLE && !chromeActive && vocalAi && vocalCut > 0 && !!video;
   useEffect(() => {
     if (aiWanted && !stageOpen) startAi();
   }, [aiWanted, stageOpen]);
@@ -1092,21 +1107,23 @@ function App() {
   function enterStage() {
     if (stageOpenRef.current) return;
     stageOpenRef.current = true;
-    setEmbedSink(forwardEmbed);
     setStageOpen(true);
+    // With Chrome the clip stays in Chrome; the TV window shows lyrics only.
+    if (chromeActiveRef.current) return;
+    setEmbedSink(forwardEmbed);
     moveClip();
   }
 
   function leaveStage() {
     if (!stageOpenRef.current) return;
     stageOpenRef.current = false;
-    setEmbedSink(null);
+    if (!chromeActiveRef.current) setEmbedSink(null);
     setStageAi("off");
     // Stop the clip there before it starts here, so it never plays twice.
     if (stageStateRef.current) emitStage("stage-state", { ...stageStateRef.current, video: null });
     stageStateRef.current = null;
     setStageOpen(false);
-    moveClip();
+    if (!chromeActiveRef.current) moveClip();
   }
 
   async function openStage() {
@@ -1386,7 +1403,7 @@ function App() {
   useEffect(() => {
     if (!stageOpen) return;
     const state: StageState = {
-      video,
+      video: chromeActive ? null : video,
       playing: shownPlaying
         ? {
             title: shownPlaying.title,
@@ -1414,7 +1431,50 @@ function App() {
     };
     stageStateRef.current = state;
     emitStage("stage-state", state);
-  }, [stageOpen, video, shownPlaying, nowItem, paused, busy, queue, banner, joinUrl, joinCode, volume, loudness, aiWanted]);
+  }, [stageOpen, video, shownPlaying, nowItem, paused, busy, queue, banner, joinUrl, joinCode, volume, loudness, aiWanted, chromeActive]);
+
+  // ───── Chrome window for YouTube (Mac) ─────
+  useEffect(() => {
+    chromeStage.onStateChange = setChromeState;
+    localStorage.setItem("youtubeViaChrome", String(chromeWanted));
+    if (!chromeWanted) {
+      void chromeStage.stop();
+      return;
+    }
+    // Start early so the first clip does not wait; keep it out of sight until one plays.
+    chromeStage
+      .start()
+      .then(() => chromeStage.show(false))
+      .catch(() => undefined);
+  }, [chromeWanted]);
+
+  useEffect(() => {
+    if (chromeActive) {
+      setEmbedSink((type, payload) => void chromeStage.call("embed", type, payload).catch(() => undefined));
+      return () => setEmbedSink(stageOpenRef.current ? forwardEmbed : null);
+    }
+    // forwardEmbed only reads refs, so the first one stays valid.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chromeActive]);
+
+  // What the Chrome window shows over the clip: now playing, up next, join QR.
+  useEffect(() => {
+    if (!chromeActive || chromeState !== "ready") return;
+    const p = theme.palette;
+    void chromeStage
+      .call("overlay", {
+        colors: { stage: p.stage, accent: p.accent, ink: p.ink, cream: p.bg },
+        now: video
+          ? { title: video.item.title, sub: video.item.singerName ? `ร้องโดย ${video.item.singerName}` : "YouTube" }
+          : null,
+        next: upNext
+          ? { title: upNext.title, sub: upNext.kind === "midi" ? upNext.artist : "YouTube" }
+          : null,
+        qrSvg: joinUrl ? renderToStaticMarkup(<QRCodeSVG value={joinUrl} size={160} marginSize={1} />) : "",
+        joinCode,
+      })
+      .catch(() => undefined);
+  }, [chromeActive, chromeState, video, upNext, joinUrl, joinCode, theme]);
 
   return (
     <main
@@ -1433,7 +1493,8 @@ function App() {
           banner={banner}
           joinUrl={joinUrl}
           joinCode={joinCode}
-          videoElsewhere={stageOpen}
+          videoElsewhere={stageOpen && !chromeActive}
+          chromeYouTube={chromeActive}
           onYouTubeReady={youtubeReady}
           onYouTubeEnded={advance}
           onYouTubeError={skipFailed}
@@ -1618,6 +1679,11 @@ function App() {
         />
 
         <SettingsPanel
+          chrome={
+            CHROME_STAGE_USEFUL
+              ? { wanted: chromeWanted, setWanted: setChromeWanted, state: chromeState, error: chromeStage.error }
+              : undefined
+          }
           hidden={tab !== "settings"}
           root={root}
           setRoot={setRoot}

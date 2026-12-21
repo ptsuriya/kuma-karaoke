@@ -4,6 +4,7 @@ import { QRCodeSVG } from "qrcode.react";
 import { YouTubeScreen, type YouTubeController } from "../youtube";
 import type { QueueItem } from "../useQueue";
 import { CoverArt, coverFor } from "./CoverArt";
+import { ChromeYouTubeScreen } from "./ChromeYouTubeScreen";
 import { Icon } from "./Icon";
 import { Lyrics, lyricState, type Line } from "./Lyrics";
 
@@ -213,6 +214,8 @@ export function Stage(props: {
   joinCode: string;
   /** The clip plays in the TV window: show its cover here instead. */
   videoElsewhere?: boolean;
+  /** Clips play in the Chrome window (chromeStage.ts) instead of here. */
+  chromeYouTube?: boolean;
   onYouTubeReady: (player: YouTubeController) => void;
   onYouTubeEnded: () => void;
   onYouTubeError: (message: string) => void;
@@ -239,6 +242,19 @@ export function Stage(props: {
             <Icon name="tv" size={20} /> วิดีโอเล่นอยู่บนจอทีวี
           </span>
         </div>
+      ) : video && props.chromeYouTube ? (
+        <ChromeYouTubeScreen
+          key={video.run}
+          videoId={video.videoId}
+          title={video.item.title}
+          rampOnReady={video.rampOnReady}
+          startSeconds={video.startAt}
+          startPaused={video.startPaused}
+          onReady={props.onYouTubeReady}
+          onEnded={props.onYouTubeEnded}
+          onError={props.onYouTubeError}
+          onPlayingChange={props.onYouTubePlaying}
+        />
       ) : video ? (
         <YouTubeScreen
           key={video.run}

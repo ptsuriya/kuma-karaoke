@@ -27,6 +27,9 @@ fn main() {
             "list_drum_kits",
             "list_soundfonts",
             "search_lyrics",
+            "chrome_stage_start",
+            "chrome_stage_stop",
+            "chrome_stage_available",
         ])),
     )
     .expect("failed to run tauri-build");

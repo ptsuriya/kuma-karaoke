@@ -1,0 +1,349 @@
+// YouTube through the user's Google Chrome, driven over the DevTools Protocol
+// (docs/PLAN-youtube-chrome.md). WebKit gives Web Audio silence for YouTube,
+// Chrome does not: the same embed scripts the Windows build injects into its
+// WebView2 frames go into the YouTube frame of a Chrome window here, so key,
+// EQ and vocal cut work on the Mac.
+import { invoke } from "@tauri-apps/api/core";
+import { availableMonitors, primaryMonitor } from "@tauri-apps/api/window";
+import shim from "../../src-tauri/worklet-shim.js?raw";
+import stretch from "../../src-tauri/vendor/signalsmith-stretch.js?raw";
+import embed from "../../src-tauri/youtube-embed.js?raw";
+import type { YouTubeController } from "./youtube";
+
+/** The page Chrome opens: the hosted queue server, so YouTube sees a real https origin. */
+export const CHROME_STAGE_URL = "https://karaoke.kumadesign.dev/guest/yt-stage.html";
+
+// Same wrapper as INIT_SCRIPT in src-tauri/src/lib.rs.
+const INJECT = [
+  "(() => {\nif (window === window.top || !/(^|\\.)youtube(-nocookie)?\\.com$/.test(location.hostname)) return;\n",
+  shim,
+  "\n",
+  stretch,
+  "\n",
+  embed,
+  "\n})();",
+].join("");
+
+export type StageEvent =
+  | { type: "page" }
+  | { type: "ready"; duration: number; rates: number[] }
+  | { type: "state"; state: number }
+  | { type: "time"; current: number; duration: number; state: number; rate: number }
+  | { type: "ended" }
+  | { type: "error"; code: number }
+  | { type: "embed"; status: Record<string, unknown> };
+
+type CdpMessage = {
+  id?: number;
+  method?: string;
+  params?: Record<string, unknown>;
+  result?: Record<string, unknown>;
+  error?: { message: string };
+  sessionId?: string;
+};
+
+/** One DevTools connection to the stage Chrome. */
+class Cdp {
+  private next = 0;
+  private waiting = new Map<number, { resolve: (value: CdpMessage) => void; reject: (error: Error) => void }>();
+  onEvent: (message: CdpMessage) => void = () => undefined;
+  onClose: () => void = () => undefined;
+
+  private constructor(private socket: WebSocket) {
+    socket.onmessage = (event) => {
+      const message = JSON.parse(String(event.data)) as CdpMessage;
+      if (message.id !== undefined) {
+        const entry = this.waiting.get(message.id);
+        this.waiting.delete(message.id);
+        if (message.error) entry?.reject(new Error(message.error.message));
+        else entry?.resolve(message);
+      } else this.onEvent(message);
+    };
+    socket.onclose = () => {
+      for (const entry of this.waiting.values()) entry.reject(new Error("Chrome ปิดไปแล้ว"));
+      this.waiting.clear();
+      this.onClose();
+    };
+  }
+
+  static open(url: string): Promise<Cdp> {
+    return new Promise((resolve, reject) => {
+      const socket = new WebSocket(url);
+      socket.onopen = () => resolve(new Cdp(socket));
+      socket.onerror = () => reject(new Error("ต่อ Chrome ไม่ได้"));
+    });
+  }
+
+  send(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<CdpMessage> {
+    const id = ++this.next;
+    return new Promise((resolve, reject) => {
+      this.waiting.set(id, { resolve, reject });
+      this.socket.send(JSON.stringify({ id, method, params, sessionId }));
+    });
+  }
+
+  close() {
+    this.socket.close();
+  }
+}
+
+export type ChromeState = "off" | "starting" | "ready" | "error";
+
+/**
+ * The Chrome window that plays clips. One per app; `ChromeYouTube` handles
+ * are made for each clip.
+ */
+export class ChromeStage {
+  private cdp: Cdp | null = null;
+  private page: string | null = null;
+  private targetId: string | null = null;
+  private starting: Promise<void> | null = null;
+  private listeners = new Set<(event: StageEvent) => void>();
+  state: ChromeState = "off";
+  error = "";
+  onStateChange: (state: ChromeState) => void = () => undefined;
+
+  subscribe(listener: (event: StageEvent) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private setState(state: ChromeState, error = "") {
+    this.state = state;
+    this.error = error;
+    this.onStateChange(state);
+  }
+
+  /** Starts Chrome and connects, once; later calls wait for the same start. */
+  start(): Promise<void> {
+    if (this.state === "ready") return Promise.resolve();
+    this.starting ??= this.connect().then(
+      () => {
+        this.starting = null;
+        this.setState("ready");
+      },
+      (error: unknown) => {
+        this.starting = null;
+        this.cdp?.close();
+        this.cdp = null;
+        this.setState("error", error instanceof Error ? error.message : String(error));
+        throw error;
+      },
+    );
+    this.setState("starting");
+    return this.starting;
+  }
+
+  private async connect() {
+    const ws = await invoke<string>("chrome_stage_start", { origin: window.location.origin, url: CHROME_STAGE_URL });
+    const cdp = await Cdp.open(ws);
+    this.cdp = cdp;
+    cdp.onClose = () => {
+      this.cdp = null;
+      this.page = null;
+      if (this.state === "ready") this.setState("error", "หน้าต่าง Chrome ถูกปิด");
+    };
+    cdp.onEvent = (message) => void this.handle(message);
+
+    let target: { targetId: string; url: string } | undefined;
+    for (let attempt = 0; attempt < 50 && !target; attempt += 1) {
+      const { result } = await cdp.send("Target.getTargets");
+      const infos = (result?.targetInfos ?? []) as { targetId: string; type: string; url: string }[];
+      target = infos.find((info) => info.type === "page" && info.url.startsWith(CHROME_STAGE_URL));
+      if (!target) await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    if (!target) throw new Error("Chrome ไม่ได้เปิดหน้าเล่นคลิป");
+    this.targetId = target.targetId;
+    const attached = await cdp.send("Target.attachToTarget", { targetId: target.targetId, flatten: true });
+    const page = String(attached.result?.sessionId);
+    this.page = page;
+    await cdp.send("Runtime.enable", {}, page);
+    await cdp.send("Runtime.addBinding", { name: "kumaEmit" }, page);
+    await cdp.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, page);
+    // A page loaded before the binding existed: reload so every frame starts injected.
+    await cdp.send("Page.enable", {}, page);
+    await cdp.send("Page.reload", {}, page);
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      if (await this.evaluate("typeof window.kuma === 'object'").catch(() => false)) return;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    throw new Error("หน้าเล่นคลิปใน Chrome ไม่พร้อม");
+  }
+
+  private async handle(message: CdpMessage) {
+    const cdp = this.cdp;
+    if (!cdp) return;
+    if (message.method === "Runtime.bindingCalled" && message.params?.name === "kumaEmit") {
+      try {
+        const event = JSON.parse(String(message.params.payload)) as StageEvent;
+        for (const listener of this.listeners) listener(event);
+      } catch {
+        // a malformed report is skipped
+      }
+      return;
+    }
+    if (message.method === "Target.attachedToTarget") {
+      const params = message.params as { sessionId: string; targetInfo: { type: string }; waitingForDebugger: boolean };
+      const session = params.sessionId;
+      try {
+        if (params.targetInfo.type === "iframe") {
+          await cdp.send("Page.enable", {}, session);
+          await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: INJECT }, session);
+        }
+        await cdp.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, session);
+      } finally {
+        if (params.waitingForDebugger) await cdp.send("Runtime.runIfWaitingForDebugger", {}, session).catch(() => undefined);
+      }
+    }
+  }
+
+  /** Runs an expression in the stage page and returns its value. */
+  async evaluate<T = unknown>(expression: string): Promise<T> {
+    if (!this.cdp || !this.page) throw new Error("Chrome ยังไม่พร้อม");
+    const response = await this.cdp.send(
+      "Runtime.evaluate",
+      { expression, returnByValue: true, awaitPromise: true },
+      this.page,
+    );
+    const result = response.result as { result?: { value?: T }; exceptionDetails?: { text?: string } } | undefined;
+    if (result?.exceptionDetails) throw new Error(result.exceptionDetails.text ?? "evaluate failed");
+    return result?.result?.value as T;
+  }
+
+  /** Calls `window.kuma.<name>(...args)` in the stage page. */
+  call(name: string, ...args: unknown[]): Promise<unknown> {
+    const list = args.map((arg) => JSON.stringify(arg)).join(", ");
+    return this.evaluate(`window.kuma.${name}(${list})`);
+  }
+
+  /**
+   * Shows the Chrome window fullscreen on the TV (the screen that is not the
+   * main one), or puts it away. With one screen it opens as a normal window.
+   */
+  async show(visible: boolean) {
+    if (!this.cdp || !this.targetId) return;
+    const found = await this.cdp.send("Browser.getWindowForTarget", { targetId: this.targetId });
+    const windowId = found.result?.windowId as number | undefined;
+    if (windowId === undefined) return;
+    if (!visible) {
+      await this.cdp.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "minimized" } });
+      return;
+    }
+    const [monitors, primary] = await Promise.all([availableMonitors(), primaryMonitor()]);
+    const tv = monitors.find((monitor) => monitor.name !== primary?.name) ?? null;
+    // A window must be "normal" before it can move or go fullscreen.
+    await this.cdp.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "normal" } });
+    if (tv) {
+      const scale = tv.scaleFactor || 1;
+      await this.cdp.send("Browser.setWindowBounds", {
+        windowId,
+        bounds: {
+          left: Math.round(tv.position.x / scale),
+          top: Math.round(tv.position.y / scale),
+          width: Math.round(tv.size.width / scale),
+          height: Math.round(tv.size.height / scale),
+        },
+      });
+      await this.cdp.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "fullscreen" } });
+    }
+    await this.cdp.send("Target.activateTarget", { targetId: this.targetId }).catch(() => undefined);
+  }
+
+  /** Closes Chrome. */
+  async stop() {
+    this.cdp?.close();
+    this.cdp = null;
+    this.page = null;
+    await invoke("chrome_stage_stop").catch(() => undefined);
+    this.setState("off");
+  }
+}
+
+export const chromeStage = new ChromeStage();
+
+/** Whether this machine needs Chrome for YouTube audio (WebKit, i.e. the Mac). */
+export const CHROME_STAGE_USEFUL = !navigator.userAgent.includes("Chrome/");
+
+/**
+ * The host's handle on a clip that plays in the Chrome window. Same shape as
+ * the IFrame API player; the clock comes from the page's `time` reports.
+ */
+export class ChromeYouTube implements YouTubeController {
+  private current = 0;
+  private duration = 0;
+  private state = -1;
+  private reportedAt = performance.now();
+  private rate = 1;
+  private rates: number[] = [1];
+
+  update(event: StageEvent) {
+    if (event.type === "ready") {
+      this.duration = event.duration;
+      if (Array.isArray(event.rates) && event.rates.length > 0) this.rates = event.rates;
+    } else if (event.type === "state") {
+      this.current = this.getCurrentTime();
+      this.reportedAt = performance.now();
+      this.state = event.state;
+    } else if (event.type === "time") {
+      this.current = event.current;
+      this.duration = event.duration;
+      this.state = event.state;
+      if (event.rate > 0) this.rate = event.rate;
+      this.reportedAt = performance.now();
+    }
+  }
+
+  destroy() {
+    void chromeStage.call("stop").catch(() => undefined);
+  }
+
+  setVolume(volume: number) {
+    void chromeStage.call("setVolume", volume).catch(() => undefined);
+  }
+
+  pauseVideo() {
+    this.current = this.getCurrentTime();
+    this.reportedAt = performance.now();
+    this.state = 2;
+    void chromeStage.call("pause").catch(() => undefined);
+  }
+
+  playVideo() {
+    void chromeStage.call("play").catch(() => undefined);
+  }
+
+  seekTo(seconds: number) {
+    this.current = seconds;
+    this.reportedAt = performance.now();
+    void chromeStage.call("seek", seconds).catch(() => undefined);
+  }
+
+  getCurrentTime() {
+    if (this.state !== 1) return this.current;
+    const since = ((performance.now() - this.reportedAt) / 1000) * this.rate;
+    return this.duration > 0 ? Math.min(this.duration, this.current + since) : this.current + since;
+  }
+
+  getDuration() {
+    return this.duration;
+  }
+
+  getPlayerState() {
+    return this.state;
+  }
+
+  getAvailablePlaybackRates() {
+    return this.rates;
+  }
+
+  getPlaybackRate() {
+    return this.rate;
+  }
+
+  setPlaybackRate(rate: number) {
+    this.current = this.getCurrentTime();
+    this.reportedAt = performance.now();
+    this.rate = rate;
+    void chromeStage.call("setRate", rate).catch(() => undefined);
+  }
+}

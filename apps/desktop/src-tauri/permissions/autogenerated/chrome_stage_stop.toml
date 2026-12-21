@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-chrome-stage-stop"
+description = "Enables the chrome_stage_stop command without any pre-configured scope."
+commands.allow = ["chrome_stage_stop"]
+
+[[permission]]
+identifier = "deny-chrome-stage-stop"
+description = "Denies the chrome_stage_stop command without any pre-configured scope."
+commands.deny = ["chrome_stage_stop"]

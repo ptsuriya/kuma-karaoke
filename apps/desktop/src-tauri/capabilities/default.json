@@ -32,6 +32,9 @@
     "allow-list-drum-kits",
     "allow-list-soundfonts",
     "allow-search-lyrics",
+    "allow-chrome-stage-start",
+    "allow-chrome-stage-stop",
+    "allow-chrome-stage-available",
     {
       "identifier": "http:default",
       "allow": [
