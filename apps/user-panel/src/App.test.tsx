@@ -328,6 +328,8 @@ describe('App', () => {
     const body = JSON.parse(String(post?.init?.body))
     expect(body.media_source).toBe('youtube')
     expect(JSON.stringify(body)).toContain("Tom & Jerry's song")
+    // The old clip list is gone once the request is sent.
+    await waitFor(() => expect(screen.queryByText('คลิป YouTube')).not.toBeInTheDocument())
   })
 
   it('tells the guest where their song is in the queue', async () => {

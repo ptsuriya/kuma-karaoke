@@ -294,7 +294,7 @@ export function RequestSection({
     const timer = window.setTimeout(() => {
       void searchYoutube(code, q, 'directory', controller.signal)
         .then((items) => {
-          if (items.length > 0) setYtResults(items)
+          if (items.length > 0 && !controller.signal.aborted) setYtResults(items)
         })
         .catch(() => undefined)
     }, 350)
@@ -361,6 +361,9 @@ export function RequestSection({
       setPicked(null)
       setQuery('')
       setResults([])
+      // The clip list belonged to the old search: clear it with the box.
+      setYtResults(null)
+      setYtError(null)
       setPitchAdj(0)
       setNotice('ขอเพลงแล้ว')
       await onSubmitted()
