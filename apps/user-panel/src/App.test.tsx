@@ -121,7 +121,7 @@ describe('App', () => {
     render(<App />)
 
     fireEvent.change(await screen.findByPlaceholderText('เช่น โบว์'), { target: { value: 'โบว์' } })
-    fireEvent.change(screen.getByPlaceholderText('พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์'), {
+    fireEvent.change(screen.getByPlaceholderText('พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์…'), {
       target: { value: 'เพลง' },
     })
 
@@ -166,7 +166,7 @@ describe('App', () => {
     render(<App />)
 
     fireEvent.change(await screen.findByPlaceholderText('เช่น โบว์'), { target: { value: 'นัท' } })
-    fireEvent.change(screen.getByPlaceholderText('พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์'), {
+    fireEvent.change(screen.getByPlaceholderText('พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์…'), {
       target: { value: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' },
     })
 
@@ -225,7 +225,7 @@ describe('App', () => {
     render(<App />)
 
     fireEvent.change(await screen.findByPlaceholderText('เช่น โบว์'), { target: { value: 'A' } })
-    fireEvent.change(screen.getByPlaceholderText('พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์'), {
+    fireEvent.change(screen.getByPlaceholderText('พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์…'), {
       target: { value: 'Song' },
     })
     fireEvent.click(await screen.findByRole('button', { name: /Song A/ }))
@@ -246,7 +246,7 @@ describe('App', () => {
     render(<App />)
 
     fireEvent.change(await screen.findByPlaceholderText('เช่น โบว์'), { target: { value: 'โบว์' } })
-    fireEvent.change(screen.getByPlaceholderText('พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์'), { target: { value: 'Song' } })
+    fireEvent.change(screen.getByPlaceholderText('พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์…'), { target: { value: 'Song' } })
     fireEvent.click(await screen.findByRole('button', { name: /Song A/ }))
     fireEvent.click(screen.getByRole('button', { name: 'ขอเพลงนี้' }))
 
@@ -271,7 +271,7 @@ describe('App', () => {
     render(<App />)
 
     fireEvent.change(await screen.findByPlaceholderText('เช่น โบว์'), { target: { value: 'โบว์' } })
-    fireEvent.change(screen.getByPlaceholderText('พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์'), { target: { value: 'Song' } })
+    fireEvent.change(screen.getByPlaceholderText('พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์…'), { target: { value: 'Song' } })
     fireEvent.click(await screen.findByRole('button', { name: /Song A/ }))
     fireEvent.click(screen.getByRole('button', { name: 'ขอเพลงนี้' }))
 
@@ -315,7 +315,7 @@ describe('App', () => {
     render(<App />)
 
     fireEvent.change(await screen.findByPlaceholderText('เช่น โบว์'), { target: { value: 'หมี' } })
-    fireEvent.change(screen.getByPlaceholderText('พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์'), { target: { value: 'ทอม' } })
+    fireEvent.change(screen.getByPlaceholderText('พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์…'), { target: { value: 'ทอม' } })
     fireEvent.click(await screen.findByRole('button', { name: 'ค้น "ทอม" ทั่ว YouTube' }))
     fireEvent.click(await screen.findByText("Tom & Jerry's song"))
     // The list closes and the pick sits in the search box until cleared.

@@ -11,6 +11,12 @@ touch "$DB_DATABASE"
 php artisan migrate --force
 php artisan optimize
 
+# One-off: CLOSE_SESSIONS="CODE1 CODE2" closes those rooms at start.
+if [ -n "${CLOSE_SESSIONS:-}" ]; then
+  # shellcheck disable=SC2086
+  php artisan sessions:close $CLOSE_SESSIONS || true
+fi
+
 # Fill the YouTube clip directory once, in the background, so the server
 # starts at once. YOUTUBE_IMPORT_CHANNELS="gmmkaraoke other" (handles).
 if [ -n "${YOUTUBE_IMPORT_CHANNELS:-}" ]; then

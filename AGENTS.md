@@ -8,7 +8,8 @@ the reference-repo research brief.
 
 Every worker ticket must follow these guardrails:
 
-0. **`mhee-dev.rbru.ac.th`** (the user's university server, hosting the Laravel backend) is authorized **only for this one New Year event** (see docs/adr/0001-stack.md and docs/adr/0005-supabase-isolation.md Updates 2026-12-05). Never start, stop, or widen the Cloudflare Tunnel that exposes it to the public internet without the user doing it themselves or explicitly asking for it in this chat, each time. Never assume standing authorization to deploy other things there or run it long-term.
+0. **Event server (since 2026-12-21):** the guest queue runs on Railway (project `kuma-karaoke`, service `queue`) at `https://karaoke.kumadesign.dev`, and the Mac mini is the event host (docs/RUNBOOK-event.md). Deploy with `railway up --service queue`; never print or commit `APP_KEY` or `YOUTUBE_API_KEY`. Avoid deploying while guests are using it (a deploy restarts the server for about a minute), and never send a second deploy while one is still starting.
+   **`mhee-dev.rbru.ac.th`** (no longer used for the event) (the user's university server, hosting the Laravel backend) is authorized **only for this one New Year event** (see docs/adr/0001-stack.md and docs/adr/0005-supabase-isolation.md Updates 2026-12-05). Never start, stop, or widen the Cloudflare Tunnel that exposes it to the public internet without the user doing it themselves or explicitly asking for it in this chat, each time. Never assume standing authorization to deploy other things there or run it long-term.
 1. **Never modify `/Volumes/DriveG/dev/workspace/github/watch_together`**:
    no edits, `npm install`, builds, `git` writes, or `next dev` (it
    rewrites that repo's AGENTS.md). Read only. Copy patterns with

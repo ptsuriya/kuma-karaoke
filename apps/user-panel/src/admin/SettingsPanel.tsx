@@ -52,7 +52,15 @@ function Slider(props: {
           if (draft !== null) onCommit(draft)
           setDraft(null)
         }}
-        onBlur={() => setDraft(null)}
+        onPointerCancel={() => {
+          // A drag that turned into a scroll still sends where the thumb ended.
+          if (draft !== null) onCommit(draft)
+          setDraft(null)
+        }}
+        onBlur={() => {
+          if (draft !== null) onCommit(draft)
+          setDraft(null)
+        }}
       />
     </label>
   )
@@ -236,6 +244,8 @@ export function SettingsPanel({
         >
           <input
             className="input"
+            aria-label="ข้อความใต้โลโก้บนจอ"
+            name="banner"
             value={banner}
             maxLength={80}
             onChange={(event) => {
@@ -245,7 +255,7 @@ export function SettingsPanel({
             placeholder="เช่น สวัสดีปีใหม่ 2570"
           />
           <button type="submit" className="btn-secondary" disabled={disabled}>
-            ตั้ง
+            ตั้งข้อความ
           </button>
         </form>
       </div>

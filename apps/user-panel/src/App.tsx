@@ -423,6 +423,7 @@ export function RequestSection({
           value={singerName}
           onChange={(e) => setSingerName(e.target.value)}
           placeholder="เช่น โบว์"
+          name="singer"
           autoComplete="nickname"
           maxLength={60}
         />
@@ -443,7 +444,12 @@ export function RequestSection({
             setError(null)
             setNotice(null)
           }}
-          placeholder="พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์"
+          placeholder="พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์…"
+          type="search"
+          enterKeyHint="search"
+          autoCorrect="off"
+          autoCapitalize="off"
+          spellCheck={false}
           autoComplete="off"
         />
         {query || picked ? (

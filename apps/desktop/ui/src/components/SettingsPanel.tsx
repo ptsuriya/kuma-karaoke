@@ -261,7 +261,13 @@ export function SettingsPanel(props: {
               <button
                 type="button"
                 disabled={Number(guestLimit) === sync.config.guestLimit && sync.hasSession}
-                onClick={() => void sync.saveGuestRules(Number(guestLimit))}
+                onClick={() => {
+                  // 1-20, whatever was typed (an empty box keeps the current limit).
+                  const typed = Math.round(Number(guestLimit));
+                  const limit = Number.isFinite(typed) && typed > 0 ? Math.min(20, typed) : sync.config.guestLimit;
+                  setGuestLimit(String(limit));
+                  void sync.saveGuestRules(limit);
+                }}
               >
                 บันทึก
               </button>
