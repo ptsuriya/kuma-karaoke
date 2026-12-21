@@ -823,9 +823,10 @@ kbd {
 .mixer-loudness[aria-checked="true"] .mixer-toggle::after { transform: translateX(22px); }
 .mixer-heading, .mixer-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .mixer-heading h2, .mixer-section-heading strong, .mixer-channel-section h2 { color: var(--bark); font-size: 16px; font-weight: 800; line-height: 1.5; }
-.mixer-heading button { min-height: 38px; font-size: 14px; }
-.mixer-presets { display: flex; flex-wrap: wrap; gap: 8px; }
-.mixer-presets button { min-height: 38px; padding: 4px 14px; font-size: 14px; }
+.mixer-heading button { min-height: 32px; padding: 2px 12px; font-size: 13px; border-width: 2px; box-shadow: none; }
+/* Presets as an even grid of light chips: no drop shadow, so a full panel of them stays calm. */
+.mixer-presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 10px 8px; margin-block: 6px 10px; }
+.mixer-presets button { min-height: 34px; padding: 2px 8px; font-size: 14px; border-width: 2px; box-shadow: none; white-space: nowrap; }
 .mixer-presets button[aria-pressed="true"] { background: var(--gold); }
 /* 10-band graphic EQ: a dark display with the response curve, faders below. */
 .eq-actions { display: inline-flex; gap: 8px; }

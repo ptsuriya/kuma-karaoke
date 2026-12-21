@@ -50,7 +50,7 @@ import {
   type YouTubeController,
   type YouTubeEmbedStatus,
 } from "./youtube";
-import { connectAi, setAiAmount, startAi, watchAi, type AiState } from "./aiVocal";
+import { connectAi, setAiAmount, setAiInChrome, startAi, watchAi, type AiState } from "./aiVocal";
 import { emitStage, listenStage, type StageState, type StageStatus } from "./stage/bus";
 import { RemoteYouTube } from "./stage/remote";
 import { CHROME_STAGE_USEFUL, chromeStage, type ChromeState } from "./chromeStage";
@@ -330,7 +330,8 @@ function App() {
   }
 
   // The vocal-removal worker runs in the window that holds the clip.
-  const clipAiState = stageOpen ? stageAi : aiState;
+  // With Chrome the clip, and so the worker, stays in Chrome whichever window shows lyrics.
+  const clipAiState = stageOpen && !chromeActive ? stageAi : aiState;
   // Left-right stands in until the network is ready, and if it cannot run.
   const vocalEngine = vocalAi && clipAiState === "ready" ? "ai" : "classic";
 
@@ -573,14 +574,14 @@ function App() {
   }, [vocalAi]);
 
   // Loading takes a GPU and 40 MB, so wait until someone asks for a cut.
-  // The AI vocal remover needs a port into the clip's frame; the Chrome window has none.
-  const aiWanted = YOUTUBE_AUDIO_AVAILABLE && !chromeActive && vocalAi && vocalCut > 0 && !!video;
+  const aiWanted = YOUTUBE_AUDIO_AVAILABLE && vocalAi && vocalCut > 0 && !!video;
+  useEffect(() => setAiInChrome(chromeActive), [chromeActive]);
   useEffect(() => {
-    if (aiWanted && !stageOpen) startAi();
-  }, [aiWanted, stageOpen]);
+    if (aiWanted && (!stageOpen || chromeActive)) startAi();
+  }, [aiWanted, stageOpen, chromeActive]);
 
   useEffect(() => {
-    if (aiState === "ready" && video && !stageOpenRef.current) connectAi();
+    if (aiState === "ready" && video && (!stageOpenRef.current || chromeActiveRef.current)) connectAi();
   }, [aiState]);
 
   useEffect(() => {
@@ -1088,7 +1089,7 @@ function App() {
     youtubePlayerRef.current = player;
     sendEmbedCommand(player, "key", { semitones: videoPitch });
     sendEmbedCommand(player, "eq", { gains: eqBypassRef.current ? FLAT_EQ : youtubeEq });
-    if (!stageOpenRef.current) connectAi();
+    if (!stageOpenRef.current || chromeActiveRef.current) connectAi();
     sendVocals();
     applyVideoTempo(player, videoTempoWanted.current, true);
   }
@@ -1450,7 +1451,8 @@ function App() {
       joinCode,
       volume,
       loudness,
-      aiWanted,
+      // With Chrome the worker runs there, started from here.
+      aiWanted: aiWanted && !chromeActive,
       queueHeld,
     };
     stageStateRef.current = state;

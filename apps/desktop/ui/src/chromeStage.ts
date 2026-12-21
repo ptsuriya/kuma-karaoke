@@ -24,7 +24,71 @@ const INJECT = [
   "\n})();",
 ].join("");
 
+/**
+ * The vocal-removal worker, run by the stage page itself so its audio port can
+ * reach the YouTube frame. Its files (public/ai, copied there by
+ * copy-ai-assets.mjs) never go to the server: Chrome asks for them under
+ * kuma-ai/ next to the stage page, and the app answers from its own bundle
+ * (see serveAi), so the model stays on this machine.
+ */
+const AI_STAGE = `(() => {
+  if (window !== window.top) return;
+  let worker = null, sizes = null;
+  const emit = (data) => { try { window.kumaEmit(JSON.stringify({ type: "ai", data })); } catch {} };
+  window.kumaAi = {
+    boot() {
+      if (worker) return true;
+      worker = new Worker("kuma-ai/worker.js", { type: "module" });
+      worker.onerror = (event) => emit({ type: "failed", reason: "load", detail: event.message || "worker" });
+      worker.onmessage = ({ data }) => {
+        if (data && data.type === "ready") sizes = { chunk: data.chunk, shift: data.shift };
+        emit(data);
+      };
+      worker.postMessage({ type: "boot" });
+      return true;
+    },
+    connect() {
+      const frame = document.querySelector("#player iframe");
+      if (!worker || !sizes || !frame || !frame.contentWindow) return false;
+      const channel = new MessageChannel();
+      worker.postMessage({ type: "audio" }, [channel.port1]);
+      frame.contentWindow.postMessage({ source: "kuma-yt-embed-cmd", type: "ai-port", ...sizes }, "*", [channel.port2]);
+      return true;
+    },
+    amount(value) { if (worker) worker.postMessage({ type: "amount", value }); return true; },
+    stop() { if (worker) worker.terminate(); worker = null; sizes = null; return true; },
+  };
+})();`;
+
+/** What Chrome may ask for under kuma-ai/, and its content type. */
+const AI_FILES: Record<string, string> = {
+  "worker.js": "text/javascript",
+  "stream.js": "text/javascript",
+  "vendor/ort.webgpu.min.mjs": "text/javascript",
+  "vendor/ort-wasm-simd-threaded.asyncify.mjs": "text/javascript",
+  "vendor/ort-wasm-simd-threaded.asyncify.wasm": "application/wasm",
+  "vendor/vocal-remover-v4.onnx": "application/octet-stream",
+};
+const AI_URL_PATTERN = "*://karaoke.kumadesign.dev/guest/kuma-ai/*";
+
+/** A file of the app's bundle as base64, which is how DevTools takes a response body. */
+async function bundleBase64(path: string): Promise<string> {
+  const response = await fetch(path);
+  if (!response.ok) throw new Error(`${path}: ${response.status}`);
+  const blob = await response.blob();
+  const url = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+  return url.slice(url.indexOf(",") + 1);
+}
+
+export type AiMessage = { type: string; [key: string]: unknown };
+
 export type StageEvent =
+  | { type: "ai"; data: AiMessage }
   | { type: "page" }
   | { type: "ready"; duration: number; rates: number[] }
   | { type: "state"; state: number }
@@ -169,6 +233,9 @@ export class ChromeStage {
     await cdp.send("Runtime.enable", {}, page);
     await cdp.send("Runtime.addBinding", { name: "kumaEmit" }, page);
     await cdp.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, page);
+    // On the browser session, so the worker's own requests are caught too.
+    await cdp.send("Fetch.enable", { patterns: [{ urlPattern: AI_URL_PATTERN }] });
+    await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: AI_STAGE }, page);
     // A page loaded before the binding existed: reload so every frame starts injected.
     await cdp.send("Page.enable", {}, page);
     await cdp.send("Page.reload", {}, page);
@@ -187,6 +254,10 @@ export class ChromeStage {
       void cdp.send("Page.screencastFrameAck", { sessionId: params.sessionId }, this.page).catch(() => undefined);
       const url = `data:image/jpeg;base64,${params.data}`;
       for (const listener of this.frameListeners) listener(url);
+      return;
+    }
+    if (message.method === "Fetch.requestPaused" && !message.sessionId) {
+      await this.serveAi(cdp, message.params as { requestId: string; request: { url: string } });
       return;
     }
     if (message.method === "Runtime.bindingCalled" && message.params?.name === "kumaEmit") {
@@ -210,6 +281,28 @@ export class ChromeStage {
       } finally {
         if (params.waitingForDebugger) await cdp.send("Runtime.runIfWaitingForDebugger", {}, session).catch(() => undefined);
       }
+    }
+  }
+
+  /** Answers Chrome's request for one of the vocal remover's files from the app's bundle. */
+  private async serveAi(cdp: Cdp, params: { requestId: string; request: { url: string } }) {
+    const name = new URL(params.request.url).pathname.split("/kuma-ai/")[1] ?? "";
+    const type = AI_FILES[name];
+    try {
+      if (!type) throw new Error(`not served: ${name}`);
+      const body = await bundleBase64(`/ai/${name}`);
+      await cdp.send("Fetch.fulfillRequest", {
+        requestId: params.requestId,
+        responseCode: 200,
+        body,
+        responseHeaders: [
+          { name: "Content-Type", value: type },
+          { name: "Cache-Control", value: "no-store" },
+        ],
+      });
+    } catch (error) {
+      console.warn("[kuma-ai] chrome", error);
+      await cdp.send("Fetch.failRequest", { requestId: params.requestId, errorReason: "FileNotFound" }).catch(() => undefined);
     }
   }
 
