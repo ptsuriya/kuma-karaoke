@@ -1058,3 +1058,15 @@ html { -webkit-tap-highlight-color: transparent; }
 .mic-card .avatar { border-width: 3px; }
 .mic-choices .chip { flex: 1; }
 .mic-other { display: grid; gap: 8px; }
+
+/* Character maker (character.ts): the figure, part tabs, chips and colour swatches. */
+.avatar-character { background: var(--panel-2); }
+.avatar-character svg { width: 100%; height: 100%; }
+.maker { display: grid; gap: 10px; margin-top: 12px; padding: 12px; border: 2px solid var(--line); border-radius: 18px; background: var(--panel-2); }
+.maker-figure { justify-self: center; width: 150px; }
+.maker-figure svg { display: block; width: 100%; height: auto; }
+.maker-part { display: grid; gap: 6px; }
+.maker-opts { display: flex; flex-wrap: wrap; gap: 8px; }
+.maker-swatch { width: 40px; height: 40px; padding: 0; border: 2px solid var(--ink, #2a1010); border-radius: 50%; cursor: pointer; }
+.maker-swatch.is-on { outline: 3px solid var(--accent); outline-offset: 2px; }
+.maker-actions { justify-content: space-between; }

@@ -1,6 +1,7 @@
 import type { QueueItem } from "../useQueue";
 import { MYSTERY_NAME } from "../avatars";
 import { AvatarBadge } from "./AvatarBadge";
+import { characterSvg } from "../character";
 
 /** How long the "next singer" screen stays before the song starts. */
 export const INTRO_MS = 5000;
@@ -16,7 +17,6 @@ export function IntroScreen({ item }: { item: QueueItem }) {
   const artist = item.kind === "midi" ? item.artist : "YouTube";
   return (
     <div className="intro-screen" role="status" aria-live="polite">
-      <div className="intro-rays" aria-hidden="true" />
       <div className="intro-band">
         <p className="intro-title">{item.title}</p>
         <p className="intro-artist">{artist}</p>
@@ -26,8 +26,14 @@ export function IntroScreen({ item }: { item: QueueItem }) {
         </p>
       </div>
       <div className="intro-avatar">
+        {/* Rays turn around the singer, not the screen. */}
+        <span className="intro-rays" aria-hidden="true" />
         <span className="intro-burst" aria-hidden="true" />
-        <AvatarBadge avatar={avatar} name={name} size={260} />
+        {avatar?.kind === "character" ? (
+          <div className="intro-character" dangerouslySetInnerHTML={{ __html: characterSvg(avatar.look, "full") }} />
+        ) : (
+          <AvatarBadge avatar={avatar} name={name} size={260} />
+        )}
       </div>
       <div className="intro-timer" aria-hidden="true">
         <i style={{ animationDuration: `${INTRO_MS}ms` }} />

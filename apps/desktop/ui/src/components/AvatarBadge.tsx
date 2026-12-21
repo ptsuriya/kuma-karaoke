@@ -1,4 +1,5 @@
 import { presetById, type Avatar } from "../avatars";
+import { characterSvg } from "../character";
 
 /** A singer's round avatar: their preset animal, their photo, or the black "?" when unnamed. */
 export function AvatarBadge(props: { avatar?: Avatar | null; name?: string; size?: number; className?: string }) {
@@ -11,6 +12,17 @@ export function AvatarBadge(props: { avatar?: Avatar | null; name?: string; size
       <span className={className} style={style} aria-hidden="true">
         <img src={avatar.data} alt="" />
       </span>
+    );
+  }
+  if (avatar?.kind === "character") {
+    // Only whitelisted part names reach the SVG (parseLook), so it is safe to inline.
+    return (
+      <span
+        className={`${className} is-character`}
+        style={style}
+        aria-hidden="true"
+        dangerouslySetInnerHTML={{ __html: characterSvg(avatar.look, "head") }}
+      />
     );
   }
   if (avatar?.kind === "mystery") {

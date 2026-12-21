@@ -67,6 +67,24 @@ class AvatarApiTest extends TestCase
         $list->assertJsonPath('0.extra.title', 'เพลงทดสอบ');
     }
 
+    public function test_character_avatar_is_accepted_and_reaches_host_sync(): void
+    {
+        $this->makeSession();
+        $look = ['skin' => 'f6c9a0', 'hair' => 'long', 'hairColor' => '2b1a14', 'glasses' => 'round'];
+        $this->postJson('/api/sessions/AVA234/requests', $this->payload(['kind' => 'character', 'look' => $look]))
+            ->assertCreated();
+
+        $this->getJson('/api/sessions/AVA234/requests', ['Authorization' => "Bearer {$this->hostToken}"])
+            ->assertJsonPath('0.extra.avatar', ['kind' => 'character', 'look' => $look]);
+    }
+
+    public function test_character_with_markup_in_a_part_is_rejected(): void
+    {
+        $this->makeSession();
+        $this->postJson('/api/sessions/AVA234/requests', $this->payload(['kind' => 'character', 'look' => ['hair' => '"/><script>']]))
+            ->assertUnprocessable();
+    }
+
     public function test_mystery_avatar_is_accepted(): void
     {
         $this->makeSession();

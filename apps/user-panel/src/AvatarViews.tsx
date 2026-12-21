@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
 import { AVATAR_PRESETS, MYSTERY_NAME, presetById, type Avatar } from './avatars'
 import { NAME_MAX, photoAvatarFromFile, type MicChoice, type Profile } from './profile'
+import { characterSvg, DEFAULT_LOOK, LOOK_LABELS, LOOK_OPTIONS, randomLook, type CharacterLook } from './character'
 
 /** A round avatar. No avatar: the name's first letter on a muted circle. */
 export function AvatarBadge({
@@ -15,6 +16,17 @@ export function AvatarBadge({
   const style = { width: size, height: size, fontSize: Math.round(size * 0.58) }
   if (avatar?.kind === 'photo') {
     return <img className="avatar" style={style} src={avatar.data} alt="" />
+  }
+  if (avatar?.kind === 'character') {
+    // Only whitelisted part names reach the SVG (parseLook), so it is safe to inline.
+    return (
+      <span
+        className="avatar avatar-character"
+        style={style}
+        aria-hidden="true"
+        dangerouslySetInnerHTML={{ __html: characterSvg(avatar.look, 'head') }}
+      />
+    )
   }
   if (avatar?.kind === 'mystery') {
     return (
@@ -53,6 +65,7 @@ function sameAvatar(a: Avatar, b: Avatar): boolean {
   if (a.kind !== b.kind) return false
   if (a.kind === 'preset' && b.kind === 'preset') return a.id === b.id
   if (a.kind === 'photo' && b.kind === 'photo') return a.data === b.data
+  if (a.kind === 'character' && b.kind === 'character') return JSON.stringify(a.look) === JSON.stringify(b.look)
   return true
 }
 
@@ -67,6 +80,8 @@ export function AvatarPicker({
   label: string
 }) {
   const [busy, setBusy] = useState(false)
+  const [making, setMaking] = useState(false)
+  const [lastLook, setLastLook] = useState<CharacterLook>(value.kind === 'character' ? value.look : DEFAULT_LOOK)
   const [error, setError] = useState<string | null>(null)
   const fileId = useId()
 
@@ -104,6 +119,19 @@ export function AvatarPicker({
             </button>
           )
         })}
+        <button
+          type="button"
+          role="radio"
+          aria-checked={value.kind === 'character'}
+          className={`avatar-tile photo-tile${value.kind === 'character' ? ' is-on' : ''}`}
+          onClick={() => {
+            setMaking(true)
+            if (value.kind !== 'character') onChange({ kind: 'character', look: lastLook })
+          }}
+        >
+          <AvatarBadge avatar={{ kind: 'character', look: value.kind === 'character' ? value.look : lastLook }} size={44} />
+          <span className="photo-label">สร้างตัวละคร</span>
+        </button>
         <label
           className={`avatar-tile photo-tile${value.kind === 'photo' ? ' is-on' : ''}`}
           role="radio"
@@ -128,7 +156,102 @@ export function AvatarPicker({
           />
         </label>
       </div>
+      {making && value.kind === 'character' ? (
+        <CharacterMaker
+          look={value.look}
+          onChange={(look) => {
+            setLastLook(look)
+            onChange({ kind: 'character', look })
+          }}
+          onDone={() => setMaking(false)}
+        />
+      ) : null}
       {error ? <div className="form-error" role="alert">{error}</div> : null}
+    </div>
+  )
+}
+
+const MAKER_TABS: { label: string; parts: (keyof CharacterLook)[] }[] = [
+  { label: 'ผม', parts: ['hair', 'hairColor'] },
+  { label: 'หน้า', parts: ['skin', 'eyes', 'mouth'] },
+  { label: 'แว่น', parts: ['glasses'] },
+  { label: 'เสื้อ', parts: ['shirt', 'logo'] },
+  { label: 'รูปร่าง', parts: ['height'] },
+]
+const PART_LABELS: Record<keyof CharacterLook, string> = {
+  hair: 'ทรงผม', hairColor: 'สีผม', skin: 'สีผิว', eyes: 'ตา', mouth: 'ปาก',
+  glasses: 'แว่น', shirt: 'สีเสื้อ', logo: 'ลายบนอก', height: 'ความสูง',
+}
+const COLOUR_PARTS = new Set<keyof CharacterLook>(['skin', 'hairColor', 'shirt'])
+
+/** Build a character: the figure on top, then one tab of parts at a time. */
+function CharacterMaker({
+  look,
+  onChange,
+  onDone,
+}: {
+  look: CharacterLook
+  onChange: (look: CharacterLook) => void
+  onDone: () => void
+}) {
+  const [tab, setTab] = useState(0)
+  return (
+    <div className="maker">
+      <div className="maker-figure" aria-hidden="true" dangerouslySetInnerHTML={{ __html: characterSvg(look, 'full') }} />
+      <div className="chip-row maker-tabs" role="tablist" aria-label="ส่วนของตัวละคร">
+        {MAKER_TABS.map((entry, index) => (
+          <button
+            key={entry.label}
+            type="button"
+            role="tab"
+            aria-selected={tab === index}
+            className={`chip${tab === index ? ' is-on' : ''}`}
+            onClick={() => setTab(index)}
+          >
+            {entry.label}
+          </button>
+        ))}
+      </div>
+      {MAKER_TABS[tab].parts.map((part) => (
+        <div key={part} className="maker-part">
+          <span className="field-label">{PART_LABELS[part]}</span>
+          <div className="maker-opts" role="radiogroup" aria-label={PART_LABELS[part]}>
+            {LOOK_OPTIONS[part].map((option) =>
+              COLOUR_PARTS.has(part) ? (
+                <button
+                  key={option}
+                  type="button"
+                  role="radio"
+                  aria-checked={look[part] === option}
+                  aria-label={`#${option}`}
+                  className={`maker-swatch${look[part] === option ? ' is-on' : ''}`}
+                  style={{ background: `#${option}` }}
+                  onClick={() => onChange({ ...look, [part]: option })}
+                />
+              ) : (
+                <button
+                  key={option}
+                  type="button"
+                  role="radio"
+                  aria-checked={look[part] === option}
+                  className={`chip${look[part] === option ? ' is-on' : ''}`}
+                  onClick={() => onChange({ ...look, [part]: option })}
+                >
+                  {LOOK_LABELS[option] ?? option}
+                </button>
+              ),
+            )}
+          </div>
+        </div>
+      ))}
+      <div className="actions maker-actions">
+        <button type="button" className="btn-secondary" onClick={() => onChange(randomLook())}>
+          🎲 สุ่ม
+        </button>
+        <button type="button" className="btn-primary" onClick={onDone}>
+          เสร็จ
+        </button>
+      </div>
     </div>
   )
 }

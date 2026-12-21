@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PROTOTYPE · ตัวละคร KUMA</title>
+<!--
+  PROTOTYPE, throwaway. Question: does an original full-body chibi singer,
+  built from layered SVG parts and animated with CSS poses, feel right for
+  KUMA (phone creator + "next singer" screen)? Not production code.
+-->
+<style>
+  :root { --bark:#2a1010; --cream:#fdf6ec; --gold:#eec65d; --terra:#c86858; --stage:#3a1626; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; font-family: Kanit, "Noto Sans Thai", system-ui, sans-serif; background: radial-gradient(120% 90% at 50% 0%, #6a2a48, var(--stage) 70%); color: var(--cream); }
+  .wrap { display:grid; grid-template-columns: minmax(280px, 1fr) minmax(300px, 420px); gap: 24px; max-width: 1100px; margin: 0 auto; padding: 24px; }
+  @media (max-width: 760px) { .wrap { grid-template-columns: 1fr; } }
+  h1 { margin: 0 0 4px; color: var(--gold); font-size: 26px; }
+  .tag { display:inline-block; padding:2px 10px; border-radius:999px; background:var(--gold); color:var(--bark); font-size:12px; font-weight:700; }
+  .stagebox { position: relative; display:grid; place-items:end center; min-height: 460px; border: 3px solid var(--bark); border-radius: 24px; background:
+      radial-gradient(60% 40% at 50% 100%, rgba(238,198,93,.45), transparent 70%),
+      repeating-conic-gradient(from 0deg at 50% 110%, rgba(238,198,93,.12) 0 6deg, transparent 6deg 14deg), #4a1d33; overflow:hidden; box-shadow: 6px 6px 0 var(--gold); }
+  .stagebox svg { width: min(100%, 340px); height: auto; overflow: visible; }
+  .poses { display:flex; flex-wrap:wrap; gap:8px; margin-top: 14px; }
+  button, .chip { font: inherit; cursor: pointer; border: 2px solid var(--bark); border-radius: 999px; padding: 6px 14px; background: var(--cream); color: var(--bark); font-weight: 700; min-height: 40px; }
+  button[aria-pressed="true"] { background: var(--gold); }
+  .panel { padding: 16px; border: 3px solid var(--bark); border-radius: 22px; background: var(--cream); color: var(--bark); box-shadow: 6px 6px 0 var(--terra); }
+  .tabs { display:flex; gap:6px; margin-bottom: 12px; flex-wrap: wrap; }
+  .group { margin: 10px 0 14px; }
+  .group > span { display:block; font-size: 13px; color: #7a4838; margin-bottom: 6px; }
+  .opts { display:flex; flex-wrap:wrap; gap:8px; }
+  .sw { width: 38px; height: 38px; padding: 0; border-radius: 50%; min-height: 0; }
+  .sw[aria-pressed="true"] { outline: 3px solid var(--gold); outline-offset: 2px; }
+  .state { margin-top: 12px; font: 12px ui-monospace, monospace; white-space: pre-wrap; color:#7a4838; background:#f6e8d6; padding:8px; border-radius:10px; }
+
+  /* ── Character rig: each limb turns around its joint ── */
+  .rig * { transform-box: view-box; }
+  .arm-l { transform-origin: 72px 168px; }
+  .arm-r { transform-origin: 128px 168px; }
+  .head  { transform-origin: 100px 150px; }
+  .body  { transform-origin: 100px 270px; }
+  .mic { opacity: 0; }
+
+  /* idle: breathe + blink */
+  .pose-idle .body { animation: breathe 2.4s ease-in-out infinite; }
+  .pose-idle .arm-l { transform: rotate(8deg); } .pose-idle .arm-r { transform: rotate(-8deg); }
+  /* wave */
+  .pose-wave .arm-l { transform: rotate(8deg); }
+  .pose-wave .arm-r { animation: wave .9s ease-in-out infinite; }
+  .pose-wave .head { animation: tilt 1.8s ease-in-out infinite; }
+  /* sing: mic to mouth, bounce, mouth open */
+  .pose-sing .arm-r { opacity: 0; }
+  .mic-front { display: none; } .pose-sing .mic-front { display: inline; }
+  .pose-sing .arm-l { animation: sway-arm 1.2s ease-in-out infinite; }
+  
+  .pose-sing .body { animation: bounce .6s ease-in-out infinite; }
+  .pose-sing .head { animation: tilt 1.2s ease-in-out infinite; }
+  /* cheer: both arms up, jump */
+  .pose-cheer .arm-l { animation: cheer-l .5s ease-in-out infinite alternate; }
+  .pose-cheer .arm-r { animation: cheer-r .5s ease-in-out infinite alternate; }
+  .pose-cheer .body { animation: jump .5s ease-in-out infinite alternate; }
+  /* dance: sway side to side, arms alternate */
+  .pose-dance .body { animation: dance 1s ease-in-out infinite; }
+  .pose-dance .arm-l { animation: dance-l 1s ease-in-out infinite; }
+  .pose-dance .arm-r { animation: dance-r 1s ease-in-out infinite; }
+  /* bow */
+  .pose-bow .body { animation: bow 2.2s ease-in-out infinite; }
+  .pose-bow .arm-l { transform: rotate(-10deg); } .pose-bow .arm-r { transform: rotate(10deg); }
+
+  @keyframes breathe { 50% { transform: scaleY(1.02); } }
+  @keyframes wave { 0%,100% { transform: rotate(-150deg); } 50% { transform: rotate(-120deg); } }
+  @keyframes tilt { 0%,100% { transform: rotate(-4deg); } 50% { transform: rotate(4deg); } }
+  @keyframes sway-arm { 0%,100% { transform: rotate(20deg); } 50% { transform: rotate(45deg); } }
+  @keyframes bounce { 50% { transform: translateY(-6px); } }
+  @keyframes cheer-l { from { transform: rotate(140deg); } to { transform: rotate(165deg); } }
+  @keyframes cheer-r { from { transform: rotate(-140deg); } to { transform: rotate(-165deg); } }
+  @keyframes jump { from { transform: translateY(0); } to { transform: translateY(-18px); } }
+  @keyframes dance { 0%,100% { transform: rotate(-6deg) translateX(-6px); } 50% { transform: rotate(6deg) translateX(6px); } }
+  @keyframes dance-l { 0%,100% { transform: rotate(120deg); } 50% { transform: rotate(20deg); } }
+  @keyframes dance-r { 0%,100% { transform: rotate(-20deg); } 50% { transform: rotate(-120deg); } }
+  @keyframes bow { 0%,30%,100% { transform: rotate(0); } 50%,80% { transform: rotate(18deg); } }
+  .blink { animation: blink 4s infinite; transform-origin: 100px 104px; }
+  @keyframes blink { 0%,94%,100% { transform: scaleY(1); } 96% { transform: scaleY(.1); } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <section>
+    <h1>ตัวละครนักร้อง KUMA <span class="tag">ต้นแบบ ทดลองเท่านั้น</span></h1>
+    <p style="margin:0 0 12px;opacity:.85">แต่งตัวละครทางขวา แล้วกดท่าทางข้างล่าง</p>
+    <div class="stagebox"><svg id="char" viewBox="0 0 200 300" aria-label="ตัวละคร"></svg></div>
+    <div class="poses" id="poses"></div>
+  </section>
+  <section class="panel">
+    <div class="tabs" id="tabs"></div>
+    <div id="groups"></div>
+    <button id="random" style="margin-top:6px">🎲 สุ่ม</button>
+    <div class="state" id="state"></div>
+  </section>
+</div>
+<script>
+const INK = "#2a1010";
+const OPTIONS = {
+  skin: ["#ffe0c4", "#f6c9a0", "#e5a878", "#c98a5a", "#9a6240", "#6b4230"],
+  hairColor: ["#2b1a14", "#5a3422", "#9a5a2c", "#d9a441", "#e86a4a", "#f2a6c0", "#7a6cf0", "#e9e4dc"],
+  hair: ["short", "spiky", "bob", "long", "bun", "twin", "cap"],
+  eyes: ["dot", "happy", "sparkle", "wink"],
+  mouth: ["smile", "grin", "cat", "o"],
+  glasses: ["none", "round", "square", "sun"],
+  shirt: ["#ff5c8a", "#4aa3ff", "#2f2f3a", "#57c08a", "#ffcf4a", "#a77bf0", "#ffffff"],
+  logo: ["star", "note", "heart", "none"],
+  height: ["short", "mid", "tall"],
+};
+const LABELS = { short:"สั้น", spiky:"ตั้ง", bob:"บ๊อบ", long:"ยาว", bun:"มวย", twin:"แกละ", cap:"หมวก",
+  dot:"ตาจุด", happy:"ยิ้มตา", sparkle:"ตาวิ้ง", wink:"ขยิบ", smile:"ยิ้ม", grin:"ยิ้มกว้าง", cat:"ω", o:"โอ้",
+  none:"ไม่มี", round:"กลม", square:"เหลี่ยม", sun:"แว่นดำ", star:"ดาว", note:"โน้ต", heart:"หัวใจ", mid:"กลาง", tall:"สูง" };
+const TABS = [
+  ["ผม", ["hair", "hairColor"]],
+  ["หน้า", ["skin", "eyes", "mouth"]],
+  ["แว่น", ["glasses"]],
+  ["เสื้อ", ["shirt", "logo"]],
+  ["รูปร่าง", ["height"]],
+];
+const GROUP_LABEL = { hair:"ทรงผม", hairColor:"สีผม", skin:"สีผิว", eyes:"ตา", mouth:"ปาก", glasses:"แว่น", shirt:"สีเสื้อ", logo:"ลายบนอก (โลโก้ KUMA ใส่ทีหลัง)", height:"ความสูง" };
+const POSES = [["idle","ยืนรอ"],["wave","โบกมือ"],["sing","ร้องเพลง"],["cheer","เชียร์"],["dance","เต้น"],["bow","โค้ง"]];
+
+let look = { skin:OPTIONS.skin[1], hairColor:OPTIONS.hairColor[0], hair:"short", eyes:"happy", mouth:"smile", glasses:"none", shirt:OPTIONS.shirt[0], logo:"star", height:"mid" };
+let pose = "wave", tab = 0;
+
+const s = (strings, ...v) => strings.reduce((a, x, i) => a + x + (i < v.length ? v[i] : ""), "");
+
+function hairBack(h, c) {
+  if (h === "long") return s`<path d="M42 92 Q38 170 58 182 L142 182 Q162 170 158 92 Z" fill="${c}" stroke="${INK}" stroke-width="4"/>`;
+  if (h === "bob") return s`<path d="M40 92 Q38 140 56 146 L144 146 Q162 140 160 92 Z" fill="${c}" stroke="${INK}" stroke-width="4"/>`;
+  if (h === "twin") return s`<ellipse cx="34" cy="126" rx="14" ry="26" fill="${c}" stroke="${INK}" stroke-width="4"/><ellipse cx="166" cy="126" rx="14" ry="26" fill="${c}" stroke="${INK}" stroke-width="4"/>`;
+  if (h === "bun") return s`<circle cx="100" cy="30" r="18" fill="${c}" stroke="${INK}" stroke-width="4"/>`;
+  return "";
+}
+function hairFront(h, c, shirt) {
+  switch (h) {
+    case "short": return s`<path d="M40 96 Q40 44 100 40 Q160 44 160 96 Q140 70 112 72 Q100 58 84 74 Q60 70 40 96 Z" fill="${c}" stroke="${INK}" stroke-width="4" stroke-linejoin="round"/>`;
+    case "spiky": return s`<path d="M40 98 L46 62 L58 72 L64 40 L80 60 L92 30 L104 56 L120 32 L128 62 L142 46 L148 74 L160 98 Q130 74 100 78 Q70 74 40 98 Z" fill="${c}" stroke="${INK}" stroke-width="4" stroke-linejoin="round"/>`;
+    case "bob": case "long": return s`<path d="M38 104 Q36 42 100 40 Q164 42 162 104 Q150 76 128 74 Q110 66 100 80 Q90 66 72 74 Q50 76 38 104 Z" fill="${c}" stroke="${INK}" stroke-width="4" stroke-linejoin="round"/>`;
+    case "bun": case "twin": return s`<path d="M40 96 Q42 46 100 42 Q158 46 160 96 Q148 66 100 66 Q52 66 40 96 Z" fill="${c}" stroke="${INK}" stroke-width="4"/>`;
+    case "cap": return s`<path d="M40 88 Q44 38 100 38 Q156 38 160 88 Z" fill="${shirt}" stroke="${INK}" stroke-width="4"/><path d="M96 84 Q140 78 176 92 Q150 98 96 96 Z" fill="${shirt}" stroke="${INK}" stroke-width="4" stroke-linejoin="round"/><circle cx="100" cy="40" r="5" fill="${INK}"/>`;
+  }
+  return "";
+}
+function eyes(e) {
+  const L = 80, R = 120, Y = 106;
+  if (e === "happy") return s`<path d="M${L-8} ${Y+2} Q${L} ${Y-8} ${L+8} ${Y+2}" fill="none" stroke="${INK}" stroke-width="4" stroke-linecap="round"/><path d="M${R-8} ${Y+2} Q${R} ${Y-8} ${R+8} ${Y+2}" fill="none" stroke="${INK}" stroke-width="4" stroke-linecap="round"/>`;
+  if (e === "wink") return s`<g class="blink"><ellipse cx="${L}" cy="${Y}" rx="6" ry="8" fill="${INK}"/><circle cx="${L+2}" cy="${Y-3}" r="2" fill="#fff"/></g><path d="M${R-8} ${Y} Q${R} ${Y-8} ${R+8} ${Y}" fill="none" stroke="${INK}" stroke-width="4" stroke-linecap="round"/>`;
+  if (e === "sparkle") return s`<g class="blink">${[L, R].map((x) => s`<ellipse cx="${x}" cy="${Y}" rx="9" ry="11" fill="${INK}"/><circle cx="${x+3}" cy="${Y-4}" r="3.5" fill="#fff"/><circle cx="${x-3}" cy="${Y+4}" r="1.8" fill="#fff"/>`).join("")}</g>`;
+  return s`<g class="blink"><ellipse cx="${L}" cy="${Y}" rx="5" ry="7" fill="${INK}"/><ellipse cx="${R}" cy="${Y}" rx="5" ry="7" fill="${INK}"/></g>`;
+}
+function mouth(m, singing) {
+  if (singing || m === "o") return s`<ellipse cx="100" cy="130" rx="8" ry="${singing ? 10 : 7}" fill="#8a2a2a" stroke="${INK}" stroke-width="3"/>`;
+  if (m === "grin") return s`<path d="M84 124 Q100 144 116 124 Z" fill="#8a2a2a" stroke="${INK}" stroke-width="3" stroke-linejoin="round"/><path d="M88 126 L112 126" stroke="#fff" stroke-width="3"/>`;
+  if (m === "cat") return s`<path d="M88 126 Q94 134 100 126 Q106 134 112 126" fill="none" stroke="${INK}" stroke-width="3.5" stroke-linecap="round"/>`;
+  return s`<path d="M88 126 Q100 138 112 126" fill="none" stroke="${INK}" stroke-width="4" stroke-linecap="round"/>`;
+}
+function glasses(g) {
+  if (g === "round") return s`<g fill="none" stroke="${INK}" stroke-width="3.5"><circle cx="80" cy="106" r="13"/><circle cx="120" cy="106" r="13"/><path d="M93 106 L107 106"/></g>`;
+  if (g === "square") return s`<g fill="rgba(255,255,255,.15)" stroke="${INK}" stroke-width="3.5"><rect x="64" y="96" width="30" height="21" rx="5"/><rect x="106" y="96" width="30" height="21" rx="5"/><path d="M94 104 L106 104"/></g>`;
+  if (g === "sun") return s`<g stroke="${INK}" stroke-width="3.5"><path d="M62 98 L96 98 L92 116 Q80 122 68 116 Z" fill="#1d1d24"/><path d="M104 98 L138 98 L132 116 Q120 122 108 116 Z" fill="#1d1d24"/><path d="M96 101 L104 101" fill="none"/></g><path d="M70 102 L78 102" stroke="#fff" stroke-width="2"/>`;
+  return "";
+}
+function logo(l) {
+  if (l === "star") return s`<path d="M100 196 l5 10 11 1 -8 7 3 11 -11 -6 -11 6 3 -11 -8 -7 11 -1 z" fill="#fff" stroke="${INK}" stroke-width="2.5" stroke-linejoin="round"/>`;
+  if (l === "note") return s`<path d="M104 194 L104 220 M104 194 L116 198" stroke="#fff" stroke-width="4" fill="none" stroke-linecap="round"/><ellipse cx="98" cy="221" rx="7" ry="5" fill="#fff" stroke="${INK}" stroke-width="2"/>`;
+  if (l === "heart") return s`<path d="M100 222 Q84 210 88 200 Q92 192 100 200 Q108 192 112 200 Q116 210 100 222 Z" fill="#fff" stroke="${INK}" stroke-width="2.5"/>`;
+  return "";
+}
+function draw() {
+  const legs = { short: 18, mid: 26, tall: 36 }[look.height];
+  const singing = pose === "sing";
+  const svg = document.getElementById("char");
+  svg.setAttribute("class", `rig pose-${pose}`);
+  svg.innerHTML = s`
+  <ellipse cx="100" cy="292" rx="54" ry="7" fill="rgba(0,0,0,.35)"/>
+  <g class="body">
+    <g transform="translate(0 ${36 - legs})">
+      <rect x="78" y="${238}" width="18" height="${legs + 18}" rx="8" fill="#3a2b4a" stroke="${INK}" stroke-width="4"/>
+      <rect x="104" y="${238}" width="18" height="${legs + 18}" rx="8" fill="#3a2b4a" stroke="${INK}" stroke-width="4"/>
+      <ellipse cx="85" cy="${256 + legs}" rx="14" ry="8" fill="#fff" stroke="${INK}" stroke-width="4"/>
+      <ellipse cx="115" cy="${256 + legs}" rx="14" ry="8" fill="#fff" stroke="${INK}" stroke-width="4"/>
+    </g>
+    <g transform="translate(0 ${36 - legs})">
+      <g class="arm-l"><path d="M72 168 L72 214" stroke="${look.shirt}" stroke-width="18" stroke-linecap="round"/><path d="M72 168 L72 214" stroke="${INK}" stroke-width="22" stroke-linecap="round" opacity="0" /><circle cx="72" cy="220" r="9" fill="${look.skin}" stroke="${INK}" stroke-width="4"/></g>
+      <path d="M66 172 Q66 156 100 154 Q134 156 134 172 L138 244 Q100 252 62 244 Z" fill="${look.shirt}" stroke="${INK}" stroke-width="4" stroke-linejoin="round"/>
+      ${logo(look.logo)}
+      <g class="arm-r">
+        <path d="M128 168 L128 214" stroke="${look.shirt}" stroke-width="18" stroke-linecap="round"/>
+        <g class="mic"><rect x="122" y="214" width="12" height="26" rx="4" fill="#3b3b44" stroke="${INK}" stroke-width="3"/><circle cx="128" cy="244" r="9" fill="#bfc3cc" stroke="${INK}" stroke-width="3"/></g>
+        <circle cx="128" cy="220" r="9" fill="${look.skin}" stroke="${INK}" stroke-width="4"/>
+      </g>
+      <g class="head">
+        ${hairBack(look.hair, look.hairColor)}
+        <path d="M40 100 Q40 46 100 44 Q160 46 160 100 Q160 150 100 152 Q40 150 40 100 Z" fill="${look.skin}" stroke="${INK}" stroke-width="4"/>
+        <ellipse cx="36" cy="108" rx="8" ry="11" fill="${look.skin}" stroke="${INK}" stroke-width="4"/>
+        <ellipse cx="164" cy="108" rx="8" ry="11" fill="${look.skin}" stroke="${INK}" stroke-width="4"/>
+        <ellipse cx="66" cy="124" rx="9" ry="5" fill="#ff8aa0" opacity=".55"/><ellipse cx="134" cy="124" rx="9" ry="5" fill="#ff8aa0" opacity=".55"/>
+        ${eyes(look.eyes)}
+        ${mouth(look.mouth, singing)}
+        ${glasses(look.glasses)}
+        ${hairFront(look.hair, look.hairColor, look.shirt)}
+      </g>
+      <g class="mic-front">
+        <path d="M128 168 Q150 160 132 150" stroke="${look.shirt}" stroke-width="16" stroke-linecap="round" fill="none"/>
+        <rect x="114" y="140" width="11" height="28" rx="4" transform="rotate(-25 120 154)" fill="#3b3b44" stroke="${INK}" stroke-width="3"/>
+        <circle cx="113" cy="138" r="9" fill="#bfc3cc" stroke="${INK}" stroke-width="3"/>
+        <circle cx="126" cy="154" r="8" fill="${look.skin}" stroke="${INK}" stroke-width="3.5"/>
+      </g>
+    </g>
+  </g>`;
+  document.getElementById("state").textContent = JSON.stringify({ look, pose }, null, 1) + `\n${JSON.stringify(look).length} bytes`;
+}
+function render() {
+  document.getElementById("poses").innerHTML = POSES.map(([id, l]) => `<button aria-pressed="${pose === id}" data-pose="${id}">${l}</button>`).join("");
+  document.getElementById("tabs").innerHTML = TABS.map(([l], i) => `<button aria-pressed="${tab === i}" data-tab="${i}">${l}</button>`).join("");
+  document.getElementById("groups").innerHTML = TABS[tab][1].map((key) => {
+    const colour = key === "skin" || key === "hairColor" || key === "shirt";
+    return `<div class="group"><span>${GROUP_LABEL[key]}</span><div class="opts">${OPTIONS[key].map((v) =>
+      colour ? `<button class="sw" style="background:${v}" aria-label="${v}" aria-pressed="${look[key] === v}" data-k="${key}" data-v="${v}"></button>`
+             : `<button aria-pressed="${look[key] === v}" data-k="${key}" data-v="${v}">${LABELS[v] ?? v}</button>`).join("")}</div></div>`;
+  }).join("");
+  draw();
+}
+document.body.addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.pose) pose = b.dataset.pose;
+  else if (b.dataset.tab) tab = +b.dataset.tab;
+  else if (b.dataset.k) look[b.dataset.k] = b.dataset.v;
+  else if (b.id === "random") for (const k of Object.keys(OPTIONS)) look[k] = OPTIONS[k][Math.floor(Math.random() * OPTIONS[k].length)];
+  render();
+});
+render();
+</script>
+</body>
+</html>

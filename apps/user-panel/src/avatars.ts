@@ -2,12 +2,16 @@
 // it on the "next singer" screen between songs. Keep this list in step with
 // apps/desktop/ui/src/avatars.ts: the ids travel between the two apps.
 
+import { parseLook, type CharacterLook } from "./character";
+
 export type Avatar =
   | { kind: "preset"; id: string }
   /** A small square JPEG the phone made from the guest's own photo. */
   | { kind: "photo"; data: string }
   /** The singer was not named: a black silhouette called "????". */
-  | { kind: "mystery" };
+  | { kind: "mystery" }
+  /** A character they built (character.ts): a full figure on the stage, its head elsewhere. */
+  | { kind: "character"; look: CharacterLook };
 
 export type AvatarPreset = { id: string; emoji: string; color: string; label: string };
 
@@ -40,6 +44,10 @@ export function parseAvatar(value: unknown): Avatar | null {
   if (!value || typeof value !== "object") return null;
   const v = value as Record<string, unknown>;
   if (v.kind === "mystery") return { kind: "mystery" };
+  if (v.kind === "character") {
+    const look = parseLook(v.look);
+    return look ? { kind: "character", look } : null;
+  }
   if (v.kind === "preset" && typeof v.id === "string" && presetById(v.id)) return { kind: "preset", id: v.id };
   if (
     v.kind === "photo" &&
