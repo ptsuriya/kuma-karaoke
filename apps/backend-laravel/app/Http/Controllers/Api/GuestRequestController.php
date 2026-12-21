@@ -40,7 +40,16 @@ class GuestRequestController extends Controller
             ->orderByDesc('requested_at')
             ->orderByDesc('id')
             ->limit(30)
-            ->get(['id', 'status', 'song_id', 'media_source', 'singer_name', 'extra', 'requested_at']);
+            ->get(['id', 'status', 'song_id', 'media_source', 'singer_name', 'extra', 'requested_at'])
+            ->each(function (SongRequest $request): void {
+                // Polled every few seconds: finished songs drop their photo avatar.
+                $extra = $request->extra;
+                if (is_array($extra) && ($extra['avatar']['kind'] ?? null) === 'photo'
+                    && in_array($request->status, ['Completed', 'Cancelled', 'Failed'], true)) {
+                    unset($extra['avatar']);
+                    $request->extra = $extra;
+                }
+            });
 
         return response()->json([
             'limit' => (int) $session->guest_request_limit,

@@ -42,6 +42,17 @@ class SongRequestController extends Controller
         }
 
         $data = $request->validated();
+        // validated() keeps only keys that have rules, and extra.avatar has
+        // some: take the rest of extra (title, artist, video_id) as sent and
+        // the avatar as validated (kind/id/data only).
+        $extra = $request->input('extra');
+        if (is_array($extra)) {
+            unset($extra['avatar']);
+            if (is_array($data['extra']['avatar'] ?? null)) {
+                $extra['avatar'] = $data['extra']['avatar'];
+            }
+            $data['extra'] = $extra;
+        }
 
         [$songRequest, $currentQueueVersion, $created] = DB::transaction(
             function () use ($session, $data): array {

@@ -955,3 +955,106 @@ html { -webkit-tap-highlight-color: transparent; }
   .bento .tile-theme { grid-column: 1 / span 7; }
   .bento .tile-banner { grid-column: 8 / span 5; }
 }
+
+/* ───── Singer profiles and avatars ───── */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+.avatar {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  border-radius: 50%;
+  border: 2px solid var(--edge-color);
+  object-fit: cover;
+  line-height: 1;
+  overflow: hidden;
+  user-select: none;
+}
+.avatar-mystery { background: #000; color: #fff; font-weight: 700; }
+.avatar-plain { background: var(--panel-2); color: var(--muted); font-weight: 700; }
+.singer-tag { display: inline-flex; align-items: center; gap: 6px; padding-left: 3px; }
+.singer-tag .avatar { border-width: 1px; }
+
+.app-header { position: relative; }
+.profile-chip {
+  /* Below the theme toggle, beside the page title. */
+  position: absolute;
+  top: 62px;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  max-width: 48%;
+  padding: 4px 12px 4px 4px;
+  border-radius: 999px;
+  border: 2px solid var(--edge-color);
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 3px 3px 0 var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+.profile-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+.profile-chip-edit { color: var(--muted); font-size: 12px; }
+
+.profile-preview { display: flex; align-items: flex-end; gap: 12px; }
+.profile-preview .avatar { border-width: 3px; box-shadow: 3px 3px 0 var(--accent); margin-bottom: 14px; }
+.profile-name { flex: 1; min-width: 0; }
+
+.avatar-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(56px, 1fr));
+  gap: 8px;
+}
+.avatar-tile {
+  display: grid;
+  place-items: center;
+  gap: 2px;
+  min-height: 56px;
+  padding: 4px;
+  border-radius: 14px;
+  border: 2px solid transparent;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.avatar-tile.is-on {
+  border-color: var(--edge-color);
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  box-shadow: 3px 3px 0 var(--accent);
+}
+.photo-tile { grid-column: span 2; grid-auto-flow: column; justify-content: center; gap: 8px; border: 2px dashed var(--line); }
+.photo-tile.is-on { border-style: solid; }
+.photo-tile:focus-within { outline: 3px solid var(--accent); outline-offset: 2px; }
+.photo-icon { font-size: 26px; }
+.photo-label { font-size: 13px; font-weight: 700; }
+
+.mic-box { display: grid; gap: 10px; margin: 14px 0 4px; }
+.mic-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  border: 2px solid var(--edge-color);
+  background: var(--panel-2);
+}
+.mic-song { font-weight: 700; font-size: 17px; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mic-song.is-empty { color: var(--muted); font-weight: 400; }
+.mic-to { color: var(--muted); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mic-to b { color: var(--text); }
+.mic-card .avatar { border-width: 3px; }
+.mic-choices .chip { flex: 1; }
+.mic-other { display: grid; gap: 8px; }

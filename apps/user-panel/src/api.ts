@@ -1,3 +1,4 @@
+import { parseAvatar, type Avatar } from './avatars'
 import { parseSnapshot, type Snapshot } from './types'
 import type { MyRequest, MyRequests, SongControl } from './types'
 
@@ -70,6 +71,8 @@ export interface SubmitRequestInput {
   artist?: string
   videoId?: string
   pitchAdj: number
+  /** Sent as extra.avatar; the TV shows it on the "next singer" screen. */
+  avatar?: Avatar
 }
 
 export class ApiError extends Error {
@@ -97,9 +100,10 @@ async function failure(res: Response, what: string): Promise<ApiError> {
 const JSON_HEADERS = { 'Content-Type': 'application/json', Accept: 'application/json' }
 
 export async function submitRequest(input: SubmitRequestInput): Promise<void> {
-  const extra: Record<string, string> = { title: input.title }
+  const extra: Record<string, unknown> = { title: input.title }
   if (input.artist) extra.artist = input.artist
   if (input.videoId) extra.video_id = input.videoId
+  if (input.avatar) extra.avatar = input.avatar
   const body: Record<string, unknown> = {
     idempotency_key: input.idempotencyKey,
     guest_id: input.guestId,
@@ -136,6 +140,9 @@ function parseMyRequest(value: unknown): MyRequest | null {
     media_source: typeof rec.media_source === 'string' ? rec.media_source : 'midi',
   }
   if (typeof extra.artist === 'string' && extra.artist) out.artist = extra.artist
+  if (typeof rec.singer_name === 'string' && rec.singer_name) out.singer_name = rec.singer_name
+  const avatar = parseAvatar(extra.avatar)
+  if (avatar) out.avatar = avatar
   return out
 }
 

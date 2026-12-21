@@ -88,7 +88,59 @@ class HostSyncController extends Controller
             return $this->sessionNotFound();
         }
 
-        return response()->json($this->snapshotResponse($session));
+        return response()->json($this->withAvatars($session, $this->snapshotResponse($session)));
+    }
+
+    /** Photo avatars sent in the public snapshot: now playing plus the next few. */
+    private const SNAPSHOT_PHOTO_AVATARS = 5;
+
+    /**
+     * Adds each item's singer avatar (the guest's extra.avatar) to the public
+     * snapshot, looked up by request_id, so the desktop need not send it.
+     * Every phone polls this, so photos (up to ~45 KB each) go only with the
+     * song playing and the next few; later items keep preset/mystery avatars.
+     *
+     * @param array<string, mixed> $response
+     * @return array<string, mixed>
+     */
+    private function withAvatars(Session $session, array $response): array
+    {
+        $ids = [];
+        $items = array_merge([$response['now_playing']], $response['queue']);
+        foreach ($items as $item) {
+            if (is_array($item) && is_string($item['request_id'] ?? null) && \Illuminate\Support\Str::isUuid($item['request_id'])) {
+                $ids[] = $item['request_id'];
+            }
+        }
+        if ($ids === []) {
+            return $response;
+        }
+
+        $avatars = [];
+        $session->songRequests()->whereIn('id', array_unique($ids))->get(['id', 'extra'])
+            ->each(function ($request) use (&$avatars): void {
+                $avatar = is_array($request->extra) ? ($request->extra['avatar'] ?? null) : null;
+                if (is_array($avatar)) {
+                    $avatars[(string) $request->id] = $avatar;
+                }
+            });
+
+        $attach = function (?array $item, bool $photoAllowed) use ($avatars): ?array {
+            $avatar = is_array($item) ? ($avatars[$item['request_id'] ?? ''] ?? null) : null;
+            if ($avatar === null || (($avatar['kind'] ?? null) === 'photo' && ! $photoAllowed)) {
+                return $item;
+            }
+            $item['avatar'] = $avatar;
+
+            return $item;
+        };
+
+        $response['now_playing'] = $attach($response['now_playing'], true);
+        foreach ($response['queue'] as $i => $item) {
+            $response['queue'][$i] = $attach($item, $i < self::SNAPSHOT_PHOTO_AVATARS);
+        }
+
+        return $response;
     }
 
     public function listRequests(Request $request, string $joinCode): JsonResponse

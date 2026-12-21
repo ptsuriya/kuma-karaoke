@@ -3,6 +3,7 @@ import type { QueueItem } from '../types'
 import { useSnapshot } from '../useSnapshot'
 import { useMyRequests } from '../useRequests'
 import { RequestSection } from '../App'
+import { SingerTag } from '../AvatarViews'
 import { AdminApiError, adminLogin, loadAdminToken, saveAdminToken, sendHostCommand, type AdminCommand, type SettingValue } from './api'
 import { SettingsPanel } from './SettingsPanel'
 
@@ -45,7 +46,7 @@ function AdminRow({
       <div className="queue-meta">
         <div className="queue-title">{item.title}</div>
         {item.artist ? <div className="queue-artist">{item.artist}</div> : null}
-        {item.singer_name ? <div className="queue-artist">ร้องโดย {item.singer_name}</div> : null}
+        {item.singer_name ? <div className="queue-tags"><SingerTag name={item.singer_name} avatar={item.avatar} /></div> : null}
         <div className="admin-actions">
           <button
             type="button"
@@ -224,7 +225,9 @@ export function AdminApp({ code, token: hashToken }: { code: string; token: stri
               <div className="queue-meta">
                 <div className="queue-title">{snapshot.now_playing.title}</div>
                 {snapshot.now_playing.singer_name ? (
-                  <div className="queue-artist">ร้องโดย {snapshot.now_playing.singer_name}</div>
+                  <div className="queue-tags">
+                    <SingerTag name={snapshot.now_playing.singer_name} avatar={snapshot.now_playing.avatar} />
+                  </div>
                 ) : null}
               </div>
               <button

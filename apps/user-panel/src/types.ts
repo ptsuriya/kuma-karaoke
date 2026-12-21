@@ -1,3 +1,5 @@
+import { parseAvatar, type Avatar } from './avatars'
+
 export type MediaSource = 'midi' | 'youtube'
 
 export interface QueueItem {
@@ -9,6 +11,8 @@ export interface QueueItem {
   song_key?: string
   singer_name?: string
   pitch_adj?: number
+  /** The singer's avatar, added by the server from the request's extra.avatar. */
+  avatar?: Avatar
 }
 
 export interface Snapshot {
@@ -98,6 +102,8 @@ export interface MyRequest {
   title: string
   artist?: string
   media_source: string
+  singer_name?: string
+  avatar?: Avatar
 }
 
 export interface MyRequests {
@@ -134,6 +140,9 @@ export function parseQueueItem(value: unknown): QueueItem | null {
   if (typeof value.pitch_adj === 'number' && Number.isFinite(value.pitch_adj)) {
     item.pitch_adj = value.pitch_adj
   }
+  // A bad avatar never drops the item: it just shows the plain default.
+  const avatar = parseAvatar(value.avatar)
+  if (avatar) item.avatar = avatar
   return item
 }
 

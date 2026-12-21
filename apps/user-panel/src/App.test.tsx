@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 
@@ -38,6 +38,7 @@ function makeFetchMock(overrides?: {
             media_source: 'youtube',
             video_id: 'dQw4w9WgXcQ',
             singer_name: 'นัท',
+            avatar: { kind: 'mystery' },
           },
         ],
       })
@@ -70,6 +71,7 @@ describe('App', () => {
   beforeEach(() => {
     window.location.hash = '#/j/ROOM1'
     localStorage.clear()
+    localStorage.setItem('kuma.profile', JSON.stringify({ name: 'โบว์', avatar: { kind: 'preset', id: 'bear' } }))
     vi.restoreAllMocks()
     window.confirm = () => true
   })
@@ -120,8 +122,7 @@ describe('App', () => {
 
     render(<App />)
 
-    fireEvent.change(await screen.findByPlaceholderText('เช่น โบว์'), { target: { value: 'โบว์' } })
-    fireEvent.change(screen.getByPlaceholderText('พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์…'), {
+    fireEvent.change(await screen.findByPlaceholderText('พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์…'), {
       target: { value: 'เพลง' },
     })
 
@@ -165,8 +166,7 @@ describe('App', () => {
 
     render(<App />)
 
-    fireEvent.change(await screen.findByPlaceholderText('เช่น โบว์'), { target: { value: 'นัท' } })
-    fireEvent.change(screen.getByPlaceholderText('พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์…'), {
+    fireEvent.change(await screen.findByPlaceholderText('พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์…'), {
       target: { value: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' },
     })
 
@@ -224,8 +224,7 @@ describe('App', () => {
 
     render(<App />)
 
-    fireEvent.change(await screen.findByPlaceholderText('เช่น โบว์'), { target: { value: 'A' } })
-    fireEvent.change(screen.getByPlaceholderText('พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์…'), {
+    fireEvent.change(await screen.findByPlaceholderText('พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์…'), {
       target: { value: 'Song' },
     })
     fireEvent.click(await screen.findByRole('button', { name: /Song A/ }))
@@ -245,8 +244,7 @@ describe('App', () => {
     vi.stubGlobal('fetch', fn)
     render(<App />)
 
-    fireEvent.change(await screen.findByPlaceholderText('เช่น โบว์'), { target: { value: 'โบว์' } })
-    fireEvent.change(screen.getByPlaceholderText('พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์…'), { target: { value: 'Song' } })
+    fireEvent.change(await screen.findByPlaceholderText('พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์…'), { target: { value: 'Song' } })
     fireEvent.click(await screen.findByRole('button', { name: /Song A/ }))
     fireEvent.click(screen.getByRole('button', { name: 'ขอเพลงนี้' }))
 
@@ -256,7 +254,7 @@ describe('App', () => {
     expect(body.guest_id).toBe(localStorage.getItem('kuma.guestId'))
     expect(String(body.guest_id)).toMatch(/^[0-9a-f-]{36}$/)
     expect(body.tempo_adj).toBe(1)
-    expect(body.extra).toEqual({ title: 'Song A' })
+    expect(body.extra).toEqual({ title: 'Song A', avatar: { kind: 'preset', id: 'bear' } })
     // The same id is used to list this phone's songs.
     expect(calls.some((c) => c.url.includes(`/guests/${String(body.guest_id)}/requests`))).toBe(true)
   })
@@ -270,8 +268,7 @@ describe('App', () => {
     vi.stubGlobal('fetch', fn)
     render(<App />)
 
-    fireEvent.change(await screen.findByPlaceholderText('เช่น โบว์'), { target: { value: 'โบว์' } })
-    fireEvent.change(screen.getByPlaceholderText('พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์…'), { target: { value: 'Song' } })
+    fireEvent.change(await screen.findByPlaceholderText('พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์…'), { target: { value: 'Song' } })
     fireEvent.click(await screen.findByRole('button', { name: /Song A/ }))
     fireEvent.click(screen.getByRole('button', { name: 'ขอเพลงนี้' }))
 
@@ -314,8 +311,7 @@ describe('App', () => {
     vi.stubGlobal('fetch', fn)
     render(<App />)
 
-    fireEvent.change(await screen.findByPlaceholderText('เช่น โบว์'), { target: { value: 'หมี' } })
-    fireEvent.change(screen.getByPlaceholderText('พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์…'), { target: { value: 'ทอม' } })
+    fireEvent.change(await screen.findByPlaceholderText('พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์…'), { target: { value: 'ทอม' } })
     fireEvent.click(await screen.findByRole('button', { name: 'ค้น "ทอม" ทั่ว YouTube' }))
     fireEvent.click(await screen.findByText("Tom & Jerry's song"))
     // The list closes and the pick sits in the search box until cleared.
@@ -345,6 +341,84 @@ describe('App', () => {
     render(<App />)
 
     expect(await screen.findByText('เพลงถัดไปเป็นของคุณ เตรียมตัวได้เลย')).toBeInTheDocument()
+  })
+
+  it('asks a first-time guest for a name and avatar once, then shows the form', async () => {
+    localStorage.clear()
+    const { fn } = makeFetchMock()
+    vi.stubGlobal('fetch', fn)
+    render(<App />)
+
+    expect(await screen.findByText('ยินดีต้อนรับ! ก่อนร้อง บอกชื่อหน่อย')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'ขอเพลงนี้' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'เข้าห้องเลย' }))
+    expect(await screen.findByText('ใส่ชื่อก่อนนะ')).toBeInTheDocument()
+
+    fireEvent.change(screen.getByPlaceholderText('เช่น โบว์'), { target: { value: ' นัท ' } })
+    const picker = screen.getByRole('radiogroup', { name: 'เลือกหน้าตา' })
+    fireEvent.click(within(picker).getByRole('radio', { name: 'จิ้งจอก' }))
+    expect(within(picker).getByRole('radio', { name: 'จิ้งจอก' })).toHaveAttribute('aria-checked', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'เข้าห้องเลย' }))
+
+    expect(await screen.findByRole('button', { name: 'ขอเพลงนี้' })).toBeInTheDocument()
+    expect(JSON.parse(localStorage.getItem('kuma.profile')!)).toEqual({ name: 'นัท', avatar: { kind: 'preset', id: 'fox' } })
+    // The header chip opens the same form to edit it.
+    fireEvent.click(screen.getByRole('button', { name: 'แก้โปรไฟล์ นัท' }))
+    expect(await screen.findByText('แก้โปรไฟล์')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'ยกเลิก' }))
+    expect(await screen.findByRole('button', { name: 'ขอเพลงนี้' })).toBeInTheDocument()
+  })
+
+  it('hands the mic to nobody in particular: "????" with the mystery avatar', async () => {
+    const { fn, calls } = makeFetchMock({ library: [{ song_id: 'folder/1', title: 'Song A' }] })
+    vi.stubGlobal('fetch', fn)
+    render(<App />)
+
+    fireEvent.change(await screen.findByPlaceholderText('พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์…'), { target: { value: 'Song' } })
+    fireEvent.click(await screen.findByRole('button', { name: /Song A/ }))
+    const chooser = screen.getByRole('radiogroup', { name: 'ส่งไมค์ให้' })
+    expect(within(chooser).getByRole('radio', { name: 'ฉันเอง' })).toHaveAttribute('aria-checked', 'true')
+    fireEvent.click(within(chooser).getByRole('radio', { name: 'ไม่ระบุ' }))
+    fireEvent.click(screen.getByRole('button', { name: 'ขอเพลงนี้' }))
+
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith('/requests') && c.init?.method === 'POST')).toBe(true))
+    const post = calls.find((c) => c.url.endsWith('/requests') && c.init?.method === 'POST')
+    const body = JSON.parse(String(post?.init?.body))
+    expect(body.singer_name).toBe('????')
+    expect(body.extra).toEqual({ title: 'Song A', avatar: { kind: 'mystery' } })
+  })
+
+  it('hands the mic to someone else and remembers them for next time', async () => {
+    const { fn, calls } = makeFetchMock({ library: [{ song_id: 'folder/1', title: 'Song A' }] })
+    vi.stubGlobal('fetch', fn)
+    render(<App />)
+
+    fireEvent.change(await screen.findByPlaceholderText('พิมพ์ชื่อเพลง/ศิลปิน หรือวางลิงก์…'), { target: { value: 'Song' } })
+    fireEvent.click(await screen.findByRole('button', { name: /Song A/ }))
+    fireEvent.click(screen.getByRole('radio', { name: 'คนอื่น' }))
+    fireEvent.click(screen.getByRole('button', { name: 'ขอเพลงนี้' }))
+    expect(await screen.findByText('ใส่ชื่อคนร้องก่อนนะ')).toBeInTheDocument()
+
+    fireEvent.change(screen.getByPlaceholderText('เช่น พี่หมี'), { target: { value: 'พี่หมี' } })
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: 'หน้าตาคนร้อง' })).getByRole('radio', { name: 'กบ' }))
+    fireEvent.click(screen.getByRole('button', { name: 'ขอเพลงนี้' }))
+
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith('/requests') && c.init?.method === 'POST')).toBe(true))
+    const post = calls.find((c) => c.url.endsWith('/requests') && c.init?.method === 'POST')
+    const body = JSON.parse(String(post?.init?.body))
+    expect(body.singer_name).toBe('พี่หมี')
+    expect(body.extra.avatar).toEqual({ kind: 'preset', id: 'frog' })
+    expect(JSON.parse(localStorage.getItem('kuma.otherSinger')!)).toEqual({ name: 'พี่หมี', avatar: { kind: 'preset', id: 'frog' } })
+  })
+
+  it('shows singer avatars in the queue', async () => {
+    const { fn } = makeFetchMock()
+    vi.stubGlobal('fetch', fn)
+    const { container } = render(<App />)
+    expect(await screen.findByText('ร้องโดย นัท')).toBeInTheDocument()
+    expect(container.querySelector('.queue-list .avatar-mystery')).not.toBeNull()
+    // No avatar sent: the first letter on a plain circle.
+    expect(container.querySelector('.now-playing .avatar-plain')?.textContent).toBe('โ')
   })
 
   it('asks for the admin PIN when the admin link has no token', async () => {

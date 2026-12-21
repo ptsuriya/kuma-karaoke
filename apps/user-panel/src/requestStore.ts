@@ -1,3 +1,4 @@
+import { parseAvatar, type Avatar } from './avatars'
 import { createIdempotencyKey } from './idempotency'
 
 const SINGER_NAME_KEY = 'kuma.singerName'
@@ -14,6 +15,8 @@ export interface PendingAttempt {
   artist?: string
   videoId?: string
   pitchAdj: number
+  /** Kept so a retry after a reload sends the same avatar. */
+  avatar?: Avatar
 }
 
 function safeGet(key: string): string | null {
@@ -102,6 +105,8 @@ export function loadPendingAttempt(): PendingAttempt | null {
     }
     if (typeof rec.artist === 'string') attempt.artist = rec.artist
     if (typeof rec.videoId === 'string') attempt.videoId = rec.videoId
+    const avatar = parseAvatar(rec.avatar)
+    if (avatar) attempt.avatar = avatar
     return attempt
   } catch {
     return null

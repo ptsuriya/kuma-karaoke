@@ -14,12 +14,22 @@ import { createIdempotencyKey } from './idempotency'
 import {
   clearPendingAttempt,
   loadPendingAttempt,
-  loadSingerName,
   rememberSubmittedKey,
   savePendingAttempt,
-  saveSingerName,
   type PendingAttempt,
 } from './requestStore'
+import { AvatarBadge, MicChooser, ProfileForm, SingerTag } from './AvatarViews'
+import type { Avatar } from './avatars'
+import {
+  initialOther,
+  loadOtherSinger,
+  loadProfile,
+  saveOtherSinger,
+  saveProfile,
+  singerFor,
+  type MicChoice,
+  type Profile,
+} from './profile'
 import { AdminApp, parseAdminHash, type AdminRoute } from './admin'
 import { currentJoinCode } from './route'
 import type { MyRequest, MyRequests, QueueItem, SongControl } from './types'
@@ -75,7 +85,7 @@ function QueueRow({ item, index }: { item: QueueItem; index: number }) {
             {item.media_source === 'youtube' ? 'YouTube' : 'MIDI'}
           </span>
           {pitchLabel(item) ? <span className="tag">คีย์ {pitchLabel(item)}</span> : null}
-          {item.singer_name ? <span className="tag tag-singer">ร้องโดย {item.singer_name}</span> : null}
+          {item.singer_name ? <SingerTag name={item.singer_name} avatar={item.avatar} /> : null}
         </div>
       </div>
     </li>
@@ -105,7 +115,7 @@ function NowPlaying({ item }: { item: QueueItem | null }) {
               {item.media_source === 'youtube' ? 'YouTube' : 'MIDI'}
             </span>
             {pitchLabel(item) ? <span className="tag">คีย์ {pitchLabel(item)}</span> : null}
-            {item.singer_name ? <span className="tag tag-singer">ร้องโดย {item.singer_name}</span> : null}
+            {item.singer_name ? <SingerTag name={item.singer_name} avatar={item.avatar} /> : null}
           </div>
         </div>
       </div>
@@ -161,6 +171,11 @@ function RequestRow({
       <div className="my-request-main">
         <div className="queue-title" translate="no">{req.title}</div>
         {req.artist ? <div className="queue-artist">{req.artist}</div> : null}
+        {req.singer_name ? (
+          <div className="queue-tags">
+            <SingerTag name={req.singer_name} avatar={req.avatar} />
+          </div>
+        ) : null}
         {!playing && position ? (
           <div className="queue-position" aria-live="polite">
             {position === 1 ? 'เพลงถัดไปเป็นของคุณ เตรียมตัวได้เลย' : `คิวที่ ${position} (อีก ${position - 1} เพลง)`}
@@ -219,12 +234,16 @@ export function RequestSection({
   code,
   guestId,
   onSubmitted,
+  profile = null,
 }: {
   code: string
   guestId: string
   onSubmitted: () => Promise<void>
+  /** The guest's own profile; none on the admin tablet, so no "ฉันเอง". */
+  profile?: Profile | null
 }) {
-  const [singerName, setSingerName] = useState<string>(() => loadSingerName())
+  const [choice, setChoice] = useState<MicChoice>(profile ? 'self' : 'other')
+  const [other, setOther] = useState<{ name: string; avatar: Avatar }>(() => initialOther(loadOtherSinger(), profile))
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<LibraryItem[]>([])
   const [searching, setSearching] = useState(false)
@@ -235,10 +254,6 @@ export function RequestSection({
   const [error, setError] = useState<string | null>(null)
   const [pendingAttempt, setPendingAttempt] = useState<PendingAttempt | null>(() => loadPendingAttempt())
   const debounceRef = useRef<number | null>(null)
-
-  useEffect(() => {
-    saveSingerName(singerName)
-  }, [singerName])
 
   useEffect(() => {
     if (debounceRef.current !== null) {
@@ -348,6 +363,7 @@ export function RequestSection({
         idempotencyKey: attempt.idempotencyKey,
         guestId,
         singerName: attempt.singerName,
+        avatar: attempt.avatar,
         mediaSource: attempt.mediaSource,
         songId: attempt.songId,
         title: attempt.title,
@@ -384,9 +400,9 @@ export function RequestSection({
 
   async function onSubmit() {
     if (submitting) return
-    const name = singerName.trim()
-    if (!name) {
-      setError('กรุณาใส่ชื่อผู้ร้อง')
+    const singer = singerFor(choice, profile, other)
+    if (!singer) {
+      setError('ใส่ชื่อคนร้องก่อนนะ')
       return
     }
     if (!picked) {
@@ -395,7 +411,8 @@ export function RequestSection({
     }
     const attempt: PendingAttempt = {
       idempotencyKey: createIdempotencyKey(),
-      singerName: name,
+      singerName: singer.singerName,
+      avatar: singer.avatar,
       mediaSource: picked.kind,
       songId: picked.kind === 'midi' ? picked.song.song_id : picked.videoId,
       title: picked.kind === 'midi' ? picked.song.title : picked.title || `YouTube ${picked.videoId}`,
@@ -403,6 +420,7 @@ export function RequestSection({
       videoId: picked.kind === 'youtube' ? picked.videoId : undefined,
       pitchAdj: picked.kind === 'midi' ? pitchAdj : 0,
     }
+    if (choice === 'other') saveOtherSinger({ name: singer.singerName, avatar: singer.avatar })
     savePendingAttempt(attempt)
     setPendingAttempt(attempt)
     await doSubmit(attempt)
@@ -413,24 +431,11 @@ export function RequestSection({
     await doSubmit(pendingAttempt)
   }
 
-  const canSubmit = !submitting && !!picked && singerName.trim().length > 0
+  const canSubmit = !submitting && !!picked && singerFor(choice, profile, other) !== null
 
   return (
     <section className="panel">
       <h2 className="panel-label">ขอเพลง</h2>
-
-      <label className="field">
-        <span className="field-label">ชื่อผู้ร้อง</span>
-        <input
-          className="input"
-          value={singerName}
-          onChange={(e) => setSingerName(e.target.value)}
-          placeholder="เช่น โบว์"
-          name="singer"
-          autoComplete="nickname"
-          maxLength={60}
-        />
-      </label>
 
       <label className="field">
         <span className="field-label">ค้นหาเพลง หรือวางลิงก์ YouTube</span>
@@ -579,6 +584,21 @@ export function RequestSection({
           ) : null}
         </div>
       ) : null}
+
+      <MicChooser
+        songTitle={picked ? (picked.kind === 'midi' ? picked.song.title : picked.title || `YouTube ${picked.videoId}`) : null}
+        choice={choice}
+        onChoice={(next) => {
+          setChoice(next)
+          setError(null)
+        }}
+        profile={profile}
+        other={other}
+        onOther={(next) => {
+          setOther(next)
+          setError(null)
+        }}
+      />
 
       {error ? <div className="form-error" role="alert">{error}</div> : null}
       {notice ? <div className="form-notice" role="status">{notice}</div> : null}
@@ -740,6 +760,8 @@ function App() {
     return () => window.removeEventListener('hashchange', onHashChange)
   }, [])
 
+  const [profile, setProfile] = useState<Profile | null>(() => loadProfile())
+  const [editingProfile, setEditingProfile] = useState(false)
   const { snapshot, offline, loading, error } = useSnapshot(admin ? null : code)
   const { mine, guestId, refresh } = useMyRequests(admin ? null : code)
 
@@ -753,13 +775,39 @@ function App() {
         <p className="brand">KUMA Karaoke</p>
         <h1>ขอเพลง</h1>
         {code ? <p className="session-code" translate="no">รหัสห้อง: {code}</p> : null}
+        {code && profile && !editingProfile ? (
+          <button
+            type="button"
+            className="profile-chip"
+            aria-label={`แก้โปรไฟล์ ${profile.name}`}
+            onClick={() => setEditingProfile(true)}
+          >
+            <AvatarBadge avatar={profile.avatar} name={profile.name} size={32} />
+            <span className="profile-chip-name" translate="no">{profile.name}</span>
+            <span className="profile-chip-edit" aria-hidden="true">แก้</span>
+          </button>
+        ) : null}
       </header>
 
       {offline ? <div className="offline-banner" role="status">ออฟไลน์ - กำลังเชื่อมต่อใหม่…</div> : null}
 
       {!code ? <JoinCodeForm /> : null}
 
-      {code ? <RequestSection code={code} guestId={guestId} onSubmitted={refresh} /> : null}
+      {code && (!profile || editingProfile) ? (
+        <ProfileForm
+          initial={profile}
+          onSave={(next) => {
+            saveProfile(next)
+            setProfile(next)
+            setEditingProfile(false)
+          }}
+          onCancel={profile ? () => setEditingProfile(false) : undefined}
+        />
+      ) : null}
+      {/* Stays mounted while the profile is edited, so a picked song is kept. */}
+      {code && profile ? (
+        <RequestSection code={code} guestId={guestId} onSubmitted={refresh} profile={profile} />
+      ) : null}
       {code ? <MyRequestsPanel code={code} guestId={guestId} mine={mine} queue={snapshot?.queue ?? []} refresh={refresh} /> : null}
 
       {code && loading && !snapshot ? (

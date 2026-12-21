@@ -94,4 +94,12 @@ describe('parseHostSettings', () => {
   it('leaves settings out when an older desktop sends none', () => {
     expect(parseSnapshot({ queue_version: 0, now_playing: null, queue: [] })).not.toHaveProperty('settings')
   })
+
+  it('reads a singer avatar, and keeps the item when the avatar is bad', () => {
+    const base = { title: 'x', media_source: 'midi' }
+    expect(parseQueueItem({ ...base, avatar: { kind: 'preset', id: 'bear' } })?.avatar).toEqual({ kind: 'preset', id: 'bear' })
+    const bad = parseQueueItem({ ...base, avatar: { kind: 'photo', data: 'javascript:alert(1)' } })
+    expect(bad).not.toBeNull()
+    expect(bad).not.toHaveProperty('avatar')
+  })
 })

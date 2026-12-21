@@ -30,6 +30,17 @@ class SubmitSongRequestRequest extends FormRequest
             'idempotency_key' => ['required', 'string', 'min:1', 'max:255'],
             'guest_id' => ['nullable', 'uuid'],
             'extra' => ['nullable', 'array'],
+            // Singer avatar for the "next singer" screen (see user-panel/src/avatars.ts).
+            'extra.avatar' => ['nullable', 'array'],
+            'extra.avatar.kind' => ['required_with:extra.avatar', 'string', Rule::in(['preset', 'photo', 'mystery'])],
+            'extra.avatar.id' => ['required_if:extra.avatar.kind,preset', 'nullable', 'string', 'max:32', 'regex:/^[a-z]+$/'],
+            'extra.avatar.data' => [
+                'required_if:extra.avatar.kind,photo',
+                'nullable',
+                'string',
+                'max:60000',
+                'regex:/^data:image\/(jpeg|webp|png);base64,[A-Za-z0-9+\/=]+$/',
+            ],
         ];
     }
 
