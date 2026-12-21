@@ -215,6 +215,25 @@ export function useHostSync(songs: SongEntry[], accessors: Accessors) {
     return false;
   }, [updateConfig, setOnlineState]);
 
+  // No room yet: make one on its own, so the join QR is on screen from the
+  // start. Retries every 20 seconds while the server can't be reached.
+  const hasRoom = hasSession(config);
+  const backendUrl = config.backendUrl;
+  useEffect(() => {
+    if (hasRoom || !backendUrl) return;
+    let stopped = false;
+    const attempt = async () => {
+      if (stopped || hasSession(configRef.current)) return;
+      await createSession();
+    };
+    void attempt();
+    const timer = window.setInterval(() => void attempt(), 20_000);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [hasRoom, backendUrl, createSession]);
+
   const uploadLibrary = useCallback(async () => {
     const cfg = configRef.current;
     if (!hasSession(cfg)) {
@@ -232,6 +251,19 @@ export function useHostSync(songs: SongEntry[], accessors: Accessors) {
     }
     return result.ok;
   }, [setOnlineState]);
+
+  // Send the song list to a room once the library is loaded, so guests can
+  // search it. Remembered per room and song count, so a restart doesn't resend.
+  const joinCode = config.joinCode;
+  const songCount = songs.length;
+  useEffect(() => {
+    if (!hasRoom || songCount === 0) return;
+    const mark = `${joinCode}:${songCount}`;
+    if (localStorage.getItem("sync.libraryUploaded") === mark) return;
+    void uploadLibrary().then((ok) => {
+      if (ok) localStorage.setItem("sync.libraryUploaded", mark);
+    });
+  }, [hasRoom, joinCode, songCount, uploadLibrary]);
 
   /**
    * Sends the guest request limit and, when `pin` is given, the admin PIN

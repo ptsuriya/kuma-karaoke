@@ -63,6 +63,21 @@ function UpNext({ item }: { item: QueueItem }) {
   );
 }
 
+/** A small join QR in the corner while a song plays, so guests can still scan. */
+function JoinChip({ joinUrl, joinCode }: { joinUrl: string; joinCode: string }) {
+  return (
+    <aside className="stage-join" aria-label="สแกนเพื่อขอเพลง">
+      <div className="stage-join-qr">
+        <QRCodeSVG value={joinUrl} size={120} marginSize={1} />
+      </div>
+      <span className="stage-join-text">
+        <small>สแกนขอเพลง</small>
+        {joinCode && <b>{joinCode}</b>}
+      </span>
+    </aside>
+  );
+}
+
 // Rising behind the idle screen; the theme's glyphs, spread by index.
 const NOTE_COUNT = 8;
 
@@ -282,7 +297,12 @@ export function Stage(props: {
         />
       )}
 
-      {(playing || video) && upNext && <UpNext item={upNext} />}
+      {(playing || video) && (upNext || props.joinUrl) && (
+        <div className="stage-corner">
+          {props.joinUrl && <JoinChip joinUrl={props.joinUrl} joinCode={props.joinCode} />}
+          {upNext && <UpNext item={upNext} />}
+        </div>
+      )}
     </section>
   );
 }
