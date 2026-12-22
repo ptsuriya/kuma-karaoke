@@ -525,7 +525,7 @@ input.range::-moz-range-thumb, .tp-volume-range::-moz-range-thumb {
 
 /* The values say which is which (+2 A, 110% 158 BPM); the groups keep
    their spoken labels. */
-@container screen (max-width: 1499px) {
+@container screen (max-width: 1659px) {
   .tp-key-label { display: none; }
   .tp-key-step { width: 36px; height: 36px; }
   .tp-key-value, .tp-tempo .tp-key-value { min-width: 50px; }
@@ -534,10 +534,12 @@ input.range::-moz-range-thumb, .tp-volume-range::-moz-range-thumb {
 }
 /* Compact single row for a 1366-1800 px window. */
 
-@container screen (max-width: 1439px) {
+@container screen (max-width: 1599px) {
   .transport { grid-template-columns: minmax(110px, 1fr) auto auto auto; gap: 10px 10px; padding: 10px 12px; }
   .tp-chip { width: 40px; padding: 0; justify-content: center; }
-  .tp-chip span { display: none; }
+  .tp-chip.tp-hold { width: auto; padding: 0 12px; }
+  .tp-chip:not(.tp-hold) span { display: none; }
+  .tp-hold .tp-hold-long { display: none; }
   .tp-volume-value { display: none; }
   .tp-volume-range { width: 80px; }
   .tp-icon { width: 40px; height: 40px; }
@@ -1151,7 +1153,8 @@ input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; a
 /* ───── Singer avatars ───── */
 .avatar-badge { display: inline-grid; flex: none; place-items: center; overflow: hidden; border: 2px solid var(--bark); border-radius: 50%; background: var(--honey); color: var(--bark); font-weight: 800; line-height: 1; }
 .avatar-badge img { width: 100%; height: 100%; object-fit: cover; }
-.avatar-badge.is-mystery { background: radial-gradient(circle at 50% 38%, #3a3a3a 0 30%, #111 31%); color: var(--gold); }
+.avatar-badge.is-mystery { background: var(--gold); }
+.avatar-badge.is-mystery svg { width: 100%; height: 100%; }
 .avatar-badge.is-initial { background: var(--sand); }
 .singer-chip .avatar-badge { margin-inline-start: -6px; border-width: 1.5px; }
 
@@ -1234,3 +1237,20 @@ input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; a
 
 /* Same width for "เพลงถัดไป" and "เริ่มเลย", so the stop button beside it never moves. */
 .tp-next { min-width: 130px; justify-content: center; }
+
+/* ───── Control room: the TV shows the stage, this screen only controls ───── */
+.app.control-room { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+/* The stage stays mounted (it drives the clip in Chrome) but out of sight. */
+.control-room .stage { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
+.control-room .screen { grid-row: 2; z-index: 3; }
+.control-room .toast { top: auto; bottom: calc(100% + 12px); }
+.control-room .console { grid-row: 1; width: 100%; border-left: 0; display: grid; gap: 0 14px; padding: 0 16px 14px;
+  grid-template: "head head head" auto "queue songs tabs" auto "queue songs side" minmax(0, 1fr) / minmax(270px, 1fr) minmax(300px, 1.2fr) minmax(320px, 1.2fr); }
+.control-room .console-head { grid-area: head; padding: 12px 0 10px; }
+.control-room .console-hide { display: none; }
+.control-room .queue { grid-area: queue; margin: 0; max-height: none; align-self: stretch; }
+.control-room .queue ul, .control-room .queue ol { max-height: none; }
+.control-room .tabs { grid-area: tabs; grid-template-columns: repeat(2, 1fr); margin: 0 0 10px; }
+.control-room .panel { grid-area: songs; padding: 0 4px 12px; }
+.control-room .mixer-panel, .control-room .settings-panel { grid-area: side; }
+.control-room .transport [aria-controls="console"] { display: none; }

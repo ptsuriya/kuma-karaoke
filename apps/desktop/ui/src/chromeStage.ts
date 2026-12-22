@@ -4,7 +4,7 @@
 // WebView2 frames go into the YouTube frame of a Chrome window here, so key,
 // EQ and vocal cut work on the Mac.
 import { invoke } from "@tauri-apps/api/core";
-import { availableMonitors, getCurrentWindow, primaryMonitor } from "@tauri-apps/api/window";
+import { availableMonitors, currentMonitor, getCurrentWindow, primaryMonitor } from "@tauri-apps/api/window";
 import shim from "../../src-tauri/worklet-shim.js?raw";
 import stretch from "../../src-tauri/vendor/signalsmith-stretch.js?raw";
 import embed from "../../src-tauri/youtube-embed.js?raw";
@@ -164,6 +164,7 @@ export class ChromeStage {
   private starting: Promise<void> | null = null;
   private listeners = new Set<(event: StageEvent) => void>();
   private frameListeners = new Set<(jpeg: Blob) => void>();
+  private modeListeners = new Set<(mode: "off" | "tv" | "mirror") => void>();
   /** "tv": fullscreen on a second screen; "mirror": hidden behind the app, its picture shown in the app. */
   mode: "off" | "tv" | "mirror" = "off";
   state: ChromeState = "off";
@@ -326,31 +327,93 @@ export class ChromeStage {
     return this.evaluate(`window.kuma.${name}(${list})`);
   }
 
-  /** Whether clips go to a second screen rather than into the app. */
+  /** Set while the host has the TV stage open: clips then go to that screen. */
+  useTv = false;
+
+  /**
+   * The screen clips go to: one the app is not on, while the TV stage is open.
+   * Told apart by position, since macOS names a screen by its model and two
+   * monitors of the same model share a name.
+   */
+  private async tv() {
+    if (!this.useTv) return null;
+    const [monitors, own] = await Promise.all([availableMonitors(), currentMonitor()]);
+    const at = own ?? (await primaryMonitor());
+    return monitors.find((m) => m.position.x !== at?.position.x || m.position.y !== at?.position.y) ?? null;
+  }
+
   async hasTv(): Promise<boolean> {
-    const [monitors, primary] = await Promise.all([availableMonitors(), primaryMonitor()]);
-    return monitors.some((monitor) => monitor.name !== primary?.name);
+    return (await this.tv()) !== null;
+  }
+
+  private setMode(mode: "off" | "tv" | "mirror") {
+    this.mode = mode;
+    for (const listener of this.modeListeners) listener(mode);
+  }
+
+  onMode(listener: (mode: "off" | "tv" | "mirror") => void): () => void {
+    this.modeListeners.add(listener);
+    return () => this.modeListeners.delete(listener);
   }
 
   /**
    * Shows the Chrome window fullscreen on the TV (the screen that is not the
    * main one), or puts it away. With one screen it opens as a normal window.
    */
-  async show(visible: boolean): Promise<"tv" | "mirror" | "off"> {
+  show(visible: boolean): Promise<"tv" | "mirror" | "off"> {
+    // One at a time: a hide must not overtake the show before it.
+    const next = this.showing.then(
+      () => this.place(visible),
+      () => this.place(visible),
+    );
+    this.showing = next.catch(() => undefined);
+    return next;
+  }
+
+  private showing: Promise<unknown> = Promise.resolve();
+
+  private async windowState(windowId: number): Promise<string> {
+    const found = await this.cdp?.send("Browser.getWindowBounds", { windowId });
+    return String((found?.result?.bounds as { windowState?: string } | undefined)?.windowState ?? "");
+  }
+
+  /**
+   * Puts the window in a state and waits until it is there. macOS animates the
+   * change, and Chrome drops or refuses orders given meanwhile, so it is asked
+   * again until it has happened.
+   */
+  private async setWindowState(windowId: number, wanted: "normal" | "fullscreen" | "minimized") {
+    const there = (state: string) => state === wanted || (wanted === "normal" && state === "maximized");
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      if (there(await this.windowState(windowId))) return;
+      await this.cdp?.send("Browser.setWindowBounds", { windowId, bounds: { windowState: wanted } }).catch(() => undefined);
+      for (let wait = 0; wait < 15; wait += 1) {
+        if (there(await this.windowState(windowId))) return;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+    throw new Error(`หน้าต่าง Chrome ไม่ยอมเป็น ${wanted}`);
+  }
+
+  private async place(visible: boolean): Promise<"tv" | "mirror" | "off"> {
     if (!this.cdp || !this.targetId) return "off";
     const found = await this.cdp.send("Browser.getWindowForTarget", { targetId: this.targetId });
     const windowId = found.result?.windowId as number | undefined;
     if (windowId === undefined) return "off";
     if (!visible) {
       if (this.mode === "mirror" && this.page) await this.cdp.send("Page.stopScreencast", {}, this.page).catch(() => undefined);
-      this.mode = "off";
-      await this.cdp.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "minimized" } });
+      this.setMode("off");
+      // A fullscreen window cannot be put away directly.
+      if ((await this.windowState(windowId)) === "fullscreen") await this.setWindowState(windowId, "normal");
+      // On the TV the stage window lies over it from here on, ready for the next clip.
+      if (await this.tv()) return "off";
+      await this.setWindowState(windowId, "minimized");
       return "off";
     }
-    const [monitors, primary] = await Promise.all([availableMonitors(), primaryMonitor()]);
-    const tv = monitors.find((monitor) => monitor.name !== primary?.name) ?? null;
+    const tv = await this.tv();
+    if (tv && this.mode === "tv" && (await this.windowState(windowId)) === "fullscreen") return "tv";
     // A window must be "normal" before it can move or go fullscreen.
-    await this.cdp.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "normal" } });
+    await this.setWindowState(windowId, "normal");
     if (tv) {
       const scale = tv.scaleFactor || 1;
       await this.cdp.send("Browser.setWindowBounds", {
@@ -362,9 +425,10 @@ export class ChromeStage {
           height: Math.round(tv.size.height / scale),
         },
       });
-      await this.cdp.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "fullscreen" } });
+      await this.setWindowState(windowId, "fullscreen");
       await this.cdp.send("Target.activateTarget", { targetId: this.targetId }).catch(() => undefined);
-      this.mode = "tv";
+      if (this.mode === "mirror" && this.page) await this.cdp.send("Page.stopScreencast", {}, this.page).catch(() => undefined);
+      this.setMode("tv");
       return "tv";
     }
     // One screen: Chrome sits behind the app at the stage's size (it keeps
@@ -380,7 +444,7 @@ export class ChromeStage {
         this.page,
       );
     }
-    this.mode = "mirror";
+    this.setMode("mirror");
     return "mirror";
   }
 

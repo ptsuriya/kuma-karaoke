@@ -979,7 +979,8 @@ html { -webkit-tap-highlight-color: transparent; }
   overflow: hidden;
   user-select: none;
 }
-.avatar-mystery { background: #000; color: #fff; font-weight: 700; }
+.avatar-mystery { background: var(--accent); }
+.avatar-mystery svg { width: 100%; height: 100%; }
 .avatar-plain { background: var(--panel-2); color: var(--muted); font-weight: 700; }
 .singer-tag { display: inline-flex; align-items: center; gap: 6px; padding-left: 3px; }
 .singer-tag .avatar { border-width: 1px; }

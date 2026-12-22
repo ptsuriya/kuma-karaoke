@@ -1,5 +1,5 @@
 // The hit under the "pass the mic" screen: two quick drum hits, then a big one
-// with brass and a crash, about a second in all. Made with Web Audio, so it
+// with brass and a crash that rings out, about two seconds in all. Made with Web Audio, so it
 // needs no file. It plays over music, so it is mostly drums and open fifths,
 // which do not clash with the song's key.
 
@@ -20,7 +20,7 @@ export function scheduleSting(ctx: BaseAudioContext, start: number, level: numbe
   limit.curve = Float32Array.from({ length: 1025 }, (_, i) => 0.9 * Math.tanh((i / 512 - 1) * 1.6));
   glue.connect(limit).connect(out).connect(ctx.destination);
 
-  const noise = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * 1.2), ctx.sampleRate);
+  const noise = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * 2), ctx.sampleRate);
   const samples = noise.getChannelData(0);
   for (let i = 0; i < samples.length; i += 1) samples[i] = Math.random() * 2 - 1;
 
@@ -80,10 +80,10 @@ export function scheduleSting(ctx: BaseAudioContext, start: number, level: numbe
     brass(at, 0.16, 0.13, [146.83, 220, 293.66]);
   }
   const big = start + BIG;
-  drum(big, 1.3, 190, 42, 0.55);
+  drum(big, 1.3, 190, 42, 0.8);
   burst(big, 0.2, 0.8, "bandpass", 1500);
-  burst(big, 0.85, 0.4, "highpass", 5000);
-  brass(big, 0.16, 0.75, [73.42, 146.83, 220, 293.66, 440, 587.33]);
+  burst(big, 1.9, 0.4, "highpass", 4500);
+  brass(big, 0.16, 1.5, [73.42, 146.83, 220, 293.66, 440, 587.33]);
 }
 
 let context: AudioContext | null = null;

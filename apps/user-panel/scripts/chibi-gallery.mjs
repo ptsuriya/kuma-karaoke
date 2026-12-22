@@ -9,11 +9,11 @@ import { fileURLToPath } from "node:url";
 const here = fileURLToPath(new URL(".", import.meta.url));
 const out = join(mkdtempSync(join(tmpdir(), "chibi-")), "chibi.mjs");
 execFileSync("npx", ["--yes", "esbuild", join(here, "../src/chibi/index.ts"), "--bundle", "--format=esm", `--outfile=${out}`, "--log-level=error"], { stdio: "inherit" });
-const { CHOICES, COLOURS, DEFAULT_LOOK, chibiSvg } = await import(out);
+const { CHOICES, COLOURS, DEFAULT_LOOK, chibiSvg, mysterySvg } = await import(out);
 
 const cell = (look, label, view = "full") =>
   `<figure><div class="${view}">${chibiSvg(look, view)}</div><figcaption>${label}</figcaption></figure>`;
-let body = "";
+let body = `<h2>mystery</h2><div class="row"><figure><div class="full">${mysterySvg("full")}</div></figure><figure><div class="head" style="background:#eec65d">${mysterySvg("head")}</div></figure></div>`;
 for (const [key, list] of Object.entries(CHOICES)) {
   body += `<h2>${key} (${list.length})</h2><div class="row">`;
   for (const part of list) {

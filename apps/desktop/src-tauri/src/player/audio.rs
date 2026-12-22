@@ -531,7 +531,12 @@ impl Controller {
         {
             // In song time, with the point worked out again on every tick, so a
             // speed change during the song moves it.
-            let due = self.decks[deck_index(scheduled.from)]
+            // Some lyric files run past the end of their music. The song clock never
+            // gets there, so a song that has ended is always due.
+            let ended = self.decks[deck_index(scheduled.from)]
+                .as_ref()
+                .is_some_and(|song| song.finished.load(Ordering::Relaxed));
+            let due = ended || self.decks[deck_index(scheduled.from)]
                 .as_ref()
                 .is_some_and(|song| {
                     let point = song
@@ -546,6 +551,9 @@ impl Controller {
                     frames: scheduled.frames,
                     curve: CrossfadeCurve::EqualPower,
                 });
+                if let Some(next) = &self.decks[deck_index(scheduled.to)] {
+                    self.emit("deck-switching", serde_json::json!({ "generation": next.generation }));
+                }
             }
         }
 
@@ -580,14 +588,18 @@ impl Controller {
         self.active.map_or(DeckId::A, other_deck)
     }
 
-    fn emit_switched(&self, snapshot: &Snapshot) {
+    fn emit(&self, event: &str, payload: serde_json::Value) {
         let Ok(app) = self.app.lock() else { return };
         let Some(app) = app.as_ref() else { return };
+        let _ = app.emit(event, payload);
+    }
+
+    fn emit_switched(&self, snapshot: &Snapshot) {
         let payload = serde_json::json!({
             "generation": snapshot.generation,
             "now_playing": snapshot.now_playing.as_ref(),
         });
-        let _ = app.emit("deck-switched", payload);
+        self.emit("deck-switched", payload);
     }
 }
 
@@ -1025,6 +1037,21 @@ mod controller_tests {
             assert_eq!(rig.current(), None, "{mode}");
             assert!(!rig.controller.is_active(DeckId::B), "{mode}");
         }
+    }
+
+    /// Lyrics timed past the end of the music must not leave the queue stuck.
+    #[test]
+    fn smart_nonstop_moves_on_when_the_lyrics_outlast_the_song() {
+        let mut rig = Rig::new("SmartNonstop");
+        let end = SongEnd {
+            final_line_end_s: 60.0,
+            last_note_end_s: 0.5,
+        };
+        rig.play_until(1, 500, end);
+        rig.prepare(2, 5_000);
+        rig.run(2_000);
+        assert_eq!(rig.current(), Some(2));
+        assert!(rig.controller.is_active(DeckId::B));
     }
 
     fn frames(rig: &Rig) -> u64 {

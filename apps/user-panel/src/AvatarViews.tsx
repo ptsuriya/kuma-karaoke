@@ -1,7 +1,7 @@
 import { useId, useState } from 'react'
 import { AVATAR_PRESETS, MYSTERY_NAME, presetById, type Avatar } from './avatars'
 import { NAME_MAX, photoAvatarFromFile, type MicChoice, type Profile } from './profile'
-import { chibiSvg, CHOICES as CHIBI_PARTS, COLOURS, DEFAULT_LOOK, randomChibi, type ChibiLook } from './chibi'
+import { chibiSvg, mysterySvg, CHOICES as CHIBI_PARTS, COLOURS, DEFAULT_LOOK, randomChibi, type ChibiLook } from './chibi'
 
 /** A round avatar. No avatar: the name's first letter on a muted circle. */
 export function AvatarBadge({
@@ -30,9 +30,12 @@ export function AvatarBadge({
   }
   if (avatar?.kind === 'mystery') {
     return (
-      <span className="avatar avatar-mystery" style={style} aria-hidden="true">
-        ?
-      </span>
+      <span
+        className="avatar avatar-mystery"
+        style={style}
+        aria-hidden="true"
+        dangerouslySetInnerHTML={{ __html: mysterySvg('head') }}
+      />
     )
   }
   const preset = avatar?.kind === 'preset' ? presetById(avatar.id) : undefined

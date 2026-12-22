@@ -381,13 +381,17 @@ function App() {
   showIntroRef.current = showIntro;
 
   /** Takes the intro away before the first line is sung. */
-  function limitIntro(info: PlaybackInfo, speed: number) {
-    const first = info.lines.find((line) => line.segments.length > 0)?.segments[0]?.start;
+  function limitIntro(info: PlaybackInfo, speed: number, playedMs = 0) {
+    // Many files open with a credit such as "...Nick_Karaoke...", which nobody sings.
+    const credit = /^\s*\.{2}|karaoke/i;
+    const first = info.lines.find(
+      (line) => line.segments.length > 0 && !credit.test(line.segments.map((segment) => segment.text).join("")),
+    )?.segments[0]?.start;
     if (first === undefined) return;
-    const lead = ((first - info.start_offset) / speed) * 1000 - 1500;
+    const lead = ((first - info.start_offset) / speed) * 1000 - 700 - playedMs;
     if (lead >= INTRO_MS) return;
     window.clearTimeout(introTimer.current);
-    introTimer.current = window.setTimeout(() => setIntro(null), Math.max(1200, lead));
+    introTimer.current = window.setTimeout(() => setIntro(null), Math.max(playedMs > 0 ? 0 : 2500, lead));
   }
 
   async function stop() {
@@ -739,6 +743,15 @@ function App() {
     });
   }, [playing?.generation, nextHead, transitionMode, muteGuide, queueHeld]);
 
+  // The crossfade to the prepared song has begun: its singer steps up now.
+  useEffect(() => {
+    const unlisten = listen("deck-switching", () => {
+      const next = preparedNextRef.current?.item;
+      if (next) showIntroRef.current(next);
+    });
+    return () => void unlisten.then((remove) => remove());
+  }, []);
+
   useEffect(() => {
     let disposed = false;
     let unlisten: (() => void) | undefined;
@@ -761,8 +774,10 @@ function App() {
         playingItem.current = item;
         activeRequest.current = item.requestId ?? null;
         setCurrentMidi({ ...item, pitch: midiPitch(item.pitch), tempo: songTempo(item.tempo) });
-        showIntroRef.current(item);
-        limitIntro(info, songTempo(item.tempo));
+        // The intro went up when the crossfade began; the new song has played that long.
+        void invoke<{ seconds: number } | null>("position")
+          .then((at) => limitIntro(info, songTempo(item.tempo), Math.max(1, (at?.seconds ?? 0) * 1000)))
+          .catch(() => undefined);
       } else {
         setCurrentMidi((current) => (current ? { ...current, pitch: 0, tempo: 1 } : current));
       }
@@ -1026,7 +1041,14 @@ function App() {
         }
         if (position.finished || seconds > playing.duration + 2) {
           done = true;
-          if (preparedNextRef.current) return;
+          if (preparedNextRef.current) {
+            // The player changes over by itself. If it somehow does not, never leave the room silent.
+            const ended = playing.generation;
+            window.setTimeout(() => {
+              if (playingRef.current?.generation === ended && !starting.current && !pausedRef.current) void nextRef.current();
+            }, 7000);
+            return;
+          }
           const finishedId = playingItem.current?.requestId;
           if (finishedId) notifyPlaybackRef.current("Completed", finishedId);
           await nextRef.current();
@@ -1536,6 +1558,20 @@ function App() {
       .catch(() => undefined);
   }, [chromeWanted]);
 
+  // Chrome closed, or its page did not load (no internet for a moment, server
+  // restarting): keep trying between clips until it is back.
+  const clipShowing = !!video;
+  useEffect(() => {
+    if (!chromeWanted || chromeState !== "error" || clipShowing) return;
+    const timer = window.setTimeout(() => {
+      chromeStage
+        .start()
+        .then(() => chromeStage.show(false))
+        .catch(() => undefined);
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [chromeWanted, chromeState, clipShowing]);
+
   useEffect(() => {
     if (chromeActive) {
       setEmbedSink((type, payload) => void chromeStage.call("embed", type, payload).catch(() => undefined));
@@ -1548,11 +1584,19 @@ function App() {
   // On a TV the Chrome window covers the stage window, so it shows the intro too.
   useEffect(() => {
     if (!chromeActive || chromeState !== "ready") return;
+    chromeStage.useTv = stageOpen;
     void chromeStage
       .hasTv()
       .then((tv) => chromeStage.evaluate(introForChrome(tv && intro ? renderToStaticMarkup(<IntroScreen item={intro} />) : "")))
       .catch(() => undefined);
-  }, [chromeActive, chromeState, intro]);
+  }, [chromeActive, chromeState, intro, stageOpen]);
+
+  // Between clips Chrome waits under the TV stage. With the stage gone, put it away.
+  useEffect(() => {
+    if (!chromeActive || chromeState !== "ready" || stageOpen || clipShowing) return;
+    chromeStage.useTv = false;
+    void chromeStage.show(false).catch(() => undefined);
+  }, [chromeActive, chromeState, stageOpen, clipShowing]);
 
   // What the Chrome window shows over the clip: now playing, up next, join QR.
   useEffect(() => {
@@ -1573,11 +1617,17 @@ function App() {
         joinCode,
       })
       .catch(() => undefined);
-  }, [chromeActive, chromeState, video, upNext, joinUrl, joinCode, theme]);
+  }, [chromeActive, chromeState, video, upNext, joinUrl, joinCode, theme, stageOpen]);
+
+  // The audience has its own screen: this one is all controls, side by side.
+  const controlRoom = stageOpen && !full;
+  const consoleShown = sidebarOpen || controlRoom;
+  // Songs have a column of their own there, so the tabs only choose between the other two.
+  const sideTab = controlRoom && tab === "songs" ? "mixer" : tab;
 
   return (
     <main
-      className={`app${full ? " full" : ""}${full && !awake ? " is-asleep" : ""}${sidebarOpen ? "" : " no-console"}`}
+      className={`app${full ? " full" : ""}${full && !awake ? " is-asleep" : ""}${consoleShown ? "" : " no-console"}${controlRoom ? " control-room" : ""}`}
     >
       <section className="screen">
         <Stage
@@ -1596,6 +1646,7 @@ function App() {
           intro={intro}
           videoElsewhere={stageOpen && !chromeActive}
           chromeYouTube={chromeActive}
+          chromeOnTv={stageOpen}
           onYouTubeReady={youtubeReady}
           onYouTubeEnded={advance}
           onYouTubeError={skipFailed}
@@ -1605,7 +1656,7 @@ function App() {
           }}
         />
 
-        {quick !== null && (
+        {quick !== null && !controlRoom && (
           <QuickSearch
             songs={songs}
             initial={quick}
@@ -1619,7 +1670,7 @@ function App() {
             onClose={closeQuick}
           />
         )}
-        {quick === null && (!sidebarOpen || full) && (
+        {quick === null && (!consoleShown || full) && (
           <p className="quick-chip" aria-hidden="true">
             พิมพ์เพื่อค้นเพลง
           </p>
@@ -1685,12 +1736,17 @@ function App() {
         />
       </section>
 
-      <aside id="console" className="console" inert={!sidebarOpen || full} aria-label="เมนูด้านข้าง">
+      <aside id="console" className="console" inert={!consoleShown || full} aria-label="เมนูด้านข้าง">
         <header className="console-head">
           <span className="brand">
             <b>KUMA</b> Karaoke
           </span>
           <span className="console-chips">
+            {controlRoom && (
+              <span className="chip chip-ok">
+                <Icon name="tv" size={14} /> แสดงบนจอทีวีอยู่
+              </span>
+            )}
             <span className="chip" title="เพลงในเครื่องที่โหลดแล้ว">
               <Icon name="note" size={14} />{" "}
               {libraryLoading ? "กำลังอ่าน…" : `${songs.length.toLocaleString("th-TH")} เพลง`}
@@ -1726,13 +1782,13 @@ function App() {
               ["mixer", "sliders", "เสียง"],
               ["settings", "settings", "ตั้งค่า"],
             ] as const
-          ).map(([id, icon, text]) => (
+          ).filter(([id]) => !controlRoom || id !== "songs").map(([id, icon, text]) => (
             <button
               key={id}
               type="button"
               role="tab"
-              aria-selected={tab === id}
-              className={tab === id ? "active" : ""}
+              aria-selected={sideTab === id}
+              className={sideTab === id ? "active" : ""}
               onClick={() => setTab(id)}
             >
               <Icon name={icon} size={18} />
@@ -1743,7 +1799,7 @@ function App() {
         </nav>
 
         <SongSearch
-          tab={tab === "songs" ? "songs" : "settings"}
+          tab={tab === "songs" || controlRoom ? "songs" : "settings"}
           songs={songs}
           libraryLoading={libraryLoading}
           filter={filter}
@@ -1757,7 +1813,7 @@ function App() {
         />
 
         <MixerPanel
-          hidden={tab !== "mixer"}
+          hidden={sideTab !== "mixer"}
           youtubeAudioAvailable={YOUTUBE_AUDIO_AVAILABLE}
           playingSource={playingSource}
           midiEq={midiEq}
@@ -1788,7 +1844,7 @@ function App() {
               ? { wanted: chromeWanted, setWanted: setChromeWanted, state: chromeState, error: chromeStage.error }
               : undefined
           }
-          hidden={tab !== "settings"}
+          hidden={sideTab !== "settings"}
           root={root}
           setRoot={setRoot}
           soundfont={soundfont}

@@ -225,6 +225,8 @@ export function Stage(props: {
   videoElsewhere?: boolean;
   /** Clips play in the Chrome window (chromeStage.ts) instead of here. */
   chromeYouTube?: boolean;
+  /** The TV stage is open: Chrome plays there. */
+  chromeOnTv?: boolean;
   /** The queue is held: say so on the idle screen. */
   queueHeld?: boolean;
   /** Between songs: the next singer's introduction covers the stage. */
@@ -260,6 +262,7 @@ export function Stage(props: {
       ) : video && props.chromeYouTube ? (
         <ChromeYouTubeScreen
           key={video.run}
+          onTv={props.chromeOnTv}
           videoId={video.videoId}
           title={video.item.title}
           rampOnReady={video.rampOnReady}

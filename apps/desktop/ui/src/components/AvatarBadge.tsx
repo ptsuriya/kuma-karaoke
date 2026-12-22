@@ -1,5 +1,5 @@
 import { presetById, type Avatar } from "../avatars";
-import { chibiSvg } from "../chibi";
+import { chibiSvg, mysterySvg } from "../chibi";
 
 /** A singer's round avatar: their preset animal, their photo, or the black "?" when unnamed. */
 export function AvatarBadge(props: { avatar?: Avatar | null; name?: string; size?: number; className?: string }) {
@@ -27,9 +27,7 @@ export function AvatarBadge(props: { avatar?: Avatar | null; name?: string; size
   }
   if (avatar?.kind === "mystery") {
     return (
-      <span className={`${className} is-mystery`} style={style} aria-hidden="true">
-        ?
-      </span>
+      <span className={`${className} is-mystery`} style={style} aria-hidden="true" dangerouslySetInnerHTML={{ __html: mysterySvg("head") }} />
     );
   }
   const preset = avatar?.kind === "preset" ? presetById(avatar.id) : undefined;

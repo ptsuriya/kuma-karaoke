@@ -11,6 +11,8 @@ type Props = {
   rampOnReady?: boolean;
   startSeconds?: number;
   startPaused?: boolean;
+  /** The TV stage is open: the clip goes there instead of into this window. */
+  onTv?: boolean;
   onReady?: (player: YouTubeController) => void;
   onPlayingChange?: (playing: boolean) => void;
 };
@@ -26,7 +28,7 @@ export function ChromeYouTubeScreen(props: Props) {
   handlers.current = props;
   const [failed, setFailed] = useState(false);
   const [ready, setReady] = useState(false);
-  const [mirrored, setMirrored] = useState(false);
+  const [mirrored, setMirrored] = useState(chromeStage.mode === "mirror");
   const canvas = useRef<HTMLCanvasElement>(null);
 
   // Mirror frames are painted straight onto the canvas, outside React. Each is
@@ -59,22 +61,22 @@ export function ChromeYouTubeScreen(props: Props) {
     };
   }, []);
 
+  useEffect(
+    () =>
+      chromeStage.onMode((mode) => {
+        setMirrored(mode === "mirror");
+        // Mirrored into this window: the app draws its own overlays, so clear the page's.
+        if (mode === "mirror") void chromeStage.call("overlay", {}).catch(() => undefined);
+      }),
+    [],
+  );
+
+  // Again when the TV stage opens or closes, to move the clip there or back.
   useEffect(() => {
     if (!ready) return;
-    let gone = false;
-    void chromeStage
-      .show(true)
-      .then((mode) => {
-        if (gone || mode !== "mirror") return;
-        setMirrored(true);
-        // Mirrored into this window: the app draws its own overlays, so clear the page's.
-        void chromeStage.call("overlay", {}).catch(() => undefined);
-      })
-      .catch(() => undefined);
-    return () => {
-      gone = true;
-    };
-  }, [ready]);
+    chromeStage.useTv = !!props.onTv;
+    void chromeStage.show(true).catch(() => undefined);
+  }, [ready, props.onTv]);
 
   useEffect(() => {
     if (failed) return;
@@ -149,7 +151,7 @@ export function ChromeYouTubeScreen(props: Props) {
     <div className="video-elsewhere" role="status">
       <strong>{props.title}</strong>
       <span>
-        <Icon name="tv" size={20} /> คลิปเล่นอยู่ในหน้าต่าง Chrome (ปรับคีย์ EQ ตัดเสียงร้องได้)
+        <Icon name="tv" size={20} /> {props.onTv ? "คลิปเล่นอยู่บนจอทีวี (ปรับคีย์ EQ ตัดเสียงร้องได้)" : "กำลังเปิดคลิป…"}
       </span>
     </div>
   );

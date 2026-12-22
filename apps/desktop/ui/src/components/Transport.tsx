@@ -240,7 +240,10 @@ export function Transport(props: {
           title={props.queueHeld ? "คิวพักอยู่ · กดเพื่อเล่นคิวต่อ" : "จบเพลงนี้แล้วพักคิวไว้ที่หน้าแรก"}
           onClick={props.onToggleHold}
         >
-          <span>{props.queueHeld ? "▶ เล่นคิวต่อ" : "⏸ พักหลังเพลงนี้"}</span>
+          <span>
+            {props.queueHeld ? "เล่นคิวต่อ" : "พักคิว"}
+            {!props.queueHeld && <span className="tp-hold-long">หลังเพลงนี้</span>}
+          </span>
         </button>
         <button
           type="button"

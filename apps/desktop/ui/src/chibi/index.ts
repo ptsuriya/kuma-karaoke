@@ -141,3 +141,20 @@ export function chibiSvg(look: ChibiLook, view: 'head' | 'full' = 'full'): strin
   const { head, logo } = parts(look)
   return view === 'head' ? headSvg(ctx, head) : figureMarkup(ctx, head, logo)
 }
+
+/**
+ * The singer nobody named: the same figure as a dark silhouette with a "?" on
+ * the face, so it takes the same poses.
+ */
+export function mysterySvg(view: 'head' | 'full' = 'full'): string {
+  const { head, logo } = parts({ ...DEFAULT_LOOK, logo: 'none' })
+  const ctx = makeCtx({ skin: '000000', hair: '000000', eye: '000000', shirt: '000000', accent: '000000' })
+  // Single quotes keep the mark out of the recolouring below.
+  const mark: Part = {
+    id: 'mark',
+    label: '?',
+    draw: () => `<text x='100' y='124' text-anchor='middle' font-size='72' font-weight='800' font-family='Kanit, sans-serif' fill='#ffd75e'>?</text>`,
+  }
+  const svg = view === 'head' ? headSvg(ctx, { ...head, hat: mark }) : figureMarkup(ctx, { ...head, hat: mark }, logo)
+  return svg.replace(/(fill|stroke)="#[0-9a-f]+"/gi, '$1="#1b1426"').replace(/ opacity="[^"]*"/g, '')
+}

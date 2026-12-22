@@ -98,6 +98,77 @@ fn stage_screen(screens: &[Screen], host: Option<Screen>) -> Option<Screen> {
         .max_by_key(|screen| u64::from(screen.width) * u64::from(screen.height))
 }
 
+/// Lays the stage window over a whole screen: no frame, above the menu bar,
+/// and always there. Not macOS fullscreen, which would give it a Space of its
+/// own: Chrome's fullscreen clip has one on the same screen, and when that
+/// ends macOS shows the desktop Space, where this window is waiting.
+#[cfg(target_os = "macos")]
+fn cover_screen(window: &tauri::WebviewWindow, screen: Screen) {
+    use objc2::{encode::{Encode, Encoding}, msg_send, runtime::AnyObject};
+
+    /// NSRect.
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Rect {
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+    }
+    // SAFETY: laid out like NSRect, four doubles in two nested structs.
+    unsafe impl Encode for Rect {
+        const ENCODING: Encoding = Encoding::Struct(
+            "CGRect",
+            &[
+                Encoding::Struct("CGPoint", &[f64::ENCODING, f64::ENCODING]),
+                Encoding::Struct("CGSize", &[f64::ENCODING, f64::ENCODING]),
+            ],
+        );
+    }
+
+    let _ = window.set_decorations(false);
+    let target = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        // NSStatusWindowLevel, one above the menu bar.
+        const LEVEL: isize = 25;
+        // Stationary | IgnoresCycle | FullScreenNone.
+        const BEHAVIOR: usize = (1 << 4) | (1 << 6) | (1 << 9);
+        let monitors = target.available_monitors().unwrap_or_default();
+        let Some(monitor) = monitors.iter().find(|monitor| Screen::from(*monitor) == screen) else { return };
+        // The main screen's top left is the origin of Tauri's coordinates.
+        let main_height = monitors
+            .iter()
+            .find(|monitor| (monitor.position().x, monitor.position().y) == (0, 0))
+            .map_or(0.0, |main| f64::from(main.size().height) / main.scale_factor());
+        let scale = monitor.scale_factor();
+        let height = f64::from(screen.height) / scale;
+        // Set in one go, and counted from the bottom as macOS does: moving first
+        // and sizing after makes the window grow upwards, off the screen.
+        let frame = Rect {
+            x: f64::from(screen.x) / scale,
+            y: main_height - f64::from(screen.y) / scale - height,
+            width: f64::from(screen.width) / scale,
+            height,
+        };
+        if let Ok(pointer) = target.ns_window() {
+            let ns_window = pointer.cast::<AnyObject>();
+            // SAFETY: on the main thread, and `target` keeps the NSWindow alive.
+            unsafe {
+                let _: () = msg_send![ns_window, setLevel: LEVEL];
+                let _: () = msg_send![ns_window, setCollectionBehavior: BEHAVIOR];
+                let _: () = msg_send![ns_window, setHasShadow: false];
+                let _: () = msg_send![ns_window, setFrame: frame, display: true];
+            }
+        }
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+fn cover_screen(window: &tauri::WebviewWindow, screen: Screen) {
+    let _ = window.set_position(tauri::PhysicalPosition::new(screen.x, screen.y));
+    let _ = window.set_fullscreen(true);
+}
+
 /// Opens (or focuses) the stage window. Returns true when it is fullscreen
 /// on a second screen, false when it opened as a plain window.
 // Async: on Windows, creating a window from a synchronous command deadlocks.
@@ -105,7 +176,8 @@ fn stage_screen(screens: &[Screen], host: Option<Screen>) -> Option<Screen> {
 async fn open_stage_window(app: tauri::AppHandle) -> Result<bool, String> {
     if let Some(window) = app.get_webview_window(STAGE_LABEL) {
         let _ = window.set_focus();
-        return window.is_fullscreen().map_err(|error| error.to_string());
+        let covering = !window.is_decorated().unwrap_or(true);
+        return Ok(covering || window.is_fullscreen().unwrap_or(false));
     }
     let url = format!("{}/?view=stage", app_url())
         .parse()
@@ -137,8 +209,7 @@ async fn open_stage_window(app: tauri::AppHandle) -> Result<bool, String> {
         .map(|monitor| Screen::from(&monitor));
     let target = stage_screen(&screens, host);
     if let Some(screen) = target {
-        let _ = window.set_position(tauri::PhysicalPosition::new(screen.x, screen.y));
-        let _ = window.set_fullscreen(true);
+        cover_screen(&window, screen);
     }
     window.show().map_err(|error| error.to_string())?;
     Ok(target.is_some())

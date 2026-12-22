@@ -1,7 +1,7 @@
 import type { QueueItem } from "../useQueue";
 import { MYSTERY_NAME } from "../avatars";
 import { AvatarBadge } from "./AvatarBadge";
-import { chibiSvg } from "../chibi";
+import { chibiSvg, mysterySvg } from "../chibi";
 
 const POSES = ["wave", "cheer", "sing", "dance", "point", "jump"] as const;
 
@@ -14,7 +14,7 @@ function introPose(item: QueueItem) {
 }
 
 /** How long the "pass the mic" screen covers the start of the song. */
-export const INTRO_MS = 4000;
+export const INTRO_MS = 3500;
 
 /**
  * Between songs: the song's name, then who gets the mic, with their avatar
@@ -39,10 +39,10 @@ export function IntroScreen({ item }: { item: QueueItem }) {
         {/* Rays turn around the singer, not the screen. */}
         <span className="intro-rays" aria-hidden="true" />
         <span className="intro-burst" aria-hidden="true" />
-        {avatar?.kind === "character" ? (
+        {avatar?.kind === "character" || avatar?.kind === "mystery" ? (
           <div
             className={`intro-character pose-${introPose(item)}`}
-            dangerouslySetInnerHTML={{ __html: chibiSvg(avatar.look, "full") }}
+            dangerouslySetInnerHTML={{ __html: avatar.kind === "mystery" ? mysterySvg("full") : chibiSvg(avatar.look, "full") }}
           />
         ) : (
           <AvatarBadge avatar={avatar} name={name} size={260} />

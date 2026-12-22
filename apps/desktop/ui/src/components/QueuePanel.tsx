@@ -252,7 +252,7 @@ export function QueuePanel(props: {
         </p>
       )}
       {queue.length === 0 ? (
-        <p className="queue-empty">ยังไม่มีเพลงในคิว · กด “จอง” ที่เพลงด้านล่าง</p>
+        <p className="queue-empty">ยังไม่มีเพลงในคิว · กด “จอง” ที่รายชื่อเพลง</p>
       ) : (
         <ol
           ref={listRef}

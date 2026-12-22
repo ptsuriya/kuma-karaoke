@@ -152,6 +152,8 @@ export function StageWindow() {
       if (event.key !== "f" && event.key !== "F" && event.key !== "Escape") return;
       try {
         const current = getCurrentWindow();
+        // Laid over the whole TV already (cover_screen in lib.rs).
+        if (!(await current.isDecorated())) return;
         const full = await current.isFullscreen();
         if (event.key === "Escape" ? full : true) await current.setFullscreen(!full);
       } catch {

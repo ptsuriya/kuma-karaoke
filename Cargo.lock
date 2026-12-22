@@ -2203,6 +2203,7 @@ dependencies = [
  "kuma-synth",
  "memchr",
  "midly",
+ "objc2",
  "serde",
  "serde_json",
  "tauri",
