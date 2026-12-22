@@ -1234,3 +1234,6 @@ input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; a
 @keyframes ch-blink { 0%, 94%, 100% { transform: scaleY(1); } 96% { transform: scaleY(0.1); } }
 @keyframes intro-walkin { to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .intro-character, .intro-character * { animation: none !important; } .intro-character { opacity: 1; transform: none; } }
+
+/* Same width for "เพลงถัดไป" and "เริ่มเลย", so the stop button beside it never moves. */
+.tp-next { min-width: 130px; justify-content: center; }

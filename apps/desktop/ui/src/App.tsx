@@ -233,6 +233,8 @@ function App() {
   transitionModeRef.current = transitionMode;
   // Between songs with "Intro": who sings next, shown for INTRO_MS before the song starts.
   const [intro, setIntro] = useState<QueueItem | null>(null);
+  /** Ends the intro early; null when none is showing. */
+  const endIntro = useRef<(() => void) | null>(null);
   const [crossfadeSeconds, setCrossfadeSeconds] = useState(4);
   const [preparedNext, setPreparedNext] = useState<QueueItem | null>(null);
   const [busy, setBusy] = useState(false);
@@ -364,6 +366,8 @@ function App() {
 
   async function stop() {
     run.current += 1;
+    // During an intro, play() sees the new run and puts the song back in the queue.
+    endIntro.current?.();
     transitioning.current = false;
     preparedNextRef.current = null;
     setPreparedNext(null);
@@ -423,7 +427,14 @@ function App() {
         setVideo(null);
         setIntro(item);
         playIntroSting(volume);
-        await new Promise((resolve) => setTimeout(resolve, INTRO_MS));
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, INTRO_MS);
+          endIntro.current = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+        });
+        endIntro.current = null;
         setIntro(null);
         // Stopped while the intro showed: the song goes back to the top of the queue.
         if (run.current !== playRun) {
@@ -933,6 +944,8 @@ function App() {
   // Natural completion or a manual skip both count as "Completed" for the
   // guest request the song carried.
   function advance() {
+    // Next during an intro starts the introduced song; it does not skip it.
+    if (endIntro.current) return endIntro.current();
     const finished = playingItem.current;
     if (finished?.requestId) {
       notifyPlaybackRef.current("Completed", finished.requestId);
@@ -1319,7 +1332,7 @@ function App() {
     toggleStage,
     toggleVocal,
     next: () => {
-      if (!busy && queueRef.current.length > 0) advance();
+      if (endIntro.current || (!busy && queueRef.current.length > 0)) advance();
     },
     pitch: (delta: number) => {
       if (canShiftKey && !busy) requestPlayingPitchChange(shownPitch + delta);
@@ -1618,6 +1631,7 @@ function App() {
           canNext={queue.length > 0}
           onTogglePause={() => void togglePause()}
           onNext={advance}
+          introShowing={!!intro}
           queueHeld={queueHeld}
           onToggleHold={() => toggleHold()}
           onStop={() => void stop()}

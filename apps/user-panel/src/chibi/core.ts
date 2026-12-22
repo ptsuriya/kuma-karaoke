@@ -104,8 +104,9 @@ function cheeks() {
   return `<ellipse cx="66" cy="120" rx="8" ry="4" fill="#ff7f9a" opacity=".35"/><ellipse cx="134" cy="120" rx="8" ry="4" fill="#ff7f9a" opacity=".35"/>`
 }
 
+// The fringe is squeezed towards the crown so its tips end above the brows.
 export function headMarkup(c: DrawCtx, p: HeadParts) {
-  return `<g class="ch-head">${p.face.draw(c)}${cheeks()}<g class="ch-blink">${p.eyes.draw(c)}</g>${p.brows.draw(c)}${p.nose.draw(c)}${p.mouth.draw(c)}${p.facialHair.draw(c)}${p.hairFront.draw(c)}${p.glasses.draw(c)}${p.hat.draw(c)}</g>`
+  return `<g class="ch-head">${p.face.draw(c)}${cheeks()}<g class="ch-blink">${p.eyes.draw(c)}</g>${p.nose.draw(c)}${p.mouth.draw(c)}${p.facialHair.draw(c)}<g transform="translate(0 4.5) scale(1 .84)">${p.hairFront.draw(c)}</g>${p.brows.draw(c)}${p.glasses.draw(c)}${p.hat.draw(c)}</g>`
 }
 
 export function figureMarkup(c: DrawCtx, p: HeadParts, logo: Part) {

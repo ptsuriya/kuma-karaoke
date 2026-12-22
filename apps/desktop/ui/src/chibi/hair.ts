@@ -22,8 +22,8 @@ export const HAIR: HairStyle[] = [
   {
     id: 'curtain',
     label: 'แสกกลาง',
-    back: (c) => `<path d="M48 76 Q36 112 52 160 L62 172 L62 106 M152 76 Q164 112 148 160 L138 172 L138 106" fill="${c.hairShade}" ${c.line(c.hairShade)}/>`,
-    front: (c) => `<path d="M44 88 Q42 34 100 28 Q158 34 156 88 L144 78 Q132 54 102 42 L100 82 L94 62 L82 80 L70 66 L60 86 Z" fill="${c.hair}" ${c.line(c.hair)}/><path d="M100 42 Q124 50 142 78 L130 86 L116 66 L106 82 L100 82 Z" fill="${c.hairShade}" ${c.line(c.hairShade)}/>${shine}`,
+    back: (c) => `<path d="M46 72 Q36 112 48 156 L64 168 L64 100 M154 72 Q164 112 152 156 L136 168 L136 100" fill="${c.hairShade}" ${c.line(c.hairShade)}/>`,
+    front: (c) => `<path d="M42 104 Q34 30 100 28 Q166 30 158 104 Q152 86 146 76 Q122 68 101 45 L99 45 Q78 68 54 76 Q48 86 42 104 Z" fill="${c.hair}" ${c.line(c.hair)}/><path d="M100 30 L100 44" fill="none" ${c.line(c.hair)}/>${shine}`,
   },
   {
     id: 'sidepart',
@@ -34,8 +34,8 @@ export const HAIR: HairStyle[] = [
   {
     id: 'bob',
     label: 'บ๊อบ',
-    back: (c) => `<path d="M48 74 Q36 108 48 146 Q52 158 64 160 L64 108 M152 74 Q164 108 152 146 Q148 158 136 160 L136 108" fill="${c.hairShade}" ${c.line(c.hairShade)}/>`,
-    front: (c) => `<path d="M42 96 Q40 34 100 28 Q160 34 158 96 L146 82 L134 88 L122 68 L110 86 L100 64 L90 86 L78 68 L66 88 L54 82 Z" fill="${c.hair}" ${c.line(c.hair)}/><path d="M48 92 Q52 118 60 138 L64 108 Z M152 92 Q148 118 140 138 L136 108 Z" fill="${c.hairShade}"/>${shine}`,
+    back: (c) => `<path d="M46 70 Q34 118 43 150 Q52 160 68 158 L132 158 Q148 160 157 150 Q166 118 154 70 Z" fill="${c.hairShade}" ${c.line(c.hairShade)}/>`,
+    front: (c) => `<path d="M42 92 Q32 138 42 164 Q52 172 60 162 Q52 128 58 88 Z M158 92 Q168 138 158 164 Q148 172 140 162 Q148 128 142 88 Z" fill="${c.hair}" ${c.line(c.hair)}/><path d="M42 98 Q38 32 100 28 Q162 32 158 98 L144 88 Q124 82 100 84 Q76 82 56 88 Z" fill="${c.hair}" ${c.line(c.hair)}/>${shine}`,
   },
   {
     id: 'hime',
@@ -106,8 +106,8 @@ export const HAIR: HairStyle[] = [
   {
     id: 'undercut',
     label: 'รองทรง',
-    back: (c) => `<path d="M48 76 Q42 98 54 118 L62 124 L62 100 M152 76 Q158 98 146 118 L138 124 L138 100" fill="${c.hairShade}" ${c.line(c.hairShade)}/>`,
-    front: (c) => `<path d="M50 66 Q58 30 104 30 Q146 32 154 62 L142 56 Q124 44 78 54 L60 70 Z" fill="${c.hair}" ${c.line(c.hair)}/><path d="M50 70 Q60 72 68 78 L62 90 L52 84 Z M150 66 L148 88 L138 82 L142 56 Z" fill="${c.hairShade}" ${c.line(c.hairShade)}/>${shine}`,
+    back: () => '',
+    front: (c) => `<path d="M45 98 Q42 58 68 42 L72 68 Q59 76 55 98 Z M155 98 Q158 58 132 42 L128 68 Q141 76 145 98 Z" fill="${c.hairShade}" ${c.line(c.hairShade)}/><path d="M56 68 Q50 26 104 21 Q152 23 146 68 Q132 55 112 56 Q84 58 72 72 Q66 64 56 68 Z" fill="${c.hair}" ${c.line(c.hair)}/>${shine}`,
   },
   {
     id: 'longlayers',
