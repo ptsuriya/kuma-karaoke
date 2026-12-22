@@ -47,6 +47,8 @@ export function SettingsPanel(props: {
   setYtKey: (value: string) => void;
   /** Mac only: play clips through Chrome (chromeStage.ts). */
   chrome?: { wanted: boolean; setWanted: (value: boolean) => void; state: string; error: string };
+  /** KUMA as a page in the user's own Chrome (docs/PLAN-web.md); `open` switches to it. */
+  web: { note: string; open?: () => void };
   transitionMode: TransitionMode;
   setTransitionMode: (mode: TransitionMode) => void;
   crossfadeSeconds: number;
@@ -135,6 +137,12 @@ export function SettingsPanel(props: {
         <p className="set-note">
           ใช้ค้นคลิปจากช่องค้นหา ค้นได้ราว 100 ครั้งต่อวัน (ใช้ร่วมกับมือถือแขก) วางลิงก์ YouTube ไม่เสียโควตา
         </p>
+        {props.web.open && (
+          <button type="button" onClick={props.web.open}>
+            ย้าย KUMA ไปเปิดใน Chrome
+          </button>
+        )}
+        <p className="set-note" role="status">{props.web.note}</p>
         {props.chrome && (
           <label className="set-check">
             <input

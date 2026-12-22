@@ -1,7 +1,8 @@
 // Every sync HTTP call goes through @tauri-apps/plugin-http, never the
 // webview's raw fetch, so src-tauri/capabilities/default.json's URL
-// allow-list actually applies.
+// allow-list actually applies. In Chrome there is only the browser's own.
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
+import { WEB_MODE } from "../web/mode";
 
 export type HttpResult<T> = {
   ok: boolean;
@@ -26,7 +27,7 @@ export async function httpRequest<T>(options: HttpOptions): Promise<HttpResult<T
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
   if (options.token) headers.Authorization = `Bearer ${options.token}`;
 
-  const response = await tauriFetch(url(options.baseUrl, options.path), {
+  const response = await (WEB_MODE ? window.fetch.bind(window) : tauriFetch)(url(options.baseUrl, options.path), {
     method: options.method ?? "GET",
     headers,
     body: options.body === undefined ? undefined : JSON.stringify(options.body),

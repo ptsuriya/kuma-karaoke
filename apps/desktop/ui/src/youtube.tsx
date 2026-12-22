@@ -1,6 +1,9 @@
 // YouTube playback through the official IFrame Player API only. Ads and
 // playback restrictions are left entirely to YouTube.
 import { useEffect, useRef } from "react";
+import type { AiState } from "./aiVocal";
+import { KEY_HOST, readFromKey, sendToKey } from "./web/kumaKey";
+import { START_EVENT, WEB_MODE } from "./web/mode";
 
 export type YouTubeController = {
   destroy(): void;
@@ -26,11 +29,13 @@ const EMBED_STATUS_SOURCE = "kuma-yt-embed-status";
  * Whether key, EQ and vocal cut can reach a YouTube clip. WebKit (macOS) gives
  * silence for Media Source video, so only Chromium can: WebView2 on Windows,
  * or the Chrome window on the Mac once it is ready (chromeStage.ts). A live
- * binding: it changes when the Chrome window starts or stops.
+ * binding: it changes when the Chrome window starts or stops. With KUMA itself
+ * open in Chrome, it is the KUMA Key extension that does it, once it answers.
  */
-export let YOUTUBE_AUDIO_AVAILABLE = navigator.userAgent.includes("Chrome/");
+export let YOUTUBE_AUDIO_AVAILABLE = !WEB_MODE && navigator.userAgent.includes("Chrome/");
 
 export function setYouTubeAudioAvailable(available: boolean) {
+  if (WEB_MODE) return;
   YOUTUBE_AUDIO_AVAILABLE = navigator.userAgent.includes("Chrome/") || available;
 }
 
@@ -45,7 +50,15 @@ export type YouTubeEmbedStatus = {
   eq?: EqGains;
   adPlaying?: boolean;
   message?: string;
+  /** From the KUMA Key extension: its version and its own vocal network. */
+  version?: string;
+  ai?: AiState;
 };
+
+/** The extension answered, here or in the TV window. */
+export function keyExtensionFound() {
+  YOUTUBE_AUDIO_AVAILABLE = true;
+}
 
 export type EmbedCommandType = "hello" | "vocals" | "eq" | "key" | "ai-port";
 export type EmbedSink = (type: EmbedCommandType, payload: Record<string, unknown>) => void;
@@ -82,12 +95,21 @@ export function sendEmbedCommand(
     return;
   }
   const frame = document.querySelector("iframe");
+  if (WEB_MODE) return sendToKey(frame, type, payload);
   frame?.contentWindow?.postMessage({ source: EMBED_CMD_SOURCE, type, ...payload }, "*", transfer);
 }
 
 /** Subscribes to status messages posted back from the embed. */
 export function onEmbedStatus(handler: (status: YouTubeEmbedStatus) => void): () => void {
   const listener = (event: MessageEvent) => {
+    if (WEB_MODE) {
+      const status = readFromKey(event);
+      if (status) {
+        keyExtensionFound();
+        handler(status);
+      }
+      return;
+    }
     const data = event.data;
     if (!data || typeof data !== "object" || data.source !== EMBED_STATUS_SOURCE) return;
     const status: YouTubeEmbedStatus = {
@@ -252,6 +274,11 @@ export function YouTubeScreen(props: {
   useEffect(() => {
     let player: YouTubeController | undefined;
     let disposed = false;
+    // A clip that Chrome held back until the first click goes on from there.
+    const onStart = () => {
+      if (!handlers.current.startPaused) player?.playVideo?.();
+    };
+    window.addEventListener(START_EVENT, onStart);
     loadApi().then(
       (yt) => {
         if (disposed || !box.current) return;
@@ -259,17 +286,21 @@ export function YouTubeScreen(props: {
         box.current.replaceChildren(target);
         player = new yt.Player(target, {
           videoId: props.videoId,
+          // Where the KUMA Key extension works.
+          ...(WEB_MODE ? { host: KEY_HOST } : {}),
           width: "100%",
           height: "100%",
           // origin must match the page's real origin for the IFrame API's
           // postMessage validation to pass (error 153 otherwise) — now a
           // real http://localhost:<port> in both dev and packaged builds.
-          playerVars: { autoplay: 1, rel: 0, origin: window.location.origin },
+          playerVars: { autoplay: 1, playsinline: 1, rel: 0, origin: window.location.origin },
           events: {
             onReady: (event: { target: YouTubeController }) => {
               const { startSeconds, startPaused } = handlers.current;
               if (startSeconds && startSeconds > 0) event.target.seekTo(startSeconds, true);
               if (startPaused) event.target.pauseVideo();
+              // Ask the extension to report, in case it was there before this page listened.
+              if (WEB_MODE) sendToKey(box.current?.querySelector("iframe") ?? null, "hello", {});
               handlers.current.onReady?.(event.target);
               if (handlers.current.rampOnReady) {
                 void rampYouTubeVolume(event.target, 0, 100).catch(() => undefined);
@@ -296,6 +327,7 @@ export function YouTubeScreen(props: {
     );
     return () => {
       disposed = true;
+      window.removeEventListener(START_EVENT, onStart);
       player?.destroy();
     };
   }, [props.videoId]);

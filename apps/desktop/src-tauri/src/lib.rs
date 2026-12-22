@@ -7,6 +7,7 @@
 
 mod chrome_stage;
 mod player;
+mod web;
 
 use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
@@ -54,14 +55,20 @@ fn ping() -> &'static str {
 #[cfg(not(debug_assertions))]
 const LOCALHOST_PORT: u16 = 9527;
 
-/// The origin the frontend is served from, the same for every window so the
-/// YouTube embed's origin check passes in the stage window too.
-fn app_url() -> String {
+/// The port the frontend is served from. `KUMA_PORT` lets a second copy run
+/// beside the first, for testing.
+fn ui_port() -> u16 {
     #[cfg(debug_assertions)]
     let port = 1420;
     #[cfg(not(debug_assertions))]
-    let port = LOCALHOST_PORT;
-    format!("http://localhost:{port}")
+    let port = std::env::var("KUMA_PORT").ok().and_then(|port| port.parse().ok()).unwrap_or(LOCALHOST_PORT);
+    port
+}
+
+/// The origin the frontend is served from, the same for every window so the
+/// YouTube embed's origin check passes in the stage window too.
+fn app_url() -> String {
+    format!("http://localhost:{}", ui_port())
 }
 
 const STAGE_LABEL: &str = "stage";
@@ -230,20 +237,37 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_http::init())
         .manage(player::Player::default())
-        .manage(chrome_stage::ChromeStage::default());
+        .manage(chrome_stage::ChromeStage::default())
+        .manage(web::Web::default());
 
     #[cfg(not(debug_assertions))]
     {
-        builder = builder.plugin(tauri_plugin_localhost::Builder::new(LOCALHOST_PORT).build());
+        web::wait_for_ports(ui_port());
+        builder = builder.plugin(tauri_plugin_localhost::Builder::new(ui_port()).build());
     }
 
     builder
         .setup(|app| {
             keep_awake();
-            let url = app_url().parse().expect("valid url");
-            let main = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
+            #[cfg(target_os = "macos")]
+            if std::env::var_os("KUMA_HIDDEN").is_some() {
+                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            }
+            let in_browser = web::enabled(app.handle());
+            // Behind the browser this window only says so and offers the way back.
+            let (url, size) = if in_browser {
+                web::start(app.handle(), ui_port())?;
+                if std::env::var_os("KUMA_HIDDEN").is_none() {
+                    let _ = web::open_web_ui();
+                }
+                (format!("{}/?view=engine", app_url()), (460.0, 340.0))
+            } else {
+                (app_url(), (1280.0, 800.0))
+            };
+            let main = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url.parse().expect("valid url")))
                 .title("KUMA Karaoke")
-                .inner_size(1280.0, 800.0)
+                .inner_size(size.0, size.1)
+                .visible(std::env::var_os("KUMA_HIDDEN").is_none())
                 .initialization_script_for_all_frames(INIT_SCRIPT)
         // Keep polling guests and timing lyrics while covered or the screen is locked.
         .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
@@ -251,6 +275,13 @@ pub fn run() {
             // The stage window must not outlive the console that drives it.
             let handle = app.handle().clone();
             main.on_window_event(move |event| {
+                // The music plays from here: closing the little window only puts it away.
+                if in_browser && let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    if let Some(main) = handle.get_webview_window("main") {
+                        let _ = main.hide();
+                    }
+                }
                 if matches!(event, WindowEvent::Destroyed) {
                     if let Some(stage) = handle.get_webview_window(STAGE_LABEL) {
                         let _ = stage.destroy();
@@ -285,11 +316,20 @@ pub fn run() {
             chrome_stage::chrome_stage_start,
             chrome_stage::chrome_stage_stop,
             chrome_stage::chrome_stage_available,
-            chrome_stage::chrome_stage_hidden
+            chrome_stage::chrome_stage_hidden,
+            web::set_web_mode,
+            web::open_web_ui
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                if let Some(main) = app.get_webview_window("main") {
+                    let _ = main.show();
+                }
+                return;
+            }
             if let tauri::RunEvent::Exit = event {
                 app.state::<chrome_stage::ChromeStage>().shutdown();
             }

@@ -31,6 +31,8 @@ fn main() {
             "chrome_stage_stop",
             "chrome_stage_available",
             "chrome_stage_hidden",
+            "open_web_ui",
+            "set_web_mode",
         ])),
     )
     .expect("failed to run tauri-build");

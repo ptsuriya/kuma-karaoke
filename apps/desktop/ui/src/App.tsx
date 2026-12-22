@@ -41,6 +41,7 @@ import {
   effectiveLevel,
   sendEmbedCommand,
   setEmbedSink,
+  keyExtensionFound,
   setYouTubeAudioAvailable,
   setYouTubeLevel,
   setYouTubeLoudness,
@@ -60,6 +61,9 @@ import { QRCodeSVG } from "qrcode.react";
 import { INTRO_MS, IntroScreen } from "./components/IntroScreen";
 import { introForChrome } from "./introForChrome";
 import { playIntroSting } from "./introSting";
+import { resume, rememberClip, rememberSong } from "./web/resume";
+import { atLeast, KEY_AI_VERSION } from "./web/kumaKey";
+import { WEB_MODE } from "./web/mode";
 import "./App.css";
 
 type PlaybackInfo = NowPlaying & {
@@ -177,7 +181,7 @@ function App() {
     const stored = Number(localStorage.getItem("volume") ?? "100");
     return Number.isFinite(stored) ? Math.max(0, Math.min(100, stored)) : 100;
   });
-  const [paused, setPaused] = useState(false);
+  const [paused, setPaused] = useState(resume.midi?.paused ?? resume.video?.startPaused ?? false);
   const [midiEq, setMidiEq] = useState<EqGains>(() => readEq("mixer.eq.midi"));
   const [youtubeEq, setYoutubeEq] = useState<EqGains>(() => readEq("mixer.eq.youtube"));
   // A/B: while on, both outputs play flat but the settings stay as they are.
@@ -206,13 +210,13 @@ function App() {
   // True while list_songs scans the library; a first scan of a large one takes minutes.
   const [libraryLoading, setLibraryLoading] = useState(false);
   const [filter, setFilter] = useState("");
-  const [playing, setPlaying] = useState<PlaybackInfo | null>(null);
+  const [playing, setPlaying] = useState<PlaybackInfo | null>((resume.midi?.info as PlaybackInfo | undefined) ?? null);
   const playingRef = useRef(playing);
   playingRef.current = playing;
   const [currentMidi, setCurrentMidi] = useState<
     (QueueItem & { kind: "midi" }) | null
-  >(null);
-  const [now, setNow] = useState(0);
+  >(resume.midi?.item ?? null);
+  const [now, setNow] = useState(resume.midi?.now ?? 0);
   // Each message gets its own id, so the same text twice still shows twice.
   const [toast, setToast] = useState({ text: "", id: 0 });
   const setMessage = useCallback(
@@ -220,8 +224,8 @@ function App() {
     [],
   );
   const message = toast.text;
-  const [video, setVideo] = useState<StageVideo | null>(null);
-  const [videoPitch, setVideoPitch] = useState(0);
+  const [video, setVideo] = useState<StageVideo | null>(resume.video ?? null);
+  const [videoPitch, setVideoPitch] = useState(() => midiPitch(resume.video?.item.pitch));
   // The clip's speed in effect, and the speeds it offers (null until ready).
   const [videoTempo, setVideoTempo] = useState(1);
   const [videoRates, setVideoRates] = useState<number[] | null>(null);
@@ -281,9 +285,9 @@ function App() {
   // Bumped on every start and stop, so a delayed skip never hits a newer song.
   const run = useRef(0);
   // The item currently loaded into the player, for the hub snapshot.
-  const playingItem = useRef<QueueItem | null>(null);
+  const playingItem = useRef<QueueItem | null>(resume.midi?.item ?? resume.video?.item ?? null);
   // The guest request currently being played, so status PATCHes stay ordered.
-  const activeRequest = useRef<string | null>(null);
+  const activeRequest = useRef<string | null>(playingItem.current?.requestId ?? null);
   const youtubePlayerRef = useRef<YouTubeController | null>(null);
   const preparedNextRef = useRef<{
     item: QueueItem;
@@ -345,9 +349,11 @@ function App() {
 
   // The vocal-removal worker runs in the window that holds the clip.
   // With Chrome the clip, and so the worker, stays in Chrome whichever window shows lyrics.
-  const clipAiState = stageOpen && !chromeActive ? stageAi : aiState;
+  // In the browser the KUMA Key extension runs it beside the clip.
+  const [keyExtension, setKeyExtension] = useState<{ version: string; ai: AiState } | null>(null);
+  const clipAiState = WEB_MODE ? keyExtension?.ai ?? "off" : stageOpen && !chromeActive ? stageAi : aiState;
   // Left-right stands in until the network is ready, and if it cannot run.
-  const vocalEngine = vocalAi && clipAiState === "ready" ? "ai" : "classic";
+  const vocalEngine = vocalAi && (WEB_MODE || clipAiState === "ready") ? "ai" : "classic";
 
   function sendVocals() {
     sendEmbedCommand(youtubePlayerRef.current, "vocals", {
@@ -644,7 +650,7 @@ function App() {
   }, [vocalAi]);
 
   // Loading takes a GPU and 40 MB, so wait until someone asks for a cut.
-  const aiWanted = YOUTUBE_AUDIO_AVAILABLE && vocalAi && vocalCut > 0 && !!video;
+  const aiWanted = !WEB_MODE && YOUTUBE_AUDIO_AVAILABLE && vocalAi && vocalCut > 0 && !!video;
   useEffect(() => setAiInChrome(chromeActive), [chromeActive]);
   useEffect(() => {
     if (aiWanted && (!stageOpen || chromeActive)) startAi();
@@ -672,6 +678,13 @@ function App() {
 
   // Status from the clip's embed, in this window or forwarded by the TV.
   function handleEmbedStatus(status: YouTubeEmbedStatus) {
+    if (WEB_MODE && status.version) {
+      const { version, ai = "off" } = status;
+      keyExtensionFound();
+      setKeyExtension((current) => (current?.version === version && current.ai === ai ? current : { version, ai }));
+      // It starts with every clip, with nothing set.
+      if (status.type === "ready") sendClipSoundRef.current();
+    }
     if (status.type === "error") {
       setMessage(`ปรับเสียงไม่ได้: ${status.message ?? "เกิดข้อผิดพลาด"}`);
       setYoutubeEq(confirmedEq.current.youtube);
@@ -691,7 +704,34 @@ function App() {
     }
   }
 
+  const sendClipSoundRef = useRef<() => void>(() => undefined);
   useEffect(() => onEmbedStatus(handleEmbedStatus), []);
+
+  // In the browser, keep what plays, so that a reloaded page carries on (web/resume.ts).
+  useEffect(() => {
+    if (WEB_MODE) rememberSong(currentMidi);
+  }, [currentMidi]);
+  useEffect(() => {
+    if (!WEB_MODE) return;
+    if (!video) {
+      rememberClip(null, 0, false);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      const player = youtubePlayerRef.current;
+      if (player) rememberClip(video, player.getCurrentTime() || 0, pausedRef.current);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [video]);
+  // The extension answers within a moment of the clip loading, if it is installed.
+  useEffect(() => {
+    if (!WEB_MODE || !video || keyExtension) return;
+    const timer = window.setTimeout(
+      () => setMessage("Chrome นี้ยังไม่มีส่วนเสริม KUMA Key คลิปเล่นได้ แต่ปรับคีย์กับตัดเสียงร้องไม่ได้"),
+      12_000,
+    );
+    return () => window.clearTimeout(timer);
+  }, [video, keyExtension]);
 
   // Apply key, speed and mute changes to the song that is already playing.
   const liveMutes = mutedFor(playing?.channels ?? null).join(",");
@@ -1111,6 +1151,14 @@ function App() {
     }
   }
 
+  // Chrome leaves fullscreen by itself on Esc.
+  useEffect(() => {
+    if (!WEB_MODE) return;
+    const onChange = () => setFull(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", onChange);
+    return () => document.removeEventListener("fullscreenchange", onChange);
+  }, []);
+
   useEffect(() => {
     if (!full) {
       setAwake(true);
@@ -1175,12 +1223,18 @@ function App() {
     );
   }, [volume]);
 
-  function youtubeReady(player: YouTubeController) {
-    youtubePlayerRef.current = player;
+  function sendClipSound() {
+    const player = youtubePlayerRef.current;
     sendEmbedCommand(player, "key", { semitones: videoPitch });
     sendEmbedCommand(player, "eq", { gains: eqBypassRef.current ? FLAT_EQ : youtubeEq });
     if (!stageOpenRef.current || chromeActiveRef.current) connectAi();
     sendVocals();
+  }
+  sendClipSoundRef.current = sendClipSound;
+
+  function youtubeReady(player: YouTubeController) {
+    youtubePlayerRef.current = player;
+    sendClipSound();
     applyVideoTempo(player, videoTempoWanted.current, true);
   }
 
@@ -1315,6 +1369,8 @@ function App() {
   useEffect(() => {
     const removeStatus = listenStage("stage-status", (status) => stageEvents.current.status(status));
     const removeClosed = listenStage("stage-closed", () => stageEvents.current.closed());
+    // A TV window left open while this page was reloaded says hello again.
+    if (WEB_MODE) window.__KUMA_STAGE_BUS__?.emit("console-ready", null);
     return () => {
       removeStatus();
       removeClosed();
@@ -1717,7 +1773,9 @@ function App() {
           keyName={video ? null : shownPlaying?.key ?? null}
           pitchNote={
             video && !YOUTUBE_AUDIO_AVAILABLE
-              ? "บน Mac ปรับคีย์ YouTube ไม่ได้"
+              ? WEB_MODE
+                ? "ปรับคีย์คลิปต้องมีส่วนเสริม KUMA Key ใน Chrome นี้"
+                : "บน Mac ปรับคีย์ YouTube ไม่ได้"
               : shownPlaying?.pitch_applied === false
                 ? "ไฟล์เพลงนี้เสียบางส่วน ปรับคีย์และปิดช่องเสียงไม่ได้"
                 : "ปรับคีย์ได้ระหว่างร้อง (+ / −)"
@@ -1858,6 +1916,23 @@ function App() {
             CHROME_STAGE_USEFUL
               ? { wanted: chromeWanted, setWanted: setChromeWanted, state: chromeState, error: chromeStage.error }
               : undefined
+          }
+          web={
+            WEB_MODE
+              ? {
+                  note: !keyExtension
+                    ? "ส่วนเสริม KUMA Key: จะรู้เมื่อเปิดคลิปแรก"
+                    : atLeast(keyExtension.version, KEY_AI_VERSION)
+                      ? `ส่วนเสริม KUMA Key ${keyExtension.version} พร้อม`
+                      : `ส่วนเสริม KUMA Key ${keyExtension.version}: ปรับคีย์ได้ ตัดเสียงร้องด้วย AI ต้องใช้ ${KEY_AI_VERSION}`,
+                }
+              : {
+                  note: "คลิป YouTube เล่นได้จนจบและปรับคีย์ได้ใน Chrome ของคุณ ใช้คู่กับส่วนเสริม KUMA Key",
+                  open: () =>
+                    void invoke("set_web_mode", { on: true, storage: JSON.stringify({ ...localStorage }) }).catch((error) =>
+                      setMessage(`เปิดใน Chrome ไม่ได้: ${error}`),
+                    ),
+                }
           }
           hidden={sideTab !== "settings"}
           root={root}

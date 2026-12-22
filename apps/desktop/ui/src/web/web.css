@@ -1,0 +1,44 @@
+/* Notices of the browser version: start, moved to another tab, app not running. */
+.web-card {
+  min-height: 100vh;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 14px;
+  padding: 28px;
+  text-align: center;
+  background: var(--stage);
+  color: var(--on-stage);
+}
+.web-card h1 {
+  margin: 0;
+  font-size: 26px;
+}
+.web-card p {
+  margin: 0;
+  max-width: 46ch;
+  line-height: 1.6;
+}
+.web-card button {
+  min-height: 44px;
+  padding: 10px 22px;
+  border: 0;
+  border-radius: 999px;
+  font: inherit;
+  cursor: pointer;
+}
+.web-card .web-main {
+  font-size: 20px;
+  font-weight: 600;
+  padding: 14px 32px;
+  background: var(--accent);
+  color: var(--stage);
+}
+.web-cover {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+}
+.web-cover .web-card {
+  min-height: 100%;
+}

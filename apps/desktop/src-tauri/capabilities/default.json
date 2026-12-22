@@ -36,6 +36,8 @@
     "allow-chrome-stage-stop",
     "allow-chrome-stage-available",
     "allow-chrome-stage-hidden",
+    "allow-open-web-ui",
+    "allow-set-web-mode",
     {
       "identifier": "http:default",
       "allow": [

@@ -218,6 +218,7 @@ export class ChromeStage {
     cdp.onClose = () => {
       this.cdp = null;
       this.page = null;
+      this.setMode("off");
       if (this.state === "ready") this.setState("error", "หน้าต่าง Chrome ถูกปิด");
     };
     cdp.onEvent = (message) => void this.handle(message);
@@ -463,6 +464,8 @@ export class ChromeStage {
     this.cdp?.close();
     this.cdp = null;
     this.page = null;
+    // The next Chrome starts with no picture running.
+    this.setMode("off");
     await invoke("chrome_stage_stop").catch(() => undefined);
     this.setState("off");
   }

@@ -32,6 +32,8 @@ kuma-midi = { path = "../../../crates/kuma-midi" }
 kuma-synth = { path = "../../../crates/kuma-synth" }
 tauri-plugin-http = "2.10.0"
 tauri-plugin-localhost = "2.4.0"
+# The browser UI's line to this app (web.rs).
+tungstenite = { version = "0.27", default-features = false, features = ["handshake"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Window level and Space behaviour of the TV stage (already part of Tauri).
