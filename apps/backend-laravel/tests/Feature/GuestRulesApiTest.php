@@ -158,6 +158,28 @@ class GuestRulesApiTest extends TestCase
         $this->assertSame($id, HostCommand::query()->firstOrFail()->request_id);
     }
 
+    public function test_a_guest_sets_the_key_of_their_own_song_while_it_waits_or_plays(): void
+    {
+        [$session] = $this->makeSession();
+        $guest = (string) Str::uuid();
+        $id = $this->ask($session, $guest, 'k1')->json('id');
+        $url = "/api/sessions/{$session->join_code}/requests/{$id}/control";
+
+        $this->postJson($url, ['guest_id' => $guest, 'action' => 'key', 'value' => 3])->assertStatus(202);
+        $command = HostCommand::query()->firstOrFail();
+        $this->assertSame('guest_key', $command->type);
+        $this->assertSame(['value' => 3], $command->payload);
+        $this->getJson("/api/sessions/{$session->join_code}/guests/{$guest}/requests")
+            ->assertJsonPath('requests.0.pitch_adj', 3);
+
+        $this->postJson($url, ['guest_id' => (string) Str::uuid(), 'action' => 'key', 'value' => 1])->assertNotFound();
+        $this->postJson($url, ['guest_id' => $guest, 'action' => 'key'])->assertStatus(422);
+        $this->postJson($url, ['guest_id' => $guest, 'action' => 'key', 'value' => 7])->assertStatus(422);
+
+        SongRequest::query()->whereKey($id)->update(['status' => 'Completed']);
+        $this->postJson($url, ['guest_id' => $guest, 'action' => 'key', 'value' => 1])->assertStatus(409);
+    }
+
     public function test_the_admin_pin_gives_queue_control_but_not_host_powers(): void
     {
         [$session, $token] = $this->makeSession();

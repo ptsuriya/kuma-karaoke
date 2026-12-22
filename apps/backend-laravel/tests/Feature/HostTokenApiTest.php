@@ -111,7 +111,7 @@ class HostTokenApiTest extends TestCase
         $this->assertSame('Accepted', $songRequest->fresh()->status);
     }
 
-    public function test_youtube_with_nonzero_pitch_adj_returns_422(): void
+    public function test_youtube_key_stops_at_six_steps(): void
     {
         $session = Session::create([
             'join_code' => 'JOIN23',
@@ -124,19 +124,20 @@ class HostTokenApiTest extends TestCase
             'singer_name' => 'Somchai',
             'song_id' => 'dQw4w9WgXcQ',
             'media_source' => 'youtube',
-            'pitch_adj' => 1,
+            'pitch_adj' => 7,
             'tempo_adj' => 1.0,
             'idempotency_key' => 'yt-key-1',
         ];
 
         $response = $this->postJson("/api/sessions/{$session->join_code}/requests", $payload);
         $response->assertStatus(422);
+        $this->postJson("/api/sessions/{$session->join_code}/requests", ['pitch_adj' => -6] + $payload)
+            ->assertCreated()
+            ->assertJsonPath('pitch_adj', -6);
     }
 
     public function test_youtube_with_float_pitch_adj_returns_422(): void
     {
-        // A JSON float like 1.0 must not slip past the youtube-pitch guard
-        // just because it is not a strict PHP int.
         $session = Session::create([
             'join_code' => 'JOIN23',
             'queue_version' => 0,
@@ -148,7 +149,7 @@ class HostTokenApiTest extends TestCase
             'singer_name' => 'Somchai',
             'song_id' => 'dQw4w9WgXcQ',
             'media_source' => 'youtube',
-            'pitch_adj' => 1.0,
+            'pitch_adj' => 1.5,
             'tempo_adj' => 1.0,
             'idempotency_key' => 'yt-key-float',
         ]);

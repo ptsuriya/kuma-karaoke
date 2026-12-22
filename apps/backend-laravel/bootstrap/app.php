@@ -13,6 +13,8 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        // Only the hosting proxy reaches this server; without this every phone has the proxy's address.
+        $middleware->trustProxies(at: '*');
         $middleware->alias([
             'host.token' => \App\Http\Middleware\EnsureHostToken::class,
         ]);

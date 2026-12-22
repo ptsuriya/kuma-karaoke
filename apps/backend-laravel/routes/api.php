@@ -18,15 +18,15 @@ Route::get('/sessions/{joinCode}/library', [HostSyncController::class, 'searchLi
 Route::get('/sessions/{joinCode}/youtube-search', [YoutubeSearchController::class, 'search']);
 
 Route::post('/sessions/{joinCode}/requests', [SongRequestController::class, 'store'])
-    ->middleware('throttle:20,1');
+    ->middleware('throttle:guest-ask');
 
 // G5: a guest's own requests, proven by the guest_id their phone sent.
 Route::get('/sessions/{joinCode}/guests/{guestId}/requests', [GuestRequestController::class, 'mine'])
-    ->middleware('throttle:60,1');
+    ->middleware('throttle:guest-poll');
 Route::post('/sessions/{joinCode}/requests/{requestId}/cancel', [GuestRequestController::class, 'cancel'])
-    ->middleware('throttle:20,1');
+    ->middleware('throttle:guest-ask');
 Route::post('/sessions/{joinCode}/requests/{requestId}/control', [GuestRequestController::class, 'control'])
-    ->middleware('throttle:30,1');
+    ->middleware('throttle:guest-control');
 
 // G5: a phone trades the host's 4-digit admin PIN for a 12-hour admin token.
 Route::post('/sessions/{joinCode}/admin-login', [GuestRulesController::class, 'adminLogin'])

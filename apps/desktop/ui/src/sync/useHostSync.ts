@@ -41,7 +41,9 @@ type Accessors = {
   updateQueue: (change: (items: QueueItem[]) => QueueItem[]) => void;
   advance: () => void;
   /** A guest paused, resumed or toggled the guide melody of their own song. */
-  guestControl: (action: Exclude<GuestControl, "end">) => void;
+  guestControl: (action: Exclude<GuestControl, "end" | "key">) => void;
+  /** A guest changed the key of their song that plays now. */
+  guestKey: (pitch: number) => void;
   /** A tablet admin changed a setting (G7). */
   applySetting: (setting: HostSetting) => void;
   /** Current settings for the snapshot, so the tablet shows the real state. */
@@ -101,12 +103,6 @@ export function useHostSync(songs: SongEntry[], accessors: Accessors) {
       if (cancelled || busy || !hasSession(cfg)) return;
       busy = true;
       try {
-        const sessionKey = `${cfg.backendUrl}\u0000${cfg.joinCode}\u0000${cfg.hostToken}`;
-        if (commandSessionRef.current !== sessionKey) {
-          commandSessionRef.current = sessionKey;
-          commandAfterRef.current = 0;
-          appliedCommandsRef.current.clear();
-        }
         const queue = accessorsRef.current.getQueue();
         const existing = new Set(
           queue
@@ -117,6 +113,36 @@ export function useHostSync(songs: SongEntry[], accessors: Accessors) {
         if (cancelled) return;
         if (result.enqueue.length > 0) {
           accessorsRef.current.enqueue(result.enqueue);
+        }
+        setOnlineState(result.online);
+      } finally {
+        busy = false;
+      }
+    }
+
+    const timer = window.setInterval(() => void tick(), 2000);
+    void tick();
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [setOnlineState]);
+
+  // Commands (key, volume, pause, skip) on their own, faster: a singer waits for these.
+  useEffect(() => {
+    let cancelled = false;
+    let busy = false;
+
+    async function tick() {
+      const cfg = configRef.current;
+      if (cancelled || busy || !hasSession(cfg)) return;
+      busy = true;
+      try {
+        const sessionKey = `${cfg.backendUrl}\u0000${cfg.joinCode}\u0000${cfg.hostToken}`;
+        if (commandSessionRef.current !== sessionKey) {
+          commandSessionRef.current = sessionKey;
+          commandAfterRef.current = 0;
+          appliedCommandsRef.current.clear();
         }
         const commands = await runHostCommandSync(
           cfg,
@@ -132,19 +158,20 @@ export function useHostSync(songs: SongEntry[], accessors: Accessors) {
             if (applied.queue !== current.getQueue()) {
               current.updateQueue(() => applied.queue);
             }
+            if (applied.guestKey !== undefined) current.guestKey(applied.guestKey);
             if (applied.guest) current.guestControl(applied.guest);
             if (applied.setting) current.applySetting(applied.setting);
             if (applied.advance) current.advance();
           },
         );
         commandAfterRef.current = commands.after;
-        setOnlineState(result.online && commands.online);
+        if (!cancelled && !commands.online) setOnlineState(false);
       } finally {
         busy = false;
       }
     }
 
-    const timer = window.setInterval(() => void tick(), 2000);
+    const timer = window.setInterval(() => void tick(), 700);
     void tick();
     return () => {
       cancelled = true;
@@ -152,7 +179,7 @@ export function useHostSync(songs: SongEntry[], accessors: Accessors) {
     };
   }, [setOnlineState]);
 
-  // Push the snapshot 500ms after a change, plus a 15s heartbeat.
+  // Push the snapshot 200ms after a change, plus a 15s heartbeat.
   useEffect(() => {
     let busy = false;
     let lastSig = "";
@@ -173,7 +200,7 @@ export function useHostSync(songs: SongEntry[], accessors: Accessors) {
         lastSig = sig;
         changedAt = ts;
       }
-      const changedDue = sig !== lastPushed && ts - changedAt >= 500;
+      const changedDue = sig !== lastPushed && ts - changedAt >= 200;
       const heartbeatDue = ts - lastPushAt >= 15000;
       if (!changedDue && !heartbeatDue) return;
 
@@ -187,7 +214,7 @@ export function useHostSync(songs: SongEntry[], accessors: Accessors) {
       setOnlineState(ok);
     }
 
-    const timer = window.setInterval(() => void tick(), 500);
+    const timer = window.setInterval(() => void tick(), 200);
     return () => window.clearInterval(timer);
   }, [setOnlineState]);
 

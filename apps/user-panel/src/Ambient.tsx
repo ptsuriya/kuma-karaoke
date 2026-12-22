@@ -95,7 +95,7 @@ export function ThemeToggle() {
         }
       }}
     >
-      <span aria-hidden="true">{ICON[choice]}</span> {LABEL[choice]}
+      <span aria-hidden="true">{ICON[choice]}</span> <span className="toggle-text">{LABEL[choice]}</span>
     </button>
   )
 }
@@ -129,9 +129,10 @@ export function MotionToggle() {
       type="button"
       className="theme-toggle motion-toggle"
       aria-pressed={still}
+      aria-label="หยุดภาพเคลื่อนไหว"
       onClick={() => setStill((value) => !value)}
     >
-      {still ? '▶ เปิดภาพเคลื่อนไหว' : '❚❚ หยุดภาพเคลื่อนไหว'}
+      {still ? '▶' : '❚❚'}
     </button>
   )
 }

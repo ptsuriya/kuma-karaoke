@@ -184,17 +184,17 @@ class YoutubeSearchApiTest extends TestCase
             'https://www.googleapis.com/youtube/v3/search*' => Http::response($this->fakeYoutubePayload(), 200),
         ]);
 
-        for ($i = 0; $i < 5; $i++) {
+        for ($i = 0; $i < 20; $i++) {
             $this->getJson('/api/sessions/JOIN23/youtube-search?q=song'.$i)->assertOk();
         }
 
-        $response = $this->getJson('/api/sessions/JOIN23/youtube-search?q=song6');
+        $response = $this->getJson('/api/sessions/JOIN23/youtube-search?q=song20');
         $response->assertStatus(429);
         $response->assertJsonPath('error', 'rate_limited');
         $this->assertNotNull($response->headers->get('Retry-After'));
 
-        // 6th was blocked before calling YouTube
-        Http::assertSentCount(5);
+        // The 21st was blocked before calling YouTube
+        Http::assertSentCount(20);
     }
 
     public function test_per_session_rate_limit_returns_429(): void

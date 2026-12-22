@@ -24,23 +24,17 @@ function Notice(props: { title: string; text: string; action?: { label: string; 
   );
 }
 
-/** Chrome plays a clip's sound only on a page that was clicked. */
-async function soundAllowed() {
-  if (navigator.userActivation?.hasBeenActive) return true;
-  const probe = new AudioContext();
-  await new Promise((resolve) => window.setTimeout(resolve, 250));
-  const allowed = probe.state === "running";
-  void probe.close();
-  return allowed;
-}
-
-/** Asks for that one click, over a console that already runs underneath. */
+/**
+ * Chrome plays a clip's sound only on a page that was clicked. Asks for that
+ * one click, over a console that already runs underneath. (Whether this page
+ * itself may make sound says nothing about the YouTube frame inside it.)
+ */
 function WithStart({ children }: { children: ReactNode }) {
   const [ask, setAsk] = useState(false);
   // The TV window always asks: only a click in it may fill the screen.
   useEffect(() => {
     if (IS_STAGE_VIEW) setAsk(!document.fullscreenElement);
-    else void soundAllowed().then((allowed) => setAsk(!allowed));
+    else setAsk(!navigator.userActivation?.hasBeenActive);
   }, []);
   return (
     <>

@@ -49,12 +49,14 @@ export type CommandApplication = {
   queue: QueueItem[];
   advance: boolean;
   /** A guest's pause/resume/guide request for the song playing now. */
-  guest?: Exclude<GuestControl, "end">;
+  guest?: Exclude<GuestControl, "end" | "key">;
+  /** The key a guest wants for their song that plays now. */
+  guestKey?: number;
   /** A tablet admin setting to apply (G7). */
   setting?: HostSetting;
 };
 
-const GUEST_CONTROLS: readonly GuestControl[] = ["pause", "resume", "guide_off", "guide_on", "end"];
+const GUEST_CONTROLS: readonly GuestControl[] = ["pause", "resume", "guide_off", "guide_on", "end", "key"];
 
 /** `guest_pause` → `pause`, or null when `type` is not a guest command. */
 export function guestControl(type: unknown): GuestControl | null {
@@ -107,7 +109,10 @@ export function parseHostCommand(value: unknown): HostCommand | null {
   const guest = guestControl(type);
   if (guest) {
     if (toIndex !== null && toIndex !== undefined) return null;
+    const key = (command.payload as { value?: unknown } | null | undefined)?.value;
+    if (guest === "key" && !(typeof key === "number" && Number.isInteger(key) && Math.abs(key) <= 6)) return null;
     return {
+      ...(guest === "key" ? { key: key as number } : {}),
       id,
       type: `guest_${guest}`,
       request_id: requestId,
@@ -157,8 +162,17 @@ export function applyHostCommand(
 
   if (!command.request_id) return { queue, advance: false };
 
-  // A guest controls only their own song, and only while it is playing.
+  // A guest controls only their own song; its key also while it waits.
   const guest = guestControl(command.type);
+  if (guest === "key") {
+    const pitch = command.key ?? 0;
+    if (nowPlaying?.requestId === command.request_id) return { queue, advance: false, guestKey: pitch };
+    const waits = queue.some((item) => item.requestId === command.request_id);
+    return {
+      queue: waits ? queue.map((item) => (item.requestId === command.request_id ? { ...item, pitch } : item)) : queue,
+      advance: false,
+    };
+  }
   if (guest) {
     if (nowPlaying?.requestId !== command.request_id) return { queue, advance: false };
     if (guest === "end") return { queue, advance: true };
@@ -225,6 +239,7 @@ export function resolveRequest(
         kind: "youtube",
         videoId: request.song_id,
         title: request.extra?.title?.trim() || request.song_id,
+        pitch: midiPitch(request.pitch_adj),
         tempo: songTempo(request.tempo_adj),
         requestId: request.id,
         singerName: request.singer_name,
@@ -305,7 +320,7 @@ export function toMediaItem(item: QueueItem): MediaItem {
       video_id: item.videoId,
       song_key: null,
       singer_name: singer,
-      pitch_adj: 0,
+      pitch_adj: midiPitch(item.pitch),
     };
   }
   return {
@@ -344,7 +359,11 @@ export function shouldRetryConflict(status: number, attempt: number): boolean {
   return status === 409 && attempt < MAX_CONFLICT_RETRIES;
 }
 
-/** A stable string used to detect queue/now-playing changes for snapshots. */
+/**
+ * A stable string used to detect queue/now-playing changes for snapshots.
+ * Without the version: that grows with every push, which would make every
+ * push look like a change and send the next one at once.
+ */
 export function snapshotSignature(snapshot: Snapshot): string {
-  return JSON.stringify(snapshot);
+  return JSON.stringify({ ...snapshot, queue_version: 0 });
 }

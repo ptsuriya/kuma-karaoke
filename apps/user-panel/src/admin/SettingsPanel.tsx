@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { KeyStepper } from '../KeyStepper'
 import type { HostSettings } from '../types'
 import type { SettingValue } from './api'
 
@@ -99,7 +100,7 @@ export function SettingsPanel({
 }: {
   settings: HostSettings | null | undefined
   disabled: boolean
-  onSet: (key: string, value: SettingValue) => void
+  onSet: (key: string, value: SettingValue) => Promise<void>
 }) {
   const [banner, setBanner] = useState(settings?.banner ?? '')
   const bannerTouched = useRef(false)
@@ -144,15 +145,10 @@ export function SettingsPanel({
           ) : null}
         </div>
         <Slider label="ความดัง" value={settings.volume} min={0} max={100} disabled={disabled} onCommit={(v) => onSet('volume', v)} />
-        <Stepper
-          label="คีย์"
-          text={pitch > 0 ? `+${pitch}` : String(pitch)}
-          canDown={pitch > -6}
-          canUp={pitch < 6}
-          disabled={disabled || source === null}
-          onDown={() => onSet('pitch', pitch - 1)}
-          onUp={() => onSet('pitch', pitch + 1)}
-        />
+        <div className="setting-row">
+          <span className="setting-label">คีย์</span>
+          <KeyStepper value={pitch} disabled={source === null} onSend={(value) => onSet('pitch', value)} />
+        </div>
         <Stepper
           label="ความเร็ว"
           text={tempo === undefined ? '–' : `${Math.round(tempo * 100)}%`}

@@ -16,7 +16,7 @@ class YoutubeSearchController extends Controller
 {
     private const QUERY_MIN = 2;
     private const QUERY_MAX = 100;
-    private const PER_IP_LIMIT = 5;
+    private const PER_IP_LIMIT = 20;
     private const PER_SESSION_LIMIT = 30;
     private const RATE_WINDOW_SECONDS = 60;
     private const CACHE_TTL_MINUTES = 10;

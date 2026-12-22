@@ -103,9 +103,11 @@ export async function runHostCommandSync(
 
     for (const raw of pending.data) {
       const command = parseHostCommand(raw);
-      if (!command) return { after: cursor, online: false };
+      // One this version does not know must not hold up the ones behind it.
+      const id = command?.id ?? (raw as { id?: unknown } | null)?.id;
+      if (typeof id !== "number") return { after: cursor, online: false };
 
-      if (!applied.has(command.id)) {
+      if (command && !applied.has(command.id)) {
         apply(command);
         applied.add(command.id);
       }
@@ -114,11 +116,11 @@ export async function runHostCommandSync(
         endpoint.backendUrl,
         endpoint.hostToken,
         endpoint.joinCode,
-        command.id,
+        id,
       );
       if (!ack.ok) return { after: cursor, online: false };
-      applied.delete(command.id);
-      cursor = command.id;
+      applied.delete(id);
+      cursor = id;
     }
 
     return { after: cursor, online: true };

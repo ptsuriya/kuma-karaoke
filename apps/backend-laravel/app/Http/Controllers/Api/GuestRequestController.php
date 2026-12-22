@@ -20,8 +20,8 @@ use Illuminate\Validation\Rule;
  */
 class GuestRequestController extends Controller
 {
-    /** Controls a guest may use while their own song is playing. */
-    public const CONTROLS = ['pause', 'resume', 'guide_off', 'guide_on', 'end'];
+    /** Controls a guest may use while their own song is playing; `key` also while it waits. */
+    public const CONTROLS = ['pause', 'resume', 'guide_off', 'guide_on', 'end', 'key'];
 
     /** GET /sessions/{joinCode}/guests/{guestId}/requests */
     public function mine(string $joinCode, string $guestId): JsonResponse
@@ -40,7 +40,7 @@ class GuestRequestController extends Controller
             ->orderByDesc('requested_at')
             ->orderByDesc('id')
             ->limit(30)
-            ->get(['id', 'status', 'song_id', 'media_source', 'singer_name', 'extra', 'requested_at'])
+            ->get(['id', 'status', 'song_id', 'media_source', 'singer_name', 'pitch_adj', 'extra', 'requested_at'])
             ->each(function (SongRequest $request): void {
                 // Polled every few seconds: finished songs drop their photo avatar.
                 $extra = $request->extra;
@@ -104,7 +104,7 @@ class GuestRequestController extends Controller
         });
     }
 
-    /** POST /sessions/{joinCode}/requests/{requestId}/control, only while that song plays. */
+    /** POST /sessions/{joinCode}/requests/{requestId}/control, while that song plays (`key`: from the moment it is asked for). */
     public function control(Request $request, string $joinCode, string $requestId): JsonResponse
     {
         $session = $this->findActiveSession($joinCode);
@@ -114,6 +114,7 @@ class GuestRequestController extends Controller
         $data = $request->validate([
             'guest_id' => ['required', 'uuid'],
             'action' => ['required', 'string', Rule::in(self::CONTROLS)],
+            'value' => ['required_if:action,key', 'integer', 'between:-6,6'],
         ]);
 
         $songRequest = $this->ownRequest($session, $requestId, $data['guest_id']);
@@ -121,16 +122,25 @@ class GuestRequestController extends Controller
             return $this->requestNotFound();
         }
 
-        if (GuestQueue::nowPlayingId($session) !== $songRequest->getKey()) {
+        $isKey = $data['action'] === 'key';
+        $waiting = in_array($songRequest->status, GuestQueue::WAITING, true);
+        if (GuestQueue::nowPlayingId($session) !== $songRequest->getKey() && ! ($isKey && $waiting)) {
             return response()->json([
                 'error' => 'not_playing',
                 'message' => 'ควบคุมได้เฉพาะตอนเพลงของคุณกำลังเล่น',
             ], 409);
         }
 
+        if ($isKey) {
+            // Kept with the request too, for a host that has not picked it up yet.
+            $songRequest->pitch_adj = (int) $data['value'];
+            $songRequest->save();
+        }
+
         $command = HostCommand::create([
             'session_id' => $session->getKey(),
             'type' => 'guest_'.$data['action'],
+            'payload' => $isKey ? ['value' => (int) $data['value']] : null,
             'request_id' => $songRequest->getKey(),
             'to_index' => null,
             'expected_queue_version' => (int) $session->queue_version,

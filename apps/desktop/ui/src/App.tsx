@@ -538,6 +538,8 @@ function App() {
     if (video) {
       setVideoPitch(midiPitch(pitch));
       sendEmbedCommand(youtubePlayerRef.current, "key", { semitones: midiPitch(pitch) });
+      // The phones read the key from here.
+      if (playingItem.current) playingItem.current = { ...playingItem.current, pitch: midiPitch(pitch) };
       return;
     }
     if (!currentMidi || busy || starting.current) return;
@@ -914,6 +916,11 @@ function App() {
         guide_on: "เปิดทำนองนำ",
       }[action];
       setMessage(`ผู้ร้องสั่งจากมือถือ: ${label}`);
+    },
+    guestKey: (pitch) => {
+      if (!canShiftKey || busy) return;
+      requestPlayingPitchChange(pitch);
+      setMessage(`ผู้ร้องปรับคีย์จากมือถือ: ${pitch > 0 ? "+" : ""}${pitch}`);
     },
     applySetting: (setting) => {
       applyHostSetting(setting);

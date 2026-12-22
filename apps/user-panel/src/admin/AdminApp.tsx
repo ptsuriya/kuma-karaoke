@@ -6,6 +6,9 @@ import { RequestSection } from '../App'
 import { SingerTag } from '../AvatarViews'
 import { AdminApiError, adminLogin, loadAdminToken, saveAdminToken, sendHostCommand, type AdminCommand, type SettingValue } from './api'
 import { SettingsPanel } from './SettingsPanel'
+import { TabBar } from '../TabBar'
+
+type AdminTab = 'play' | 'queue' | 'ask' | 'more'
 
 type AdminIntent =
   | { type: 'skip' }
@@ -51,18 +54,20 @@ function AdminRow({
           <button
             type="button"
             className="btn-secondary"
+            aria-label={`เลื่อน ${item.title} ขึ้น`}
             disabled={busy || !requestId || index === 0}
             onClick={() => requestId && onCommand({ type: 'move', requestId, toIndex: index - 1 })}
           >
-            เลื่อนขึ้น
+            ↑
           </button>
           <button
             type="button"
             className="btn-secondary"
+            aria-label={`เลื่อน ${item.title} ลง`}
             disabled={busy || !requestId || index >= queueLength - 1}
             onClick={() => requestId && onCommand({ type: 'move', requestId, toIndex: index + 1 })}
           >
-            เลื่อนลง
+            ↓
           </button>
           <button
             type="button"
@@ -137,6 +142,7 @@ export function AdminApp({ code, token: hashToken }: { code: string; token: stri
   const { snapshot, loading, error, offline } = useSnapshot(code)
   // The admin can request songs too, with the same form as guests.
   const { guestId, refresh } = useMyRequests(code)
+  const [tab, setTab] = useState<AdminTab>('play')
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
@@ -146,7 +152,8 @@ export function AdminApp({ code, token: hashToken }: { code: string; token: stri
   const canSend = !!token && !!snapshot && !busy
 
   async function run(intent: AdminIntent) {
-    if (!token || !canSend) return
+    // A key tap may land while another command is on its way: let it through.
+    if (!token || !snapshot || (busy && intent.type !== 'setting')) throw new Error('busy')
     setBusy(true)
     setFailure(null)
     setNotice(null)
@@ -172,17 +179,21 @@ export function AdminApp({ code, token: hashToken }: { code: string; token: stri
             : 'ส่งคำสั่งไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง',
       )
       window.setTimeout(() => setFailure(null), 5000)
+      throw err
     } finally {
       setBusy(false)
     }
   }
 
+  // Failures already show in the toast.
+  const send = (intent: AdminIntent) => void run(intent).catch(() => undefined)
+
   return (
-    <div className="app app-admin">
+    <div className={`app app-admin${token ? ' has-tabs' : ''}`}>
       <header className="app-header">
         <p className="brand">KUMA Karaoke</p>
-        <h1>จัดการคิวและเครื่อง</h1>
-        <p className="session-code">รหัสห้อง: {code}</p>
+        <h1 className="visually-hidden">จัดการคิวและเครื่อง</h1>
+        <p className="session-code">ผู้ดูแล · รหัสห้อง: {code}</p>
       </header>
 
       {offline ? <div className="offline-banner" role="status">ออฟไลน์ - กำลังเชื่อมต่อใหม่…</div> : null}
@@ -213,7 +224,7 @@ export function AdminApp({ code, token: hashToken }: { code: string; token: stri
       {notice ? <div className="form-notice admin-toast" role="status">{notice}</div> : null}
       {failure ? <div className="form-error admin-toast" role="alert">{failure}</div> : null}
 
-      <div className="bento">
+      <div className="bento" data-tab={tab}>
       {token && snapshot ? (
         <section className="panel tile tile-now">
           <div className="panel-head">
@@ -235,7 +246,7 @@ export function AdminApp({ code, token: hashToken }: { code: string; token: stri
                 className="btn-secondary"
                 disabled={!canSend}
                 onClick={() => {
-                  if (window.confirm(`ข้ามเพลง "${snapshot.now_playing?.title}" ที่กำลังเล่น?`)) void run({ type: 'skip' })
+                  if (window.confirm(`ข้ามเพลง "${snapshot.now_playing?.title}" ที่กำลังเล่น?`)) send({ type: 'skip' })
                 }}
               >
                 ข้ามเพลงนี้
@@ -249,7 +260,7 @@ export function AdminApp({ code, token: hashToken }: { code: string; token: stri
             className={held ? 'btn-primary hold-btn' : 'btn-secondary hold-btn'}
             disabled={!canSend}
             aria-pressed={held}
-            onClick={() => void run({ type: 'setting', key: 'hold', value: !held })}
+            onClick={() => send({ type: 'setting', key: 'hold', value: !held })}
           >
             {held ? '▶ เล่นคิวต่อ' : '⏸ พักคิวหลังจบเพลงนี้'}
           </button>
@@ -284,7 +295,7 @@ export function AdminApp({ code, token: hashToken }: { code: string; token: stri
                   index={index}
                   queueLength={snapshot.queue.length}
                   busy={!canSend}
-                  onCommand={(intent) => void run(intent)}
+                  onCommand={(intent) => send(intent)}
                 />
               ))}
             </ol>
@@ -296,14 +307,23 @@ export function AdminApp({ code, token: hashToken }: { code: string; token: stri
         <SettingsPanel
           settings={snapshot.settings}
           disabled={!canSend}
-          onSet={(key, value) => void run({ type: 'setting', key, value })}
+          onSet={(key, value) => run({ type: 'setting', key, value })}
         />
       ) : null}
       </div>
 
-      <footer className="app-footer">
-        <span>คิวอัปเดตเองทุกไม่กี่วินาที</span>
-      </footer>
+      {token ? (
+        <TabBar<AdminTab>
+          tab={tab}
+          onTab={setTab}
+          tabs={[
+            { id: 'play', icon: '🎚', label: 'คุมเพลง' },
+            { id: 'queue', icon: '☰', label: 'คิว', count: snapshot?.queue.length },
+            { id: 'ask', icon: '🔍', label: 'ขอเพลง' },
+            { id: 'more', icon: '⚙', label: 'จอและเสียง' },
+          ]}
+        />
+      ) : null}
     </div>
   )
 }

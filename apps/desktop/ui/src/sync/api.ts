@@ -17,7 +17,7 @@ export type PatchResult = {
 };
 
 /** What a guest may do to their own song while it plays (G5). */
-export type GuestControl = "pause" | "resume" | "guide_off" | "guide_on" | "end";
+export type GuestControl = "pause" | "resume" | "guide_off" | "guide_on" | "end" | "key";
 
 export type HostCommand = {
   id: number;
@@ -27,6 +27,8 @@ export type HostCommand = {
   expected_queue_version: number;
   /** Only on `setting`: a tablet admin change (G7). */
   setting?: HostSetting;
+  /** Only on `guest_key`: the key the singer wants, -6 to 6. */
+  key?: number;
 };
 
 const sessionPath = (code: string) =>

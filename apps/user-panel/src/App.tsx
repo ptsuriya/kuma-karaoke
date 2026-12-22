@@ -4,6 +4,7 @@ import {
   ApiError,
   cancelMyRequest,
   controlMySong,
+  setMySongKey,
   fetchLibrary,
   searchYoutube,
   submitRequest,
@@ -31,9 +32,11 @@ import {
   type MicChoice,
   type Profile,
 } from './profile'
+import { TabBar } from './TabBar'
+import { KeyStepper, keyText } from './KeyStepper'
 import { AdminApp, parseAdminHash, type AdminRoute } from './admin'
 import { currentJoinCode } from './route'
-import type { MyRequest, MyRequests, QueueItem, SongControl } from './types'
+import type { MyRequest, MyRequests, QueueItem, Snapshot, SongControl } from './types'
 import { useMyRequests } from './useRequests'
 import { useSnapshot } from './useSnapshot'
 import { youtubeId } from './youtube'
@@ -70,7 +73,7 @@ function CoverArt({ item }: { item: QueueItem }) {
 function pitchLabel(item: QueueItem): string | null {
   const pitch = item.pitch_adj ?? 0
   if (!pitch) return null
-  return pitch > 0 ? `+${pitch}` : `${pitch}`
+  return keyText(pitch)
 }
 
 function QueueRow({ item, index }: { item: QueueItem; index: number }) {
@@ -93,33 +96,24 @@ function QueueRow({ item, index }: { item: QueueItem; index: number }) {
   )
 }
 
-function NowPlaying({ item }: { item: QueueItem | null }) {
-  if (!item) {
-    return (
-      <section className="panel now-playing">
-        <h2 className="panel-label">กำลังเล่น</h2>
-        <div className="empty-state">ยังไม่มีเพลงที่กำลังเล่น</div>
-      </section>
-    )
-  }
-
+/** What plays now, on every tab; the singer's own controls sit right under it. */
+function NowPlaying({ item, children }: { item: QueueItem | null; children?: React.ReactNode }) {
   return (
-    <section className="panel now-playing">
-      <h2 className="panel-label">กำลังเล่น</h2>
-      <div className="now-playing-card">
-        <CoverArt item={item} />
+    <section className="panel now-playing" aria-label="กำลังเล่น">
+      <div className="now-line">
+        {item ? <CoverArt item={item} /> : null}
         <div className="queue-meta">
-          <div className="queue-title now-title">{item.title}</div>
-          {item.artist ? <div className="queue-artist">{item.artist}</div> : null}
-          <div className="queue-tags">
-            <span className={`tag tag-${item.media_source}`}>
-              {item.media_source === 'youtube' ? 'YouTube' : 'MIDI'}
-            </span>
-            {pitchLabel(item) ? <span className="tag">คีย์ {pitchLabel(item)}</span> : null}
-            {item.singer_name ? <SingerTag name={item.singer_name} avatar={item.avatar} /> : null}
-          </div>
+          <div className="now-label">กำลังเล่น</div>
+          <div className="queue-title now-title" translate="no">{item ? item.title : 'ยังไม่มีเพลงที่กำลังเล่น'}</div>
         </div>
+        {item ? (
+          <div className="now-tags">
+            {item.singer_name ? <SingerTag name={item.singer_name} avatar={item.avatar} /> : null}
+            {pitchLabel(item) ? <span className="tag">คีย์ {pitchLabel(item)}</span> : null}
+          </div>
+        ) : null}
       </div>
+      {children}
     </section>
   )
 }
@@ -146,81 +140,56 @@ function statusLabel(status: string): string {
 /** A request the guest may still take back: the host has not started it. */
 const CANCELLABLE = new Set(['Pending', 'Accepted', 'Queued'])
 
+/** Songs that are over; they fold away so the waiting ones stay on screen. */
+const OVER = new Set(['Completed', 'Cancelled', 'Failed'])
+
 function RequestRow({
   req,
   position,
+  pitch,
   playing,
   busy,
-  guideOff,
-  paused,
   onCancel,
-  onControl,
+  onKey,
 }: {
   req: MyRequest
   /** 1-based place in the host's queue, when the song is in it. */
   position: number | null
+  pitch: number
   playing: boolean
   busy: boolean
-  guideOff: boolean
-  paused: boolean
   onCancel: () => void
-  onControl: (action: SongControl) => void
+  onKey: (value: number) => Promise<unknown>
 }) {
   const status = playing ? 'Playing' : req.status
+  const waiting = !playing && CANCELLABLE.has(req.status)
   return (
     <li className="my-request-row">
       <div className="my-request-main">
         <div className="queue-title" translate="no">{req.title}</div>
         {req.artist ? <div className="queue-artist">{req.artist}</div> : null}
-        {req.singer_name ? (
-          <div className="queue-tags">
-            <SingerTag name={req.singer_name} avatar={req.avatar} />
-          </div>
-        ) : null}
         {!playing && position ? (
           <div className="queue-position" aria-live="polite">
             {position === 1 ? 'เพลงถัดไปเป็นของคุณ เตรียมตัวได้เลย' : `คิวที่ ${position} (อีก ${position - 1} เพลง)`}
           </div>
         ) : null}
-        {playing ? (
-          <div className="admin-actions" aria-label="ควบคุมเพลงของฉัน">
-            <button type="button" className="btn-secondary" disabled={busy} onClick={() => onControl(paused ? 'resume' : 'pause')}>
-              {paused ? 'เล่นต่อ' : 'พัก'}
-            </button>
-            <button
-              type="button"
-              className="btn-secondary"
-              disabled={busy}
-              onClick={() => onControl(guideOff ? 'guide_on' : 'guide_off')}
-            >
-              {guideOff ? 'เปิดทำนองนำ' : 'ปิดทำนองนำ'}
-            </button>
-            <button
-              type="button"
-              className="btn-secondary btn-danger"
-              disabled={busy}
-              onClick={() => {
-                if (window.confirm('จบเพลงของคุณตอนนี้เลย?')) onControl('end')
-              }}
-            >
-              จบเพลง
-            </button>
-          </div>
-        ) : null}
       </div>
       <span className={`status-pill status-${status.toLowerCase()}`}>{statusLabel(status)}</span>
       {req.status === 'Failed' ? <span className="status-hint">ลองขอเพลงอื่น หรือขอเวอร์ชันอื่นของเพลงนี้</span> : null}
-      {!playing && CANCELLABLE.has(req.status) ? (
-        <button
-          type="button"
-          className="btn-secondary"
-          disabled={busy}
-          onClick={() => {
-            if (window.confirm(`ยกเลิก "${req.title}"?`)) onCancel()
-          }}
-        >
-          ยกเลิก
-        </button>
+      {waiting ? (
+        <div className="my-request-actions">
+          <KeyStepper value={pitch} onSend={onKey} />
+          <button
+            type="button"
+            className="btn-secondary btn-danger"
+            disabled={busy}
+            onClick={() => {
+              if (window.confirm(`ยกเลิก "${req.title}"?`)) onCancel()
+            }}
+          >
+            ยกเลิก
+          </button>
+        </div>
       ) : null}
     </li>
   )
@@ -230,6 +199,9 @@ function pickedLabel(picked: Picked): string {
   if (picked.kind === 'midi') return picked.song.artist ? `${picked.song.title} - ${picked.song.artist}` : picked.song.title
   return picked.title || `YouTube ${picked.videoId}`
 }
+
+/** Rows shown before "ดูเพิ่ม", so songs and clips both fit on a phone. */
+const FIRST_RESULTS = 4
 
 export function RequestSection({
   code,
@@ -344,6 +316,7 @@ export function RequestSection({
 
   function pickMidi(song: LibraryItem) {
     setPicked({ kind: 'midi', song })
+    setPitchAdj(0)
     setNotice(null)
     setError(null)
   }
@@ -428,7 +401,7 @@ export function RequestSection({
       title: picked.kind === 'midi' ? picked.song.title : picked.title || `YouTube ${picked.videoId}`,
       artist: picked.kind === 'midi' ? picked.song.artist : undefined,
       videoId: picked.kind === 'youtube' ? picked.videoId : undefined,
-      pitchAdj: picked.kind === 'midi' ? pitchAdj : 0,
+      pitchAdj,
     }
     if (choice === 'other') saveOtherSinger({ name: singer.singerName, avatar: singer.avatar })
     savePendingAttempt(attempt)
@@ -440,6 +413,25 @@ export function RequestSection({
     if (!pendingAttempt || submitting) return
     await doSubmit(pendingAttempt)
   }
+
+  const [all, setAll] = useState<{ midi: boolean; clips: boolean }>({ midi: false, clips: false })
+  useEffect(() => setAll({ midi: false, clips: false }), [query])
+  const songs = all.midi ? results : results.slice(0, FIRST_RESULTS)
+  const clips = all.clips ? (ytResults ?? []) : (ytResults ?? []).slice(0, FIRST_RESULTS)
+
+  function closeSheet() {
+    setPicked(null)
+    setError(null)
+  }
+  const sheetOpen = !!picked
+  useEffect(() => {
+    if (!sheetOpen) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setPicked(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [sheetOpen])
 
   const canSubmit = !submitting && !!picked && singerFor(choice, profile, other) !== null
 
@@ -504,7 +496,7 @@ export function RequestSection({
 
       {!youtubeFromQuery && !picked && query.trim() && results.length > 0 ? (
         <ul className="search-results">
-          {results.map((song) => (
+          {songs.map((song) => (
             <li key={song.song_id}>
               <button type="button" className="search-result" onClick={() => pickMidi(song)}>
                 <span className="queue-title">{song.title}</span>
@@ -512,6 +504,13 @@ export function RequestSection({
               </button>
             </li>
           ))}
+          {results.length > songs.length ? (
+            <li>
+              <button type="button" className="search-result search-more" onClick={() => setAll((now) => ({ ...now, midi: true }))}>
+                ดูเพิ่มอีก {results.length - songs.length} เพลง
+              </button>
+            </li>
+          ) : null}
         </ul>
       ) : null}
 
@@ -533,7 +532,7 @@ export function RequestSection({
           <>
           <div className="field-label">คลิป YouTube</div>
           <ul className="search-results">
-            {ytResults.map((clip) => (
+            {clips.map((clip) => (
               <li key={clip.video_id}>
                 <button type="button" className="search-result yt-result" onClick={() => pickYoutube(clip.video_id, clip.title)}>
                   {clip.thumbnail_url ? <img src={clip.thumbnail_url} alt="" loading="lazy" /> : null}
@@ -544,86 +543,76 @@ export function RequestSection({
                 </button>
               </li>
             ))}
+            {ytResults.length > clips.length ? (
+              <li>
+                <button type="button" className="search-result search-more" onClick={() => setAll((now) => ({ ...now, clips: true }))}>
+                  ดูเพิ่มอีก {ytResults.length - clips.length} คลิป
+                </button>
+              </li>
+            ) : null}
           </ul>
           </>
         )
       ) : null}
 
-      {picked ? (
-        <div className="picked-box">
-          <div className="picked-head">
-            <span className="field-label">เพลงที่เลือก</span>
-            <span className={`tag tag-${picked.kind === 'youtube' ? 'youtube' : 'midi'}`}>
-              {picked.kind === 'youtube' ? 'YouTube' : 'MIDI'}
-            </span>
-          </div>
-          <div className="pick-title">
-            {picked.kind === 'midi' ? picked.song.title : picked.title || `YouTube ${picked.videoId}`}
-          </div>
-          {picked.kind === 'midi' && picked.song.artist ? (
-            <div className="queue-artist">{picked.song.artist}</div>
-          ) : null}
-
-          {picked.kind === 'midi' ? (
-            <div className="field pitch-field" role="group" aria-labelledby="pitch-label">
-              <span className="field-label" id="pitch-label">คีย์ · ปรับเสียงสูง-ต่ำ</span>
-              <div className="pitch-control">
-                <button
-                  type="button"
-                  className="btn-step"
-                  aria-label="ลดคีย์"
-                  onClick={() => setPitchAdj((v) => Math.max(-6, v - 1))}
-                  disabled={pitchAdj <= -6}
-                >
-                  -
-                </button>
-                <span className="pitch-value" aria-live="polite">
-                  {pitchAdj > 0 ? `+${pitchAdj}` : pitchAdj}
-                </span>
-                <button
-                  type="button"
-                  className="btn-step"
-                  aria-label="เพิ่มคีย์"
-                  onClick={() => setPitchAdj((v) => Math.min(6, v + 1))}
-                  disabled={pitchAdj >= 6}
-                >
-                  +
-                </button>
-              </div>
-            </div>
-          ) : null}
-        </div>
+      {notice ? <div className="form-notice" role="status">{notice}</div> : null}
+      {!picked && error ? <div className="form-error" role="alert">{error}</div> : null}
+      {!picked && pendingAttempt && !submitting ? (
+        <button type="button" className="btn-secondary" onClick={() => void onRetry()}>
+          ลองส่งอีกครั้ง: {pendingAttempt.title}
+        </button>
       ) : null}
 
-      <MicChooser
-        songTitle={picked ? (picked.kind === 'midi' ? picked.song.title : picked.title || `YouTube ${picked.videoId}`) : null}
-        choice={choice}
-        onChoice={(next) => {
-          setChoice(next)
-          setError(null)
-        }}
-        profile={profile}
-        other={other}
-        onOther={(next) => {
-          setOther(next)
-          setError(null)
-        }}
-      />
-
-      {error ? <div className="form-error" role="alert">{error}</div> : null}
-      {notice ? <div className="form-notice" role="status">{notice}</div> : null}
-
-      <div className="actions">
-        {/* Enabled while idle, so a missing name or song gets its message instead of a dead button. */}
-        <button type="button" className="btn-primary" onClick={() => void onSubmit()} disabled={submitting} aria-disabled={!canSubmit}>
-          {submitting ? 'กำลังขอเพลง…' : 'ขอเพลงนี้'}
-        </button>
-        {pendingAttempt && !submitting ? (
-          <button type="button" className="btn-secondary" onClick={() => void onRetry()}>
-            ลองส่งอีกครั้ง
-          </button>
-        ) : null}
-      </div>
+      {picked ? (
+        <div className="sheet-back" onClick={(event) => event.target === event.currentTarget && closeSheet()}>
+          <div className="sheet" role="dialog" aria-modal="true" aria-label="ขอเพลงนี้">
+            <div className="sheet-body">
+              <button type="button" className="search-clear sheet-close" aria-label="ปิด" onClick={closeSheet}>
+                ×
+              </button>
+              <MicChooser
+                songTitle={picked.kind === 'midi' ? picked.song.title : picked.title || `YouTube ${picked.videoId}`}
+                choice={choice}
+                onChoice={(next) => {
+                  setChoice(next)
+                  setError(null)
+                }}
+                profile={profile}
+                other={other}
+                onOther={(next) => {
+                  setOther(next)
+                  setError(null)
+                }}
+              />
+              <div className="sheet-key">
+                <span className="field-label">ปรับคีย์ก่อนร้อง{picked.kind === 'youtube' ? ' (คลิป YouTube)' : ''}</span>
+                <div className="key-stepper" role="group" aria-label="คีย์">
+                  <button type="button" className="btn-step" aria-label="ลดคีย์" onClick={() => setPitchAdj((v) => Math.max(-6, v - 1))} disabled={pitchAdj <= -6}>
+                    −
+                  </button>
+                  <span className="pitch-value" aria-live="polite">{keyText(pitchAdj)}</span>
+                  <button type="button" className="btn-step" aria-label="เพิ่มคีย์" onClick={() => setPitchAdj((v) => Math.min(6, v + 1))} disabled={pitchAdj >= 6}>
+                    +
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div className="sheet-foot">
+              {error ? <div className="form-error" role="alert">{error}</div> : null}
+              {/* Enabled while idle, so a missing name gets its message instead of a dead button. */}
+              {pendingAttempt && error && !submitting ? (
+                <button type="button" className="btn-primary" onClick={() => void onRetry()}>
+                  ลองส่งอีกครั้ง
+                </button>
+              ) : (
+                <button type="button" className="btn-primary" onClick={() => void onSubmit()} disabled={submitting} aria-disabled={!canSubmit}>
+                  {submitting ? 'กำลังขอเพลง…' : 'ขอเพลงนี้'}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      ) : null}
     </section>
   )
 }
@@ -642,6 +631,83 @@ function positionOf(queue: QueueItem[], requestId: string): number | null {
   return index < 0 ? null : index + 1
 }
 
+/** The singer's own controls while their song plays. */
+function MySongControls({
+  code,
+  guestId,
+  requestId,
+  snapshot,
+  fallbackPitch,
+}: {
+  code: string
+  guestId: string
+  requestId: string
+  snapshot: Snapshot | null
+  fallbackPitch: number
+}) {
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState<string | null>(null)
+  // What this phone last asked for, so the buttons show the opposite action at once.
+  const [paused, setPaused] = useState(false)
+  const [guideOff, setGuideOff] = useState(false)
+  const settings = snapshot?.settings
+  useEffect(() => setPaused(settings?.paused === true), [settings?.paused])
+  useEffect(() => setGuideOff(settings?.guide === false), [settings?.guide])
+  const now = snapshot?.now_playing
+
+  async function control(action: SongControl) {
+    setBusy(true)
+    setFailed(null)
+    try {
+      await controlMySong(code, requestId, guestId, action)
+      if (action === 'pause' || action === 'resume') setPaused(action === 'pause')
+      if (action === 'guide_off' || action === 'guide_on') setGuideOff(action === 'guide_off')
+    } catch (err) {
+      setFailed(problem(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="my-song" role="group" aria-label="ควบคุมเพลงของฉัน">
+      <KeyStepper
+        value={now?.request_id === requestId ? (now.pitch_adj ?? 0) : fallbackPitch}
+        onSend={(value) => {
+          setFailed(null)
+          return setMySongKey(code, requestId, guestId, value).catch((err) => {
+            setFailed(problem(err))
+            throw err
+          })
+        }}
+      />
+      <button type="button" className="btn-secondary" disabled={busy} onClick={() => void control(paused ? 'resume' : 'pause')}>
+        {paused ? 'เล่นต่อ' : 'พัก'}
+      </button>
+      {now?.media_source !== 'youtube' ? (
+        <button type="button" className="btn-secondary" disabled={busy} onClick={() => void control(guideOff ? 'guide_on' : 'guide_off')}>
+          {guideOff ? 'เปิดทำนองนำ' : 'ปิดทำนองนำ'}
+        </button>
+      ) : null}
+      <button
+        type="button"
+        className="btn-secondary btn-danger"
+        disabled={busy}
+        onClick={() => {
+          if (window.confirm('จบเพลงของคุณตอนนี้เลย?')) void control('end')
+        }}
+      >
+        จบเพลง
+      </button>
+      {failed ? <div className="form-error" role="alert">{failed}</div> : null}
+    </div>
+  )
+}
+
+function problem(err: unknown): string {
+  return err instanceof ApiError && err.serverMessage && err.status !== 429 ? err.serverMessage : 'ทำไม่สำเร็จ ลองใหม่อีกครั้ง'
+}
+
 function MyRequestsPanel({
   code,
   guestId,
@@ -657,25 +723,17 @@ function MyRequestsPanel({
 }) {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
-  // What this phone last asked for, so the buttons show the opposite action.
-  const [paused, setPaused] = useState(false)
-  const [guideOff, setGuideOff] = useState(false)
   const playingId = mine?.nowPlayingRequestId ?? null
-  const ownPlaying = !!mine && mine.requests.some((req) => req.id === playingId)
-  useEffect(() => {
-    setPaused(false)
-    setGuideOff(false)
-  }, [playingId])
 
-  async function act(run: () => Promise<void>, done: string) {
+  async function cancel(id: string) {
     setBusy(true)
     setMessage(null)
     try {
-      await run()
-      setMessage(done)
+      await cancelMyRequest(code, id, guestId)
+      setMessage('ยกเลิกแล้ว')
       await refresh()
     } catch (err) {
-      setMessage(err instanceof ApiError && err.serverMessage ? err.serverMessage : 'ทำไม่สำเร็จ ลองใหม่อีกครั้ง')
+      setMessage(problem(err))
     } finally {
       setBusy(false)
     }
@@ -684,6 +742,29 @@ function MyRequestsPanel({
   const requests = mine?.requests ?? []
   useNextBuzz(requests.some((req) => positionOf(queue, req.id) === 1))
   const left = mine ? Math.max(0, mine.limit - mine.waiting) : null
+  const active = requests.filter((req) => !OVER.has(req.status))
+  // The soonest song first; one the host has not picked up yet goes last.
+  const place = (req: MyRequest) => (req.id === playingId ? 0 : (positionOf(queue, req.id) ?? 999))
+  active.sort((a, b) => place(a) - place(b))
+  const over = requests.filter((req) => OVER.has(req.status))
+  const row = (req: MyRequest) => (
+    <RequestRow
+      key={req.id}
+      req={req}
+      position={positionOf(queue, req.id)}
+      pitch={queue.find((item) => item.request_id === req.id)?.pitch_adj ?? req.pitch_adj ?? 0}
+      playing={req.id === playingId}
+      busy={busy}
+      onCancel={() => void cancel(req.id)}
+      onKey={(value) => {
+        setMessage(null)
+        return setMySongKey(code, req.id, guestId, value).catch((err) => {
+          setMessage(problem(err))
+          throw err
+        })
+      }}
+    />
+  )
   return (
     <section className="panel">
       <div className="panel-head">
@@ -693,31 +774,13 @@ function MyRequestsPanel({
         ) : null}
       </div>
       {message ? <div className="form-notice" role="status">{message}</div> : null}
-      {requests.length === 0 ? (
-        <div className="empty-state">ยังไม่มีคำขอจากเครื่องนี้</div>
-      ) : (
-        <ul className="my-requests">
-          {requests.map((req) => (
-            <RequestRow
-              key={req.id}
-              req={req}
-              position={positionOf(queue, req.id)}
-              playing={ownPlaying && req.id === playingId}
-              busy={busy}
-              paused={paused}
-              guideOff={guideOff}
-              onCancel={() => void act(() => cancelMyRequest(code, req.id, guestId), 'ยกเลิกแล้ว')}
-              onControl={(action) =>
-                void act(async () => {
-                  await controlMySong(code, req.id, guestId, action)
-                  if (action === 'pause' || action === 'resume') setPaused(action === 'pause')
-                  if (action === 'guide_off' || action === 'guide_on') setGuideOff(action === 'guide_off')
-                }, 'ส่งคำสั่งแล้ว')
-              }
-            />
-          ))}
-        </ul>
-      )}
+      {active.length === 0 ? <div className="empty-state">ยังไม่มีเพลงที่รอร้อง</div> : <ul className="my-requests">{active.map(row)}</ul>}
+      {over.length > 0 ? (
+        <details className="over">
+          <summary>ที่ผ่านมา ({over.length})</summary>
+          <ul className="my-requests">{over.map(row)}</ul>
+        </details>
+      ) : null}
     </section>
   )
 }
@@ -757,6 +820,8 @@ function JoinCodeForm() {
   )
 }
 
+type Tab = 'ask' | 'mine' | 'queue'
+
 function App() {
   const [code, setCode] = useState<string | null>(() => currentJoinCode())
   const [admin, setAdmin] = useState<AdminRoute | null>(() => parseAdminHash(window.location.hash))
@@ -774,18 +839,32 @@ function App() {
   const [editingProfile, setEditingProfile] = useState(false)
   const { snapshot, offline, loading, error } = useSnapshot(admin ? null : code)
   const { mine, guestId, refresh } = useMyRequests(admin ? null : code)
+  const [tab, setTab] = useState<Tab>('ask')
 
   if (admin) {
     return <AdminApp code={admin.code} token={admin.token} />
   }
 
+  const queue = snapshot?.queue ?? []
+  const playingId = mine?.nowPlayingRequestId ?? null
+  const ownPlaying = mine?.requests.find((req) => req.id === playingId)
+  const waitingCount = mine?.requests.filter((req) => CANCELLABLE.has(req.status)).length ?? 0
+  const tabs: { id: Tab; icon: string; label: string; count: number }[] = [
+    { id: 'ask', icon: '🔍', label: 'ขอเพลง', count: 0 },
+    { id: 'mine', icon: '🎤', label: 'เพลงของฉัน', count: waitingCount },
+    { id: 'queue', icon: '☰', label: 'คิว', count: queue.length },
+  ]
+  const asking = !!code && !!profile && !editingProfile
+
   return (
-    <div className="app">
+    <div className={`app app-guest${asking ? ' has-tabs' : ''}`}>
       <header className="app-header">
-        <p className="brand">KUMA Karaoke</p>
-        <h1>ขอเพลง</h1>
-        {code ? <p className="session-code" translate="no">รหัสห้อง: {code}</p> : null}
-        {code && profile && !editingProfile ? (
+        <div className="head-names">
+          <p className="brand">KUMA Karaoke</p>
+          <h1 className="visually-hidden">ขอเพลง</h1>
+          {code ? <p className="session-code" translate="no">รหัสห้อง: {code}</p> : null}
+        </div>
+        {asking ? (
           <button
             type="button"
             className="profile-chip"
@@ -794,7 +873,6 @@ function App() {
           >
             <AvatarBadge avatar={profile.avatar} name={profile.name} size={32} />
             <span className="profile-chip-name" translate="no">{profile.name}</span>
-            <span className="profile-chip-edit" aria-hidden="true">แก้</span>
           </button>
         ) : null}
       </header>
@@ -814,48 +892,58 @@ function App() {
           onCancel={profile ? () => setEditingProfile(false) : undefined}
         />
       ) : null}
-      {/* Stays mounted while the profile is edited, so a picked song is kept. */}
-      {code && profile ? (
-        <RequestSection code={code} guestId={guestId} onSubmitted={refresh} profile={profile} />
-      ) : null}
-      {code ? <MyRequestsPanel code={code} guestId={guestId} mine={mine} queue={snapshot?.queue ?? []} refresh={refresh} /> : null}
 
-      {code && loading && !snapshot ? (
-        <section className="panel">
-          <div className="empty-state">กำลังโหลดคิวเพลง…</div>
-        </section>
-      ) : null}
-
+      {code && loading && !snapshot ? <div className="empty-state">กำลังโหลดคิวเพลง…</div> : null}
       {code && error && !snapshot && !loading ? (
         <section className="panel">
           <div className="empty-state">เชื่อมต่อไม่ได้ กรุณาลองใหม่อีกครั้ง</div>
         </section>
       ) : null}
 
-      {snapshot ? (
-        <>
-          <NowPlaying item={snapshot.now_playing} />
-          <section className="panel">
-            <div className="panel-head">
-              <h2 className="panel-label">คิวถัดไป</h2>
-              <span className="queue-count">{snapshot.queue.length} เพลง</span>
-            </div>
-            {snapshot.queue.length === 0 ? (
-              <div className="empty-state">ยังไม่มีเพลงในคิว</div>
-            ) : (
-              <ol className="queue-list">
-                {snapshot.queue.map((item, index) => (
-                  <QueueRow key={itemKey(item, index)} item={item} index={index} />
-                ))}
-              </ol>
-            )}
-          </section>
-        </>
+      {/* Tabs stay mounted, so a search or a picked song is kept. */}
+      {code && profile ? (
+        <div hidden={editingProfile}>
+          {snapshot ? (
+            <NowPlaying item={snapshot.now_playing}>
+              {ownPlaying ? (
+                <MySongControls
+                  key={ownPlaying.id}
+                  code={code}
+                  guestId={guestId}
+                  requestId={ownPlaying.id}
+                  snapshot={snapshot}
+                  fallbackPitch={ownPlaying.pitch_adj ?? 0}
+                />
+              ) : null}
+            </NowPlaying>
+          ) : null}
+          <div id="tab-ask" role="tabpanel" aria-label="ขอเพลง" hidden={tab !== 'ask'}>
+            <RequestSection code={code} guestId={guestId} onSubmitted={refresh} profile={profile} />
+          </div>
+          <div id="tab-mine" role="tabpanel" aria-label="เพลงของฉัน" hidden={tab !== 'mine'}>
+            <MyRequestsPanel code={code} guestId={guestId} mine={mine} queue={queue} refresh={refresh} />
+          </div>
+          <div id="tab-queue" role="tabpanel" aria-label="คิว" hidden={tab !== 'queue'}>
+            <section className="panel">
+              <div className="panel-head">
+                <h2 className="panel-label">คิวถัดไป</h2>
+                <span className="queue-count">{queue.length} เพลง</span>
+              </div>
+              {queue.length === 0 ? (
+                <div className="empty-state">ยังไม่มีเพลงในคิว</div>
+              ) : (
+                <ol className="queue-list">
+                  {queue.map((item, index) => (
+                    <QueueRow key={itemKey(item, index)} item={item} index={index} />
+                  ))}
+                </ol>
+              )}
+            </section>
+          </div>
+        </div>
       ) : null}
 
-      <footer className="app-footer">
-        <span>คิวอัปเดตเองทุกไม่กี่วินาที</span>
-      </footer>
+      {asking ? <TabBar tabs={tabs} tab={tab} onTab={setTab} /> : null}
     </div>
   )
 }

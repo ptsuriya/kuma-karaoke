@@ -129,7 +129,6 @@ describe('App', () => {
     const result = await screen.findByRole('button', { name: /เพลง MIDI/ })
     fireEvent.click(result)
 
-    expect(screen.getByText('คีย์ · ปรับเสียงสูง-ต่ำ')).toBeInTheDocument()
     const plus = screen.getByRole('button', { name: 'เพิ่มคีย์' })
     fireEvent.click(plus)
     fireEvent.click(plus)
@@ -151,7 +150,7 @@ describe('App', () => {
     expect(body.song_id).toBe('folder/1')
   })
 
-  it('does not render pitch control for YouTube-sourced request', async () => {
+  it('sends the chosen key with a YouTube clip too', async () => {
     const { fn, calls } = makeFetchMock()
     vi.stubGlobal('fetch', fn)
     Object.defineProperty(globalThis, 'crypto', {
@@ -173,10 +172,7 @@ describe('App', () => {
     const useLink = await screen.findByRole('button', { name: 'ใช้ลิงก์นี้' })
     fireEvent.click(useLink)
 
-    expect(screen.queryByText('คีย์ · ปรับเสียงสูง-ต่ำ')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'เพิ่มคีย์' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'ลดคีย์' })).not.toBeInTheDocument()
-
+    fireEvent.click(screen.getByRole('button', { name: 'ลดคีย์' }))
     fireEvent.click(screen.getByRole('button', { name: 'ขอเพลงนี้' }))
 
     await waitFor(() => {
@@ -185,7 +181,7 @@ describe('App', () => {
     const post = calls.find((c) => c.url.includes('/requests') && c.init?.method === 'POST')
     const body = JSON.parse(String(post?.init?.body)) as Record<string, unknown>
     expect(body.media_source).toBe('youtube')
-    expect(body.pitch_adj).toBe(0)
+    expect(body.pitch_adj).toBe(-1)
     expect(body.video_id).toBe('dQw4w9WgXcQ')
     expect(body.song_id).toBe('dQw4w9WgXcQ')
   })
@@ -293,6 +289,7 @@ describe('App', () => {
 
     expect(await screen.findByText('ขอได้อีก 2 เพลง')).toBeInTheDocument()
     expect(screen.getByText('เพลงรอ')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('tab', { name: /เพลงของฉัน/ }))
 
     fireEvent.click(screen.getByRole('button', { name: 'ยกเลิก' }))
     await waitFor(() => expect(calls.some((c) => c.url.endsWith('/requests/r-wait/cancel'))).toBe(true))
@@ -304,6 +301,30 @@ describe('App', () => {
     const control = calls.find((c) => c.url.endsWith('/requests/r-play/control'))
     expect(JSON.parse(String(control?.init?.body)).action).toBe('guide_off')
     expect(await screen.findByRole('button', { name: 'เปิดทำนองนำ' })).toBeInTheDocument()
+  })
+
+  it('answers a key tap at once and sends only the last value', async () => {
+    const { fn, calls } = makeFetchMock({
+      mine: {
+        limit: 3,
+        waiting: 1,
+        now_playing_request_id: null,
+        requests: [{ id: 'r-wait', status: 'Queued', song_id: 'A/1', media_source: 'midi', pitch_adj: 0, extra: { title: 'เพลงรอ' } }],
+      },
+    })
+    vi.stubGlobal('fetch', fn)
+    render(<App />)
+    await screen.findByText('เพลงรอ')
+    fireEvent.click(screen.getByRole('tab', { name: /เพลงของฉัน/ }))
+    const plus = screen.getByRole('button', { name: 'เพิ่มคีย์' })
+    fireEvent.click(plus)
+    fireEvent.click(plus)
+    fireEvent.click(plus)
+    expect(screen.getByText('+3')).toBeInTheDocument()
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith('/requests/r-wait/control'))).toBe(true))
+    const sent = calls.filter((c) => c.url.endsWith('/requests/r-wait/control'))
+    expect(sent).toHaveLength(1)
+    expect(JSON.parse(String(sent[0].init?.body))).toMatchObject({ action: 'key', value: 3 })
   })
 
   it('searches YouTube on request and submits the picked clip with its title', async () => {
@@ -360,13 +381,13 @@ describe('App', () => {
     expect(within(picker).getByRole('radio', { name: 'จิ้งจอก' })).toHaveAttribute('aria-checked', 'true')
     fireEvent.click(screen.getByRole('button', { name: 'เข้าห้องเลย' }))
 
-    expect(await screen.findByRole('button', { name: 'ขอเพลงนี้' })).toBeInTheDocument()
+    expect(await screen.findByRole('searchbox')).toBeInTheDocument()
     expect(JSON.parse(localStorage.getItem('kuma.profile')!)).toEqual({ name: 'นัท', avatar: { kind: 'preset', id: 'fox' } })
     // The header chip opens the same form to edit it.
     fireEvent.click(screen.getByRole('button', { name: 'แก้โปรไฟล์ นัท' }))
     expect(await screen.findByText('แก้โปรไฟล์')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'ยกเลิก' }))
-    expect(await screen.findByRole('button', { name: 'ขอเพลงนี้' })).toBeInTheDocument()
+    expect(await screen.findByRole('searchbox')).toBeInTheDocument()
   })
 
   it('hands the mic to nobody in particular: "????" with the mystery avatar', async () => {

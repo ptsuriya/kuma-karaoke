@@ -401,8 +401,16 @@ export function YouTubeScreen(props: {
       if (!handlers.current.startPaused && clip?.ready) clip.player?.playVideo();
     };
     window.addEventListener(START_EVENT, onStart);
+    // The first clip on a page sometimes loads and then just sits there.
+    let state = -1;
+    const nudges: number[] = [];
     const live: PlayerEvents = {
       begin: (player) => {
+        if (!handlers.current.startPaused) {
+          for (const delay of [1500, 4000, 8000]) {
+            nudges.push(window.setTimeout(() => (state === -1 || state === 5) && player.playVideo(), delay));
+          }
+        }
         const { startSeconds, startPaused } = handlers.current;
         if (startSeconds && startSeconds > 0) player.seekTo(startSeconds, true);
         if (startPaused) player.pauseVideo();
@@ -415,7 +423,8 @@ export function YouTubeScreen(props: {
           player.setVolume(effectiveLevel());
         }
       },
-      state: (state) => {
+      state: (next) => {
+        state = next;
         if (state === 0) handlers.current.onEnded();
         // 1 playing, 2 paused (the IFrame API player states).
         if (state === 1) handlers.current.onPlayingChange?.(true);
@@ -442,6 +451,7 @@ export function YouTubeScreen(props: {
     return () => {
       disposed = true;
       window.removeEventListener(START_EVENT, onStart);
+      nudges.forEach((nudge) => window.clearTimeout(nudge));
       destroyClip(clip);
     };
   }, [props.videoId]);

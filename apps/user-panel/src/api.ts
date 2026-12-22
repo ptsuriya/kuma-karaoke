@@ -141,6 +141,7 @@ function parseMyRequest(value: unknown): MyRequest | null {
   }
   if (typeof extra.artist === 'string' && extra.artist) out.artist = extra.artist
   if (typeof rec.singer_name === 'string' && rec.singer_name) out.singer_name = rec.singer_name
+  if (typeof rec.pitch_adj === 'number') out.pitch_adj = rec.pitch_adj
   const avatar = parseAvatar(extra.avatar)
   if (avatar) out.avatar = avatar
   return out
@@ -199,6 +200,16 @@ export async function controlMySong(
   )
   if (res.ok) return
   throw await failure(res, 'control')
+}
+
+/** The key (-6 to 6) of this guest's own song, waiting or playing. */
+export async function setMySongKey(code: string, requestId: string, guestId: string, value: number): Promise<void> {
+  const res = await fetch(
+    `/api/sessions/${encodeURIComponent(code)}/requests/${encodeURIComponent(requestId)}/control`,
+    { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ guest_id: guestId, action: 'key', value }) },
+  )
+  if (res.ok) return
+  throw await failure(res, 'key')
 }
 
 export interface YoutubeResult {

@@ -1072,3 +1072,89 @@ html { -webkit-tap-highlight-color: transparent; }
 .maker-swatch.is-on { outline: 3px solid var(--accent); outline-offset: 2px; }
 .maker-actions { justify-content: space-between; }
 .maker-figure .ch-mic { display: none; }
+
+/* ───── Phone layout: one screen per tab, no long scroll ───── */
+[hidden] { display: none !important; }
+.app-header { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 104px 0 2px; }
+.app { padding: 10px 12px 24px; }
+.app.has-tabs { padding-bottom: calc(84px + env(safe-area-inset-bottom)); }
+.app-header { margin-bottom: 10px; }
+.head-names { min-width: 0; }
+.brand { margin: 0; font-size: 14px; line-height: 1.4; white-space: nowrap; }
+.session-code { margin: 0; font-size: 12px; line-height: 1.4; }
+.profile-chip { position: static; margin-left: auto; min-width: 0; max-width: 50%; box-shadow: 2px 2px 0 var(--accent); }
+.theme-toggle { position: absolute; top: 10px; right: max(12px, calc(50vw - 368px)); width: 44px; padding: 0; }
+.theme-toggle .toggle-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.motion-toggle { position: absolute; top: 10px; bottom: auto; left: auto; right: max(62px, calc(50vw - 318px)); z-index: 2; }
+.panel { padding: 12px; border-radius: 18px; margin-bottom: 12px; }
+
+.now-line { display: flex; align-items: center; gap: 10px; }
+.now-line .cover-art { width: 64px; flex: none; border-radius: 8px; }
+.now-line .queue-meta { flex: 1; }
+.now-label { color: var(--muted); font-size: 11px; line-height: 1.4; }
+.now-title { font-size: 15px; line-height: 1.5; display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.now-tags { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex: none; max-width: 38%; }
+.my-song { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.my-song .key-stepper { flex: 1 1 100%; }
+.my-song .btn-secondary { flex: 1; padding: 8px; font-size: 14px; }
+.my-song .form-error { flex-basis: 100%; margin: 0; }
+
+.key-stepper { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px; border-radius: 14px; background: var(--field); border: 1px solid var(--line); }
+.key-stepper .btn-step { width: 52px; flex: none; }
+.key-stepper .pitch-value { flex: 1; min-width: 76px; white-space: nowrap; }
+.key-stepper .pitch-value small { color: var(--muted); font-size: 13px; font-weight: 400; }
+.my-request-actions { display: flex; flex-basis: 100%; gap: 8px; }
+.my-request-actions .key-stepper { flex: 1; }
+
+.queue-list { gap: 6px; }
+.queue-row { grid-template-columns: 22px 60px minmax(0, 1fr); gap: 10px; padding: 8px; border-radius: 14px; }
+.queue-row .cover-art { border-radius: 8px; }
+.queue-row .queue-artist { margin-top: 0; font-size: 13px; }
+.queue-row .queue-tags { margin-top: 4px; }
+.admin-row { grid-template-columns: 22px minmax(0, 1fr); }
+.admin-row .admin-actions { margin-top: 6px; }
+.admin-row .admin-actions .btn-secondary { min-width: 52px; padding: 8px 12px; }
+.over { margin-top: 12px; color: var(--muted); }
+.over summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-size: 14px; }
+.over summary::before { content: '▸'; margin-right: 8px; }
+.over[open] summary::before { content: '▾'; }
+
+.search-result { padding: 9px 12px; }
+.search-more { color: var(--accent); font-weight: 700; text-align: center; }
+.yt-result img { width: 64px; height: 36px; }
+.yt-search-btn { margin: 0 0 10px; }
+
+.sheet-back { position: fixed; inset: 0; z-index: 40; display: flex; align-items: flex-end; justify-content: center; background: rgba(0, 0, 0, 0.55); }
+.sheet { position: relative; display: flex; flex-direction: column; width: 100%; max-width: 560px; max-height: 92dvh; border: 2px solid var(--edge-color); border-bottom: 0; border-radius: 22px 22px 0 0; background: var(--panel); animation: sheet-up 180ms ease-out; }
+.sheet-body { overflow-y: auto; overscroll-behavior: contain; padding: 14px 14px 4px; }
+.sheet-close { position: absolute; top: 6px; right: 6px; transform: none; z-index: 1; }
+.sheet .mic-box { margin: 0; }
+.sheet .mic-card { margin-right: 48px; }
+.sheet-key { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 10px; margin: 12px 0; }
+.sheet-key .field-label { margin: 0; }
+.sheet-foot { padding: 10px 14px calc(14px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
+.sheet-foot .btn-primary { width: 100%; min-height: 52px; font-size: 17px; }
+.sheet-foot .form-error { margin: 0 0 10px; }
+@keyframes sheet-up { from { transform: translateY(40px); opacity: 0; } }
+@media (min-width: 700px) { .sheet-back { align-items: center; } .sheet { border-bottom: 2px solid var(--edge-color); border-radius: 22px; } }
+@media (prefers-reduced-motion: reduce) { .sheet { animation: none; } }
+
+.tab-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: flex; justify-content: center; gap: 4px; padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); border-top: 2px solid var(--edge-color); background: var(--panel); }
+.tab-bar button { position: relative; flex: 1; max-width: 200px; display: grid; justify-items: center; gap: 0; min-height: 56px; padding: 4px; border: 0; border-radius: 14px; background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+.tab-bar button.is-on { background: color-mix(in srgb, var(--accent) 24%, transparent); color: var(--text); font-weight: 700; }
+.tab-icon { font-size: 20px; line-height: 1.5; }
+.tab-count { position: absolute; top: 3px; left: calc(50% + 10px); min-width: 20px; padding: 0 5px; border-radius: 999px; background: var(--cta-bg); color: var(--cta-ink); font-size: 12px; line-height: 20px; }
+.admin-toast { bottom: calc(88px + env(safe-area-inset-bottom)); }
+
+/* Admin: tabs on a phone, everything at once on a wide screen. */
+@media (max-width: 959px) {
+  .bento[data-tab='play'] > :not(.tile-now):not(.tile-playback),
+  .bento[data-tab='queue'] > :not(.tile-queue),
+  .bento[data-tab='ask'] > :not(.tile-request),
+  .bento[data-tab='more'] > :not(.tile-eq):not(.tile-midi):not(.tile-theme):not(.tile-banner) { display: none; }
+}
+@media (min-width: 960px) {
+  .app-admin .tab-bar { display: none; }
+  .app-admin.has-tabs { padding-bottom: 24px; }
+  .app-admin .admin-toast { bottom: 16px; }
+}

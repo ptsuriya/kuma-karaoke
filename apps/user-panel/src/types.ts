@@ -103,6 +103,7 @@ export interface MyRequest {
   artist?: string
   media_source: string
   singer_name?: string
+  pitch_adj?: number
   avatar?: Avatar
 }
 

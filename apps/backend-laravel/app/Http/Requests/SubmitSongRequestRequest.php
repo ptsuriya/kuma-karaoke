@@ -55,12 +55,10 @@ class SubmitSongRequestRequest extends FormRequest
             $songId = $this->input('song_id');
 
             if ($mediaSource === 'youtube') {
-                // filter_var(..., FILTER_VALIDATE_INT) rejects non-numeric
-                // input (null on failure, which is !== 0), but also a JSON
-                // float like 1.0 and a boolean true/false - all of which the
-                // base 'integer'/'between' rules let through as "1".
-                if (filter_var($pitchAdj, FILTER_VALIDATE_INT) !== 0) {
-                    $validator->errors()->add('pitch_adj', 'pitch_adj must be 0 when media_source is youtube.');
+                // The host's KUMA Key extension shifts clips by up to six steps.
+                $pitch = is_bool($pitchAdj) ? false : filter_var($pitchAdj, FILTER_VALIDATE_INT);
+                if ($pitch === false || abs($pitch) > 6) {
+                    $validator->errors()->add('pitch_adj', 'pitch_adj must be a whole number from -6 to 6 when media_source is youtube.');
                 }
 
                 if (! is_string($songId) || ! preg_match('/^[\w-]{11}$/', $songId)) {
