@@ -37,7 +37,11 @@ async function soundAllowed() {
 /** Asks for that one click, over a console that already runs underneath. */
 function WithStart({ children }: { children: ReactNode }) {
   const [ask, setAsk] = useState(false);
-  useEffect(() => void soundAllowed().then((allowed) => setAsk(!allowed)), []);
+  // The TV window always asks: only a click in it may fill the screen.
+  useEffect(() => {
+    if (IS_STAGE_VIEW) setAsk(!document.fullscreenElement);
+    else void soundAllowed().then((allowed) => setAsk(!allowed));
+  }, []);
   return (
     <>
       {children}
@@ -47,7 +51,7 @@ function WithStart({ children }: { children: ReactNode }) {
             title={IS_STAGE_VIEW ? "จอทีวี" : "KUMA Karaoke"}
             text={
               IS_STAGE_VIEW
-                ? "ลากหน้าต่างนี้ไปที่ทีวี แล้วกดปุ่ม จะขยายเต็มจอให้"
+                ? "ให้หน้าต่างนี้อยู่บนทีวี (ลากมาได้) แล้วกดปุ่มเพื่อขยายเต็มจอ"
                 : "กดหนึ่งครั้ง เพื่อให้ Chrome ยอมเปิดเสียงคลิป"
             }
             action={{

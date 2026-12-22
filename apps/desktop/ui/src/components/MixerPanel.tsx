@@ -1,4 +1,5 @@
 import type { AiState } from "../aiVocal";
+import { WEB_MODE } from "../web/mode";
 import {
   EQ_BANDS,
   EQ_MAX_DB,
@@ -546,7 +547,9 @@ function MixerPanelImpl(props: MixerPanelProps) {
 
       {youtubeOnMac && (
         <p className="mixer-notice" role="status">
-          กำลังเล่นคลิป YouTube: บน Mac คลิปใช้เสียงต้นฉบับ ปรับคีย์ ตัดเสียงร้อง และ EQ ไม่ได้
+          {WEB_MODE
+            ? "ยังไม่พบส่วนเสริม KUMA Key ใน Chrome นี้ คลิปใช้เสียงต้นฉบับ "
+            : "กำลังเล่นคลิป YouTube: บน Mac คลิปใช้เสียงต้นฉบับ ปรับคีย์ ตัดเสียงร้อง และ EQ ไม่ได้ "}
           ค่าด้านล่างจะใช้กับเพลง MIDI ถัดไป
         </p>
       )}
