@@ -788,7 +788,8 @@ button.yt-status-action:hover:not(:disabled) { transform: translate(1px, 1px); b
 .set-card { display: grid; gap: 12px; padding: 16px; border: var(--edge); border-radius: 22px; background: var(--white); box-shadow: var(--shadow); }
 .set-card h3 { color: var(--bark); font-size: 17px; font-weight: 800; }
 /* A card folded to one row (Fold.tsx). */
-.set-card.fold { display: block; padding: 0; overflow: hidden; }
+/* Never squeezed to fit the panel: the panel scrolls instead. */
+.set-card.fold { display: block; flex: none; padding: 0; overflow: hidden; }
 .fold > summary { display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 8px 16px; border-radius: inherit; list-style: none; cursor: pointer; }
 .fold > summary::-webkit-details-marker { display: none; }
 .fold > summary:hover { background: var(--honey); }
@@ -1019,7 +1020,7 @@ kbd {
 
 /* Theme picker in Settings. */
 .theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; }
-.theme-card { display: grid; gap: 6px; padding: 8px; border: var(--edge-soft); border-radius: 16px; background: var(--white); box-shadow: none; text-align: center; font-size: 14px; font-weight: 600; color: var(--bark); }
+.theme-card { display: grid; grid-template-columns: minmax(0, 1fr); justify-content: stretch; gap: 6px; padding: 8px; border: var(--edge-soft); border-radius: 16px; background: var(--white); box-shadow: none; text-align: center; font-size: 14px; font-weight: 600; color: var(--bark); }
 .theme-card.is-on { border: var(--edge); box-shadow: var(--shadow-sm); }
 .theme-swatch { position: relative; width: 100%; height: 54px; overflow: hidden; border-radius: 10px; border: 2px solid color-mix(in srgb, var(--bark) 20%, transparent); }
 .theme-swatch span { position: absolute; }
