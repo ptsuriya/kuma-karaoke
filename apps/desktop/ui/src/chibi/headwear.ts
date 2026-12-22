@@ -35,7 +35,17 @@ export const GLASSES: Part[] = [
   },
 ]
 
-export const HATS: Part[] = [
+/** Sizes a hat to the head and hair, around the hairline. */
+const fit = (part: Part, x: number, y: number): Part => ({
+  ...part,
+  draw: (c) => `<g transform="translate(100 66) scale(${x} ${y}) translate(-100 -66)">${part.draw(c)}</g>`,
+})
+const FIT: Record<string, [number, number]> = {
+  cap: [1.4, 1.25], beanie: [1.45, 1.25], bucket: [1.4, 1.25], santa: [1.4, 1.25], beret: [1.35, 1.2],
+  headband: [1.32, 1], catears: [1.3, 1.25], bunny: [1.25, 1.1], headphones: [1.12, 1.1], crown: [1.2, 1.2],
+}
+
+const HAT_SHAPES: Part[] = [
   { id: 'none', label: 'ไม่ใส่', draw: () => '' },
   {
     id: 'cap', label: 'หมวกแก๊ป', draw: (c) =>
@@ -90,3 +100,5 @@ export const HATS: Part[] = [
       `<g><path d="M57 61 Q63 28 99 29 Q132 26 145 52 Q148 62 137 67 Q100 57 61 69 Q54 67 57 61 Z" fill="${c.accent}" ${c.line(c.accent)}/><path d="M98 31 L96 20 Q100 16 104 20 L102 31" fill="${c.shade(c.accent, .15)}" ${c.line(c.accent)}/><path d="M69 49 Q94 35 125 45" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" opacity=".3"/></g>`,
   },
 ]
+
+export const HATS: Part[] = HAT_SHAPES.map((part) => (FIT[part.id] ? fit(part, ...FIT[part.id]) : part))

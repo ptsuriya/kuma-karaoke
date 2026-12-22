@@ -163,15 +163,15 @@ export class ChromeStage {
   private targetId: string | null = null;
   private starting: Promise<void> | null = null;
   private listeners = new Set<(event: StageEvent) => void>();
-  private frameListeners = new Set<(dataUrl: string) => void>();
+  private frameListeners = new Set<(jpeg: Blob) => void>();
   /** "tv": fullscreen on a second screen; "mirror": hidden behind the app, its picture shown in the app. */
   mode: "off" | "tv" | "mirror" = "off";
   state: ChromeState = "off";
   error = "";
   onStateChange: (state: ChromeState) => void = () => undefined;
 
-  /** Screencast frames (JPEG data URLs) while mirroring into the app. */
-  onFrame(listener: (dataUrl: string) => void): () => void {
+  /** Screencast frames (JPEG) while mirroring into the app. */
+  onFrame(listener: (jpeg: Blob) => void): () => void {
     this.frameListeners.add(listener);
     return () => this.frameListeners.delete(listener);
   }
@@ -252,8 +252,9 @@ export class ChromeStage {
     if (message.method === "Page.screencastFrame" && message.sessionId === this.page) {
       const params = message.params as { data: string; sessionId: number };
       void cdp.send("Page.screencastFrameAck", { sessionId: params.sessionId }, this.page).catch(() => undefined);
-      const url = `data:image/jpeg;base64,${params.data}`;
-      for (const listener of this.frameListeners) listener(url);
+      const bytes = Uint8Array.from(atob(params.data), (char) => char.charCodeAt(0));
+      const jpeg = new Blob([bytes], { type: "image/jpeg" });
+      for (const listener of this.frameListeners) listener(jpeg);
       return;
     }
     if (message.method === "Fetch.requestPaused" && !message.sessionId) {
@@ -323,6 +324,12 @@ export class ChromeStage {
   call(name: string, ...args: unknown[]): Promise<unknown> {
     const list = args.map((arg) => JSON.stringify(arg)).join(", ");
     return this.evaluate(`window.kuma.${name}(${list})`);
+  }
+
+  /** Whether clips go to a second screen rather than into the app. */
+  async hasTv(): Promise<boolean> {
+    const [monitors, primary] = await Promise.all([availableMonitors(), primaryMonitor()]);
+    return monitors.some((monitor) => monitor.name !== primary?.name);
   }
 
   /**

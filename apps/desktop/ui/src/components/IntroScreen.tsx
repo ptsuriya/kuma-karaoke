@@ -13,8 +13,8 @@ function introPose(item: QueueItem) {
   return POSES[Math.abs(hash) % POSES.length];
 }
 
-/** How long the "next singer" screen stays before the song starts. */
-export const INTRO_MS = 5000;
+/** How long the "pass the mic" screen covers the start of the song. */
+export const INTRO_MS = 4000;
 
 /**
  * Between songs: the song's name, then who gets the mic, with their avatar
@@ -47,9 +47,6 @@ export function IntroScreen({ item }: { item: QueueItem }) {
         ) : (
           <AvatarBadge avatar={avatar} name={name} size={260} />
         )}
-      </div>
-      <div className="intro-timer" aria-hidden="true">
-        <i style={{ animationDuration: `${INTRO_MS}ms` }} />
       </div>
     </div>
   );

@@ -247,9 +247,9 @@ export function Stage(props: {
         <i className="blob blob-c" />
       </div>
 
-      {props.intro ? (
-        <IntroScreen key={props.intro.requestId ?? props.intro.title} item={props.intro} />
-      ) : video && props.videoElsewhere ? (
+      {/* Over whatever plays, which goes on loading and playing underneath. */}
+      {props.intro && <IntroScreen key={props.intro.requestId ?? props.intro.title} item={props.intro} />}
+      {video && props.videoElsewhere ? (
         <div className="video-elsewhere" role="status">
           <CoverArt source={coverFor(video.item)} size={120} />
           <strong>{video.item.title}</strong>

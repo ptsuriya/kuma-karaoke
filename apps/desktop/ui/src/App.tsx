@@ -57,7 +57,8 @@ import { RemoteYouTube } from "./stage/remote";
 import { CHROME_STAGE_USEFUL, chromeStage, type ChromeState } from "./chromeStage";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QRCodeSVG } from "qrcode.react";
-import { INTRO_MS } from "./components/IntroScreen";
+import { INTRO_MS, IntroScreen } from "./components/IntroScreen";
+import { introForChrome } from "./introForChrome";
 import { playIntroSting } from "./introSting";
 import "./App.css";
 
@@ -231,10 +232,9 @@ function App() {
   });
   const transitionModeRef = useRef(transitionMode);
   transitionModeRef.current = transitionMode;
-  // Between songs with "Intro": who sings next, shown for INTRO_MS before the song starts.
+  // With "Intro": who sings now, laid over the start of their song. The music never waits for it.
   const [intro, setIntro] = useState<QueueItem | null>(null);
-  /** Ends the intro early; null when none is showing. */
-  const endIntro = useRef<(() => void) | null>(null);
+  const introTimer = useRef(0);
   const [crossfadeSeconds, setCrossfadeSeconds] = useState(4);
   const [preparedNext, setPreparedNext] = useState<QueueItem | null>(null);
   const [busy, setBusy] = useState(false);
@@ -364,16 +364,40 @@ function App() {
       item.id === currentMidi.id;
   }
 
+  function hideIntro() {
+    window.clearTimeout(introTimer.current);
+    setIntro(null);
+  }
+
+  /** Introduces the singer over the song that is starting, with a hit to land the change. */
+  function showIntro(item: QueueItem) {
+    if (transitionModeRef.current !== "Intro") return;
+    window.clearTimeout(introTimer.current);
+    setIntro(item);
+    playIntroSting(volume);
+    introTimer.current = window.setTimeout(() => setIntro(null), INTRO_MS);
+  }
+  const showIntroRef = useRef(showIntro);
+  showIntroRef.current = showIntro;
+
+  /** Takes the intro away before the first line is sung. */
+  function limitIntro(info: PlaybackInfo, speed: number) {
+    const first = info.lines.find((line) => line.segments.length > 0)?.segments[0]?.start;
+    if (first === undefined) return;
+    const lead = ((first - info.start_offset) / speed) * 1000 - 1500;
+    if (lead >= INTRO_MS) return;
+    window.clearTimeout(introTimer.current);
+    introTimer.current = window.setTimeout(() => setIntro(null), Math.max(1200, lead));
+  }
+
   async function stop() {
     run.current += 1;
-    // During an intro, play() sees the new run and puts the song back in the queue.
-    endIntro.current?.();
+    hideIntro();
     transitioning.current = false;
     preparedNextRef.current = null;
     setPreparedNext(null);
     youtubePlayerRef.current = null;
     await invoke("stop_song");
-    setIntro(null);
     playingItem.current = null;
     activeRequest.current = null;
     setPaused(false);
@@ -388,19 +412,21 @@ function App() {
   async function fadeOutCurrent() {
     const player = youtubePlayerRef.current;
     if (videoRef.current && player) {
-      await rampYouTubeVolume(player, effectiveLevel(), 0, 900).catch(() => undefined);
+      await rampYouTubeVolume(player, effectiveLevel(), 0, 400).catch(() => undefined);
     } else if (playingRef.current) {
-      await invoke("fade_out", { seconds: 1.2 }).catch(() => undefined);
-      await new Promise((resolve) => setTimeout(resolve, 1200));
+      await invoke("fade_out", { seconds: 0.4 }).catch(() => undefined);
+      await new Promise((resolve) => setTimeout(resolve, 400));
     }
   }
 
   async function play(item: QueueItem, options: PlayOptions = {}) {
     if (starting.current) return;
     starting.current = true;
+    // Not for singing the same song again from the top.
+    const again = item.requestId ? item.requestId === activeRequest.current : item === playingItem.current || isSameMidi(item);
+    if (!again) showIntro(item);
     if (options.fade && !options.skipStop && (playingRef.current || videoRef.current)) await fadeOutCurrent();
     run.current += 1;
-    const playRun = run.current;
     transitioning.current = false;
     preparedNextRef.current = null;
     setPreparedNext(null);
@@ -421,29 +447,6 @@ function App() {
     }
     try {
       if (!options.skipStop) await invoke("stop_song");
-      // The next singer steps up before the song starts (not for a restart of the same request).
-      if (transitionModeRef.current === "Intro" && !sameRequest && !options.youtubeHandoff && !options.keepYouTubeUntilReady) {
-        youtubePlayerRef.current = null;
-        setVideo(null);
-        setIntro(item);
-        playIntroSting(volume);
-        await new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, INTRO_MS);
-          endIntro.current = () => {
-            clearTimeout(timer);
-            resolve();
-          };
-        });
-        endIntro.current = null;
-        setIntro(null);
-        // Stopped while the intro showed: the song goes back to the top of the queue.
-        if (run.current !== playRun) {
-          updateQueue((items) => [item, ...items]);
-          activeRequest.current = null;
-          playingItem.current = null;
-          return;
-        }
-      }
       if (!sameRequest && requestId) {
         notifyPlaybackRef.current("Preparing", requestId);
       }
@@ -483,6 +486,7 @@ function App() {
       if (options.youtubeFade) await options.youtubeFade.catch(() => undefined);
       setNow(info.start_offset);
       setPlaying(info);
+      if (!again) limitIntro(info, tempo);
       setCurrentMidi({ ...item, pitch, tempo });
       setMutedChannels(nextManualMutes);
       playingItem.current = { ...item, pitch, tempo };
@@ -595,13 +599,13 @@ function App() {
 
   useEffect(() => {
     localStorage.setItem("transitionMode", transitionMode);
-    if (transitionMode === "Off" || transitionMode === "Intro") {
+    if (transitionMode === "Off") {
       preparedNextRef.current = null;
       setPreparedNext(null);
     }
     void invoke("set_transition", {
-      // The intro is the app's own: the player just stops at the end.
-      mode: transitionMode === "Intro" ? "Off" : transitionMode,
+      // The intro is laid over an ordinary nonstop change.
+      mode: transitionMode === "Intro" ? "SmartNonstop" : transitionMode,
       crossfadeS: crossfadeSeconds,
     }).catch((error) => setMessage(`ตั้งค่าการเปลี่ยนเพลงไม่ได้: ${error}`));
   }, [transitionMode, crossfadeSeconds]);
@@ -704,7 +708,7 @@ function App() {
   useEffect(() => {
     const item = nextHead;
     const prepared =
-      playing && transitionMode !== "Off" && transitionMode !== "Intro" && !queueHeld && item?.kind === "midi"
+      playing && transitionMode !== "Off" && !queueHeld && item?.kind === "midi"
         ? { item, sourceGeneration: playing.generation }
         : null;
     preparedNextRef.current = prepared;
@@ -757,6 +761,8 @@ function App() {
         playingItem.current = item;
         activeRequest.current = item.requestId ?? null;
         setCurrentMidi({ ...item, pitch: midiPitch(item.pitch), tempo: songTempo(item.tempo) });
+        showIntroRef.current(item);
+        limitIntro(info, songTempo(item.tempo));
       } else {
         setCurrentMidi((current) => (current ? { ...current, pitch: 0, tempo: 1 } : current));
       }
@@ -786,7 +792,7 @@ function App() {
     let disposed = false;
     let inFlight = false;
     const timer = window.setInterval(async () => {
-      if (disposed || inFlight || transitioning.current || transitionModeRef.current === "Intro") return;
+      if (disposed || inFlight || transitioning.current) return;
       const player = youtubePlayerRef.current;
       const item = queueRef.current[0];
       if (!player || item?.kind !== "midi" || player.getPlayerState() !== 1) return;
@@ -944,8 +950,6 @@ function App() {
   // Natural completion or a manual skip both count as "Completed" for the
   // guest request the song carried.
   function advance() {
-    // Next during an intro starts the introduced song; it does not skip it.
-    if (endIntro.current) return endIntro.current();
     const finished = playingItem.current;
     if (finished?.requestId) {
       notifyPlaybackRef.current("Completed", finished.requestId);
@@ -1002,7 +1006,6 @@ function App() {
         if (
           !transitioning.current &&
           !queueHeldRef.current &&
-          transitionModeRef.current !== "Intro" &&
           nextItem?.kind === "youtube" &&
           lyricSeconds >= handoffPoint(playing, crossfadeSeconds, liveTempoRef.current)
 
@@ -1332,7 +1335,7 @@ function App() {
     toggleStage,
     toggleVocal,
     next: () => {
-      if (endIntro.current || (!busy && queueRef.current.length > 0)) advance();
+      if (!busy && queueRef.current.length > 0) advance();
     },
     pitch: (delta: number) => {
       if (canShiftKey && !busy) requestPlayingPitchChange(shownPitch + delta);
@@ -1542,6 +1545,15 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chromeActive]);
 
+  // On a TV the Chrome window covers the stage window, so it shows the intro too.
+  useEffect(() => {
+    if (!chromeActive || chromeState !== "ready") return;
+    void chromeStage
+      .hasTv()
+      .then((tv) => chromeStage.evaluate(introForChrome(tv && intro ? renderToStaticMarkup(<IntroScreen item={intro} />) : "")))
+      .catch(() => undefined);
+  }, [chromeActive, chromeState, intro]);
+
   // What the Chrome window shows over the clip: now playing, up next, join QR.
   useEffect(() => {
     if (!chromeActive || chromeState !== "ready") return;
@@ -1631,7 +1643,6 @@ function App() {
           canNext={queue.length > 0}
           onTogglePause={() => void togglePause()}
           onNext={advance}
-          introShowing={!!intro}
           queueHeld={queueHeld}
           onToggleHold={() => toggleHold()}
           onStop={() => void stop()}

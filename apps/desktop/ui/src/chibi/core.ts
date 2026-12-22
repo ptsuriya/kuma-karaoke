@@ -51,7 +51,7 @@ export const FACES: Part[] = [
   { id: 'round', label: 'กลม', draw: (c) => face(c, 'M46 94 Q46 40 100 40 Q154 40 154 94 Q154 130 126 146 Q112 154 100 154 Q88 154 74 146 Q46 130 46 94 Z') },
   { id: 'soft', label: 'เหลี่ยมมน', draw: (c) => face(c, 'M48 88 Q48 42 100 42 Q152 42 152 88 L150 118 Q146 142 118 152 L82 152 Q54 142 50 118 Z') },
   { id: 'heart', label: 'หัวใจ', draw: (c) => face(c, 'M46 90 Q46 40 100 40 Q154 40 154 90 Q154 120 128 142 Q112 156 100 158 Q88 156 72 142 Q46 120 46 90 Z') },
-  { id: 'long', label: 'ยาว', draw: (c) => face(c, 'M52 86 Q52 36 100 36 Q148 36 148 86 L148 122 Q146 150 100 160 Q54 150 52 122 Z') },
+  { id: 'long', label: 'ยาว', draw: (c) => face(c, 'M47 86 Q47 36 100 36 Q153 36 153 86 L151 120 Q146 150 100 161 Q54 150 49 120 Z') },
   { id: 'chubby', label: 'แก้มป่อง', draw: (c) => face(c, 'M44 92 Q44 40 100 40 Q156 40 156 92 Q160 128 136 146 Q118 156 100 156 Q82 156 64 146 Q40 128 44 92 Z') },
 ]
 
@@ -104,9 +104,8 @@ function cheeks() {
   return `<ellipse cx="66" cy="120" rx="8" ry="4" fill="#ff7f9a" opacity=".35"/><ellipse cx="134" cy="120" rx="8" ry="4" fill="#ff7f9a" opacity=".35"/>`
 }
 
-// The fringe is squeezed towards the crown so its tips end above the brows.
 export function headMarkup(c: DrawCtx, p: HeadParts) {
-  return `<g class="ch-head">${p.face.draw(c)}${cheeks()}<g class="ch-blink">${p.eyes.draw(c)}</g>${p.nose.draw(c)}${p.mouth.draw(c)}${p.facialHair.draw(c)}<g transform="translate(0 4.5) scale(1 .84)">${p.hairFront.draw(c)}</g>${p.brows.draw(c)}${p.glasses.draw(c)}${p.hat.draw(c)}</g>`
+  return `<g class="ch-head">${p.face.draw(c)}${cheeks()}<g class="ch-blink">${p.eyes.draw(c)}</g>${p.nose.draw(c)}${p.mouth.draw(c)}${p.facialHair.draw(c)}${p.hairFront.draw(c)}${p.brows.draw(c)}${p.glasses.draw(c)}${p.hat.draw(c)}</g>`
 }
 
 export function figureMarkup(c: DrawCtx, p: HeadParts, logo: Part) {

@@ -137,8 +137,6 @@ export function Transport(props: {
   canNext: boolean;
   onTogglePause: () => void;
   onNext: () => void;
-  /** The next singer's introduction is up: Next starts the song now, Stop puts it back in the queue. */
-  introShowing: boolean;
   /** The queue waits on the idle screen after the current song. */
   queueHeld: boolean;
   onToggleHold: () => void;
@@ -228,12 +226,12 @@ export function Transport(props: {
         <button
           type="button"
           className="tp-next primary"
-          title={props.introShowing ? "ข้ามหน้าส่งไมค์ เริ่มเพลงเลย (N)" : "เพลงถัดไป (N)"}
-          disabled={!props.introShowing && (props.busy || !props.canNext)}
+          title="เพลงถัดไป (N)"
+          disabled={props.busy || !props.canNext}
           onClick={props.onNext}
         >
           <Icon name="next" size={20} />
-          <span>{props.introShowing ? "เริ่มเลย" : "เพลงถัดไป"}</span>
+          <span>เพลงถัดไป</span>
         </button>
         <button
           type="button"
@@ -249,7 +247,7 @@ export function Transport(props: {
           className="tp-icon"
           aria-label="หยุดเพลง"
           title="หยุดเพลง"
-          disabled={!active && !props.introShowing}
+          disabled={!active}
           onClick={props.onStop}
         >
           <Icon name="stop" size={20} />

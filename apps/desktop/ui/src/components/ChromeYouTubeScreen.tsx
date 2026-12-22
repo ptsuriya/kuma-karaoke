@@ -25,26 +25,68 @@ export function ChromeYouTubeScreen(props: Props) {
   const handlers = useRef(props);
   handlers.current = props;
   const [failed, setFailed] = useState(false);
-  const [frame, setFrame] = useState<string | null>(null);
-  useEffect(() => chromeStage.onFrame(setFrame), []);
+  const [ready, setReady] = useState(false);
+  const [mirrored, setMirrored] = useState(false);
+  const canvas = useRef<HTMLCanvasElement>(null);
+
+  // Mirror frames are painted straight onto the canvas, outside React. Each is
+  // decoded before it is drawn, and one that decodes late is dropped, so the
+  // picture never blanks or steps back.
+  useEffect(() => {
+    let latest = 0;
+    let drawn = 0;
+    const remove = chromeStage.onFrame((jpeg) => {
+      const order = ++latest;
+      void createImageBitmap(jpeg)
+        .then((image) => {
+          const target = canvas.current;
+          if (target && order > drawn) {
+            drawn = order;
+            if (target.width !== image.width || target.height !== image.height) {
+              target.width = image.width;
+              target.height = image.height;
+            }
+            target.getContext("2d")?.drawImage(image, 0, 0);
+          }
+          image.close();
+        })
+        .catch(() => undefined);
+    });
+    return () => {
+      latest = Infinity;
+      drawn = Infinity;
+      remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!ready) return;
+    let gone = false;
+    void chromeStage
+      .show(true)
+      .then((mode) => {
+        if (gone || mode !== "mirror") return;
+        setMirrored(true);
+        // Mirrored into this window: the app draws its own overlays, so clear the page's.
+        void chromeStage.call("overlay", {}).catch(() => undefined);
+      })
+      .catch(() => undefined);
+    return () => {
+      gone = true;
+    };
+  }, [ready]);
 
   useEffect(() => {
     if (failed) return;
     const mine = ++generation;
     const player = new ChromeYouTube();
-    let ready = false;
+    let started = false;
     const unsubscribe = chromeStage.subscribe((event) => {
       if (mine !== generation) return;
       player.update(event);
-      if (event.type === "ready" && !ready) {
-        ready = true;
-        void chromeStage
-          .show(true)
-          .then((mode) => {
-            // Mirrored into this window: the app draws its own overlays, so clear the page's.
-            if (mode === "mirror") void chromeStage.call("overlay", {}).catch(() => undefined);
-          })
-          .catch(() => undefined);
+      if (event.type === "ready" && !started) {
+        started = true;
+        setReady(true);
         handlers.current.onReady?.(player);
         if (handlers.current.rampOnReady) void rampYouTubeVolume(player, 0, 100).catch(() => undefined);
       } else if (event.type === "state") {
@@ -96,10 +138,10 @@ export function ChromeYouTubeScreen(props: Props) {
     const { title: _title, ...rest } = props;
     return <YouTubeScreen {...rest} />;
   }
-  if (frame && chromeStage.mode === "mirror") {
+  if (mirrored) {
     return (
       <div className="video chrome-mirror">
-        <img src={frame} alt="" draggable={false} />
+        <canvas ref={canvas} />
       </div>
     );
   }

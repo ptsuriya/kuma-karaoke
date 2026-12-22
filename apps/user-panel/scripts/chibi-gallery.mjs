@@ -23,6 +23,7 @@ for (const [key, list] of Object.entries(CHOICES)) {
   }
   body += `</div>`;
 }
+body += `<h2>mixed</h2><div class="row">${CHOICES.hair.map((p, i) => cell({ ...DEFAULT_LOOK, hair: p.id, hairColor: COLOURS.hairColor[(i * 5 + 3) % COLOURS.hairColor.length], eyes: CHOICES.eyes[i % CHOICES.eyes.length].id, brows: CHOICES.brows[i % CHOICES.brows.length].id, shirtColor: COLOURS.shirtColor[i % 6], hat: CHOICES.hat[i + 1].id }, p.id, 'head')).join("")}</div>`;
 body += `<h2>hair, full figure</h2><div class="row">${CHOICES.hair.map((p) => cell({ ...DEFAULT_LOOK, hair: p.id }, p.id)).join("")}</div>`;
 body += `<h2>colours</h2><div class="row">${COLOURS.hairColor.map((c) => cell({ ...DEFAULT_LOOK, hairColor: c, hair: CHOICES.hair[Math.min(3, CHOICES.hair.length - 1)].id }, c, "head")).join("")}</div>`;
 body += `<div class="row">${COLOURS.skinColor.map((c) => cell({ ...DEFAULT_LOOK, skinColor: c }, c, "head")).join("")}</div>`;
