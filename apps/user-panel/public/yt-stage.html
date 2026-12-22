@@ -10,6 +10,9 @@
   :root { --stage: #2a1010; --accent: #eec65d; --ink: #2a1418; --cream: #fdf6ec; }
   html, body { margin: 0; height: 100%; overflow: hidden; background: var(--stage); color: #fff;
     font-family: "Kanit", "Noto Sans Thai", system-ui, sans-serif; font-weight: 700; cursor: none; }
+  /* The next clip waits here, loaded and paused, under the one that plays. */
+  #waiting { position: fixed; inset: 0; z-index: -1; opacity: 0; pointer-events: none; }
+  #waiting iframe { width: 100vw; height: 100vh; border: 0; }
   #player, #player iframe { position: fixed; inset: 0; width: 100vw; height: 100vh; border: 0; }
   .card { position: fixed; z-index: 2; display: flex; align-items: center; gap: 12px; padding: 10px 16px;
     border: 3px solid var(--ink); border-radius: 18px; background: var(--cream); color: var(--ink);
@@ -36,6 +39,7 @@
 </head>
 <body>
 <div id="player"></div>
+<div id="waiting"></div>
 <div id="now" class="card" hidden><span class="text"><strong></strong><small></small></span></div>
 <div id="side">
   <div id="join" class="card" hidden><div class="qr"></div><small>สแกนขอเพลง</small><b></b></div>
@@ -57,6 +61,60 @@
   }
 
   let player = null, apiReady = null, loaded = null, timer = 0;
+  // The clip loaded ahead: { videoId, player, slot, ready, live }.
+  let ahead = null;
+
+  function begin(clip, start, paused, volume) {
+    const p = clip.player;
+    p.unMute();
+    p.setVolume(volume);
+    if (clip.moved || start > 0) p.seekTo(start, true);
+    if (paused) p.pauseVideo(); else p.playVideo();
+    emit({ type: "ready", duration: p.getDuration() || 0, rates: p.getAvailablePlaybackRates() });
+    clearInterval(timer);
+    timer = setInterval(report, 250);
+  }
+
+  // Makes a player in `slot`. Until the clip goes live it only warms up:
+  // muted, played to the first frame so it buffers, then paused.
+  function make(YT, videoId, slot, start) {
+    const target = document.createElement("div");
+    slot.replaceChildren(target);
+    const clip = { videoId, slot, ready: false, live: null, moved: false };
+    clip.player = new YT.Player(target, {
+      host: "https://www.youtube-nocookie.com",
+      videoId, width: "100%", height: "100%",
+      playerVars: { autoplay: 0, rel: 0, playsinline: 1, start: Math.floor(start), origin: location.origin },
+      events: {
+        onReady: () => {
+          clip.ready = true;
+          if (clip.live) return clip.live();
+          clip.player.mute();
+          clip.player.playVideo();
+        },
+        onStateChange: (e) => {
+          if (clip !== loaded) {
+            if (clip === ahead && e.data === 1) { clip.moved = true; clip.player.pauseVideo(); }
+            return;
+          }
+          emit({ type: "state", state: e.data });
+          if (e.data === 0) emit({ type: "ended" });
+        },
+        onError: (e) => {
+          if (clip === loaded) emit({ type: "error", code: e.data });
+          else if (clip === ahead) drop();
+        },
+      },
+    });
+    return clip;
+  }
+
+  function drop() {
+    if (!ahead) return;
+    try { ahead.player.destroy(); } catch {}
+    ahead.slot.replaceChildren();
+    ahead = null;
+  }
   function api() {
     apiReady ??= new Promise((resolve) => {
       window.onYouTubeIframeAPIReady = () => resolve(window.YT);
@@ -77,6 +135,8 @@
   // The embed's own audio scripts answer on window "message"; pass them to the app.
   window.addEventListener("message", (event) => {
     const data = event.data;
+    const frame = document.querySelector("#player iframe");
+    if (event.source !== frame?.contentWindow) return;
     if (data && typeof data === "object" && data.source === "kuma-yt-embed-status") emit({ type: "embed", status: data });
   });
 
@@ -92,31 +152,37 @@
     async load(videoId, start = 0, paused = false, volume = 100) {
       const YT = await api();
       clearInterval(timer);
-      if (player) { player.destroy(); player = null; }
-      const target = document.createElement("div");
-      document.getElementById("player").replaceChildren(target);
-      const run = (loaded = {});
-      player = new YT.Player(target, {
-        host: "https://www.youtube-nocookie.com",
-        videoId, width: "100%", height: "100%",
-        playerVars: { autoplay: 1, rel: 0, playsinline: 1, start: Math.floor(start), origin: location.origin },
-        events: {
-          onReady: (e) => {
-            if (run !== loaded) return;
-            e.target.setVolume(volume);
-            if (start > 0) e.target.seekTo(start, true);
-            if (paused) e.target.pauseVideo(); else e.target.playVideo();
-            emit({ type: "ready", duration: e.target.getDuration() || 0, rates: e.target.getAvailablePlaybackRates() });
-            timer = setInterval(report, 250);
-          },
-          onStateChange: (e) => {
-            if (run !== loaded) return;
-            emit({ type: "state", state: e.data });
-            if (e.data === 0) emit({ type: "ended" });
-          },
-          onError: (e) => { if (run === loaded) emit({ type: "error", code: e.data }); },
-        },
-      });
+      const old = player;
+      let clip;
+      if (ahead && ahead.videoId === videoId) {
+        // Already waiting: swap the two slots' names. Moving the frame itself would reload it.
+        clip = ahead;
+        ahead = null;
+        const front = document.getElementById("player");
+        clip.slot.id = "player";
+        front.id = "waiting";
+        loaded = clip;
+        if (old) old.destroy();
+        front.replaceChildren();
+      } else {
+        loaded = null;
+        if (old) old.destroy();
+        clip = make(YT, videoId, document.getElementById("player"), start);
+        loaded = clip;
+      }
+      player = clip.player;
+      clip.live = () => { if (clip === loaded) begin(clip, start, paused, volume); };
+      if (clip.ready) clip.live();
+      return true;
+    },
+    /** Loads the next clip ahead of time; null forgets it. */
+    async prepare(videoId) {
+      if ((ahead?.videoId ?? null) === videoId) return true;
+      drop();
+      if (!videoId) return true;
+      const YT = await api();
+      drop();
+      ahead = make(YT, videoId, document.getElementById("waiting"), 0);
       return true;
     },
     stop() {

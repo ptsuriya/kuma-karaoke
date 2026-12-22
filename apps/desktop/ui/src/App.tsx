@@ -1598,6 +1598,14 @@ function App() {
       .catch(() => undefined);
   }, [chromeActive, chromeState, intro, stageOpen]);
 
+  // Have the next clip loaded and waiting while the song before it plays.
+  const nextClip = queue[0]?.kind === "youtube" && !queueHeld ? queue[0].videoId : null;
+  useEffect(() => {
+    if (!chromeActive || chromeState !== "ready") return;
+    const timer = window.setTimeout(() => chromeStage.prepare(nextClip), 2500);
+    return () => window.clearTimeout(timer);
+  }, [chromeActive, chromeState, nextClip, video?.run]);
+
   // Between clips Chrome waits under the TV stage. With the stage gone, put it away.
   useEffect(() => {
     if (!chromeActive || chromeState !== "ready" || stageOpen || clipShowing) return;

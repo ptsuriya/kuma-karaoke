@@ -148,6 +148,34 @@ pub fn chrome_stage_start(
 }
 
 /// Closes the stage Chrome.
+/// Hides the stage Chrome as an application, or brings it back. Hidden, it
+/// has no window anywhere; the page keeps drawing because the UI turns on
+/// DevTools focus emulation.
+#[tauri::command]
+pub fn chrome_stage_hidden(stage: State<'_, ChromeStage>, hidden: bool) -> Result<(), String> {
+    let running = stage.0.lock().map_err(|error| error.to_string())?;
+    let Some((child, _)) = running.as_ref() else { return Ok(()) };
+    set_hidden(child.id(), hidden);
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn set_hidden(pid: u32, hidden: bool) {
+    use objc2::{class, msg_send, runtime::AnyObject};
+    // SAFETY: NSRunningApplication may be used from any thread, and a missing
+    // process gives nil, which is checked.
+    unsafe {
+        let app: *mut AnyObject =
+            msg_send![class!(NSRunningApplication), runningApplicationWithProcessIdentifier: pid as i32];
+        if !app.is_null() {
+            let _: bool = if hidden { msg_send![app, hide] } else { msg_send![app, unhide] };
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn set_hidden(_pid: u32, _hidden: bool) {}
+
 #[tauri::command]
 pub fn chrome_stage_stop(stage: State<'_, ChromeStage>) {
     stage.shutdown();

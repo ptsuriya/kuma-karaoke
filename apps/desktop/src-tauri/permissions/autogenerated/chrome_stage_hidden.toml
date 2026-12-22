@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-chrome-stage-hidden"
+description = "Enables the chrome_stage_hidden command without any pre-configured scope."
+commands.allow = ["chrome_stage_hidden"]
+
+[[permission]]
+identifier = "deny-chrome-stage-hidden"
+description = "Denies the chrome_stage_hidden command without any pre-configured scope."
+commands.deny = ["chrome_stage_hidden"]

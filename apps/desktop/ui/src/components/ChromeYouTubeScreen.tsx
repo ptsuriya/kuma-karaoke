@@ -27,7 +27,6 @@ export function ChromeYouTubeScreen(props: Props) {
   const handlers = useRef(props);
   handlers.current = props;
   const [failed, setFailed] = useState(false);
-  const [ready, setReady] = useState(false);
   const [mirrored, setMirrored] = useState(chromeStage.mode === "mirror");
   const canvas = useRef<HTMLCanvasElement>(null);
 
@@ -72,11 +71,21 @@ export function ChromeYouTubeScreen(props: Props) {
   );
 
   // Again when the TV stage opens or closes, to move the clip there or back.
+  // At once, while the clip still loads: the singer's intro covers the wait.
   useEffect(() => {
-    if (!ready) return;
-    chromeStage.useTv = !!props.onTv;
-    void chromeStage.show(true).catch(() => undefined);
-  }, [ready, props.onTv]);
+    let gone = false;
+    void chromeStage
+      .start()
+      .then(() => {
+        if (gone) return undefined;
+        chromeStage.useTv = !!props.onTv;
+        return chromeStage.show(true);
+      })
+      .catch(() => undefined);
+    return () => {
+      gone = true;
+    };
+  }, [props.onTv]);
 
   useEffect(() => {
     if (failed) return;
@@ -88,7 +97,6 @@ export function ChromeYouTubeScreen(props: Props) {
       player.update(event);
       if (event.type === "ready" && !started) {
         started = true;
-        setReady(true);
         handlers.current.onReady?.(player);
         if (handlers.current.rampOnReady) void rampYouTubeVolume(player, 0, 100).catch(() => undefined);
       } else if (event.type === "state") {

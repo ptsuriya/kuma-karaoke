@@ -106,6 +106,9 @@ type CdpMessage = {
   sessionId?: string;
 };
 
+/** Height of the frame Chrome draws above an --app page. */
+const TITLE_BAR = 32;
+
 /** One DevTools connection to the stage Chrome. */
 class Cdp {
   private next = 0;
@@ -232,6 +235,8 @@ export class ChromeStage {
     const page = String(attached.result?.sessionId);
     this.page = page;
     await cdp.send("Runtime.enable", {}, page);
+    // The window is hidden unless clips go to a TV; this keeps the page drawing as if it were in front.
+    await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }, page);
     await cdp.send("Runtime.addBinding", { name: "kumaEmit" }, page);
     await cdp.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, page);
     // On the browser session, so the worker's own requests are caught too.
@@ -382,7 +387,7 @@ export class ChromeStage {
    * change, and Chrome drops or refuses orders given meanwhile, so it is asked
    * again until it has happened.
    */
-  private async setWindowState(windowId: number, wanted: "normal" | "fullscreen" | "minimized") {
+  private async setWindowState(windowId: number, wanted: "normal" | "fullscreen") {
     const there = (state: string) => state === wanted || (wanted === "normal" && state === "maximized");
     for (let attempt = 0; attempt < 4; attempt += 1) {
       if (there(await this.windowState(windowId))) return;
@@ -404,10 +409,8 @@ export class ChromeStage {
       if (this.mode === "mirror" && this.page) await this.cdp.send("Page.stopScreencast", {}, this.page).catch(() => undefined);
       this.setMode("off");
       // A fullscreen window cannot be put away directly.
-      if ((await this.windowState(windowId)) === "fullscreen") await this.setWindowState(windowId, "normal");
-      // On the TV the stage window lies over it from here on, ready for the next clip.
-      if (await this.tv()) return "off";
-      await this.setWindowState(windowId, "minimized");
+      if ((await this.windowState(windowId)) !== "normal") await this.setWindowState(windowId, "normal");
+      await invoke("chrome_stage_hidden", { hidden: true });
       return "off";
     }
     const tv = await this.tv();
@@ -425,18 +428,19 @@ export class ChromeStage {
           height: Math.round(tv.size.height / scale),
         },
       });
+      await invoke("chrome_stage_hidden", { hidden: false });
       await this.setWindowState(windowId, "fullscreen");
+      // Showing Chrome takes the keyboard; the host's shortcuts need it back.
+      await getCurrentWindow().setFocus().catch(() => undefined);
       await this.cdp.send("Target.activateTarget", { targetId: this.targetId }).catch(() => undefined);
       if (this.mode === "mirror" && this.page) await this.cdp.send("Page.stopScreencast", {}, this.page).catch(() => undefined);
       this.setMode("tv");
       return "tv";
     }
-    // One screen: Chrome sits behind the app at the stage's size (it keeps
-    // rendering: see the --disable-*-backgrounding flags), and its picture is
-    // streamed into the app's stage, so everything shows in one window.
-    const bounds = await stageAreaOnScreen();
-    if (bounds) await this.cdp.send("Browser.setWindowBounds", { windowId, bounds });
-    await getCurrentWindow().setFocus().catch(() => undefined);
+    // One screen: Chrome is hidden and its picture is streamed into the app's
+    // stage. Always 16:9, whatever shape the app's window has.
+    await this.cdp.send("Browser.setWindowBounds", { windowId, bounds: { left: 40, top: 40, width: 1600, height: 900 + TITLE_BAR } });
+    await invoke("chrome_stage_hidden", { hidden: true });
     if (this.page && this.mode !== "mirror") {
       await this.cdp.send(
         "Page.startScreencast",
@@ -448,6 +452,12 @@ export class ChromeStage {
     return "mirror";
   }
 
+  /** Loads the next clip ahead, so it starts at once; null when a clip is not next. */
+  prepare(videoId: string | null) {
+    if (this.state !== "ready") return;
+    void this.evaluate(`window.kuma.prepare?.(${JSON.stringify(videoId)})`).catch(() => undefined);
+  }
+
   /** Closes Chrome. */
   async stop() {
     this.cdp?.close();
@@ -456,20 +466,6 @@ export class ChromeStage {
     await invoke("chrome_stage_stop").catch(() => undefined);
     this.setState("off");
   }
-}
-
-/** The app's stage area in screen points, or null when it cannot be measured. */
-async function stageAreaOnScreen(): Promise<{ left: number; top: number; width: number; height: number } | null> {
-  const area = document.querySelector(".screen")?.getBoundingClientRect();
-  if (!area || area.width < 200) return null;
-  const win = getCurrentWindow();
-  const [position, scale] = await Promise.all([win.innerPosition(), win.scaleFactor()]);
-  return {
-    left: Math.round(position.x / scale + area.left),
-    top: Math.round(position.y / scale + area.top),
-    width: Math.round(area.width),
-    height: Math.round(area.height),
-  };
 }
 
 export const chromeStage = new ChromeStage();

@@ -284,7 +284,8 @@ pub fn run() {
             player::position,
             chrome_stage::chrome_stage_start,
             chrome_stage::chrome_stage_stop,
-            chrome_stage::chrome_stage_available
+            chrome_stage::chrome_stage_available,
+            chrome_stage::chrome_stage_hidden
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
