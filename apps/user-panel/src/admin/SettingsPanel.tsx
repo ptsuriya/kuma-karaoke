@@ -4,7 +4,7 @@ import type { SettingValue } from './api'
 
 const THEMES: { id: string; name: string; colours: [string, string] }[] = [
   { id: 'kuma', name: 'KUMA', colours: ['#2A1010', '#EEC65D'] },
-  { id: 'christmas', name: 'คริสต์มาส', colours: ['#0F3020', '#F2C14E'] },
+  { id: 'christmas', name: 'คริสต์มาส', colours: ['#0E3B24', '#D9262E'] },
   { id: 'newyear', name: 'ปีใหม่', colours: ['#0E1440', '#FFD166'] },
   { id: 'ocean', name: 'ทะเล', colours: ['#08283A', '#8BE6F2'] },
   { id: 'sakura', name: 'ซากุระ', colours: ['#3A1E2B', '#FFC2D4'] },

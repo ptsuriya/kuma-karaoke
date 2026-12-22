@@ -28,6 +28,11 @@ export type Palette = {
    * so the wipe reads against the cream unsung text from across a room.
    */
   sung?: string;
+  /**
+   * What marks things on the console when the accent cannot: a white accent
+   * would vanish on its white cards. Light, like the accent.
+   */
+  highlight?: string;
 };
 
 export type ThemeId = "kuma" | "christmas" | "newyear" | "ocean" | "sakura" | "neon" | "logo" | "custom";
@@ -62,15 +67,16 @@ export const THEME_PRESETS: ThemePreset[] = [
     id: "christmas",
     name: "คริสต์มาส",
     palette: {
-      bg: "#FBF6EE",
-      ink: "#1D2A20",
-      stage: "#0F3020",
-      onStage: "#FFF8EE",
+      bg: "#F8FAF6",
+      ink: "#14291C",
+      stage: "#0E3B24",
+      onStage: "#FFFFFF",
       primary: "#C8102E",
-      accent: "#F2C14E",
-    sung: "#FF6B5A",
-      secondary: "#D9383A",
-      muted: "#5E5A4C",
+      accent: "#FFFFFF",
+      sung: "#FF7A70",
+      highlight: "#93D0A0",
+      secondary: "#D9262E",
+      muted: "#4D5D50",
     },
     decor: ["❄", "❅", "❆", "★"],
     snow: true,
@@ -279,20 +285,22 @@ export function paletteFromPixels(rgba: Uint8ClampedArray): Palette | null {
 
 /** The CSS variables App.css reads, for one palette. */
 export function paletteToTokens(p: Palette): Record<string, string> {
+  const highlight = p.highlight ?? p.accent;
   return {
     "--cream": p.bg,
     "--white": mix(p.bg, "#FFFFFF", 0.85),
-    "--honey": mix(p.bg, p.accent, 0.28),
-    "--gold": p.accent,
+    "--honey": mix(p.bg, highlight, 0.28),
+    "--gold": highlight,
+    "--stage-gold": p.accent,
     "--sung": p.sung ?? readable(mix(p.accent, p.primary, 0.45), p.stage, 4.5),
     "--bark": p.ink,
     "--cocoa": mix(p.ink, p.primary, 0.22),
     "--clay": readable(p.muted, mix(p.bg, "#FFFFFF", 0.85), 4.5),
     "--amber": p.primary,
-    "--amber-deep": readable(darken(p.primary, 0.28), mix(p.bg, p.accent, 0.28), 4.5),
+    "--amber-deep": readable(darken(p.primary, 0.28), mix(p.bg, highlight, 0.28), 4.5),
     "--terra": p.secondary,
     "--terra-deep": darken(p.secondary, 0.22),
-    "--line": mix(p.accent, p.bg, 0.55),
+    "--line": mix(highlight, p.bg, 0.55),
     "--sand": mix(p.secondary, p.bg, 0.84),
     "--stage": p.stage,
     "--on-stage": p.onStage,

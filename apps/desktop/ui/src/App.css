@@ -996,6 +996,8 @@ kbd {
 /* ───────────── Themes (theme.ts) ─────────────
    Colours come from the tokens above, which theme.ts overrides on :root.
    Only KUMA has the painted stage; other themes get a lit gradient. */
+/* The accent itself on the stage; the console may mark things with another colour. */
+.stage { --gold: var(--stage-gold, #EEC65D); }
 :root:not([data-theme="kuma"]) .stage {
   background:
     radial-gradient(120% 90% at 50% 0%, var(--stage-panel) 0%, transparent 60%),
@@ -1019,7 +1021,7 @@ kbd {
 .theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; }
 .theme-card { display: grid; gap: 6px; padding: 8px; border: var(--edge-soft); border-radius: 16px; background: var(--white); box-shadow: none; text-align: center; font-size: 14px; font-weight: 600; color: var(--bark); }
 .theme-card.is-on { border: var(--edge); box-shadow: var(--shadow-sm); }
-.theme-swatch { position: relative; height: 54px; overflow: hidden; border-radius: 10px; border: 2px solid color-mix(in srgb, var(--bark) 20%, transparent); }
+.theme-swatch { position: relative; width: 100%; height: 54px; overflow: hidden; border-radius: 10px; border: 2px solid color-mix(in srgb, var(--bark) 20%, transparent); }
 .theme-swatch span { position: absolute; }
 .theme-swatch .sw-bg { inset: 0; }
 .theme-swatch .sw-stage { left: 0; top: 0; bottom: 0; width: 55%; display: grid; place-items: center; font-size: 18px; font-weight: 800; }
@@ -1184,6 +1186,9 @@ input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; a
   background: repeating-conic-gradient(from 0deg, color-mix(in srgb, var(--gold) 18%, transparent) 0deg 6deg, transparent 6deg 15deg);
   -webkit-mask: radial-gradient(circle, #000 0 8%, transparent 32%); mask: radial-gradient(circle, #000 0 8%, transparent 32%);
   animation: intro-spin 18s linear infinite; pointer-events: none; z-index: 0; }
+/* Red fading into green turns brown: this theme's introduction is all red, with white rays and green shadows. */
+:root[data-theme="christmas"] .intro-screen { background: radial-gradient(circle at 74% 50%, var(--amber) 0%, color-mix(in srgb, var(--amber) 62%, black) 100%); }
+:root[data-theme="christmas"] .intro-strip { box-shadow: 6px 6px 0 var(--stage); }
 .intro-band { position: relative; z-index: 2; display: grid; gap: 1.2vh; padding: 3vh 2vw 3vh 4vw; transform: skewY(-6deg) translateX(-110%); animation: intro-band 260ms var(--ease) forwards; }
 .intro-title { display: -webkit-box; overflow: hidden; color: var(--white); font-size: clamp(36px, 5.6vw, 110px); font-weight: 800; line-height: 1.25; text-shadow: 5px 5px 0 var(--bark); -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .intro-artist { color: var(--gold); font-size: clamp(18px, 2vw, 38px); font-weight: 700; text-shadow: 3px 3px 0 var(--bark); }

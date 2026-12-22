@@ -997,7 +997,7 @@ function App() {
         stage: theme.palette.stage,
         on_stage: theme.palette.onStage,
         primary: theme.palette.primary,
-        accent: theme.palette.accent,
+        accent: theme.palette.highlight ?? theme.palette.accent,
         bg: theme.palette.bg,
         ink: theme.palette.ink,
       },

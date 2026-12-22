@@ -8,7 +8,7 @@ describe("theme contrast", () => {
       const p = preset.palette;
       const t = paletteToTokens(p);
       expect(contrast(t["--clay"], t["--white"])).toBeGreaterThanOrEqual(4.5);
-      expect(contrast(t["--amber-deep"], mix(p.bg, p.accent, 0.28))).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(t["--amber-deep"], mix(p.bg, p.highlight ?? p.accent, 0.28))).toBeGreaterThanOrEqual(4.5);
       // Sung against the unsung (on-stage) text, and against the stage itself.
       expect(contrast(t["--sung"], p.onStage)).toBeGreaterThanOrEqual(2);
       expect(contrast(t["--sung"], p.stage)).toBeGreaterThanOrEqual(4.5);
