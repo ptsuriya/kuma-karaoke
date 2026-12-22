@@ -1,3 +1,4 @@
+import { useYouTubeTitle } from "../youtubeTitle";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { QueueItem, SongEntry } from "../useQueue";
@@ -63,6 +64,7 @@ export function QuickSearch(props: {
   const playable = useMemo(() => songs.filter((song) => song.playable), [songs]);
   const needle = normalize(query);
   const videoId = youtubeId(query);
+  const clipTitle = useYouTubeTitle(videoId);
 
   useEffect(() => {
     if (videoId || Array.from(needle).length < 3) return;
@@ -116,7 +118,7 @@ export function QuickSearch(props: {
   const shownPage = Math.min(page, pages - 1);
   const canSearchYoutube = Array.from(trimmed).length >= 2 && props.ytKey.trim() !== "";
   const rows: Row[] = videoId
-    ? [{ kind: "youtube", videoId }]
+    ? [{ kind: "youtube", videoId, title: clipTitle ?? undefined }]
     : needle
       ? [
           ...allItems.slice(shownPage * PAGE_SIZE, shownPage * PAGE_SIZE + PAGE_SIZE),

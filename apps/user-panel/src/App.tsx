@@ -1,3 +1,4 @@
+import { useYouTubeTitle, youtubeTitle } from './youtubeTitle'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ApiError,
@@ -297,6 +298,7 @@ export function RequestSection({
   }, [code, query])
 
   const youtubeFromQuery = useMemo(() => youtubeId(query), [query])
+  const linkTitle = useYouTubeTitle(youtubeFromQuery)
   const [ytResults, setYtResults] = useState<YoutubeResult[] | null>(null)
   const [ytBusy, setYtBusy] = useState(false)
   const [ytError, setYtError] = useState<string | null>(null)
@@ -351,6 +353,14 @@ export function RequestSection({
     setPitchAdj(0)
     setNotice(null)
     setError(null)
+  }
+
+  async function pickLink(videoId: string) {
+    pickYoutube(videoId, linkTitle ?? undefined)
+    if (linkTitle) return
+    // Picked before YouTube answered: fill the name in when it does.
+    const title = await youtubeTitle(videoId)
+    if (title) setPicked((now) => (now?.kind === 'youtube' && now.videoId === videoId && !now.title ? { ...now, title } : now))
   }
 
   async function doSubmit(attempt: PendingAttempt) {
@@ -484,9 +494,9 @@ export function RequestSection({
         <div className="pick-box">
           <div className="pick-info">
             <span className="tag tag-youtube">YouTube</span>
-            <span className="pick-title">วิดีโอ: {youtubeFromQuery}</span>
+            <span className="pick-title">{linkTitle ?? `วิดีโอ: ${youtubeFromQuery}`}</span>
           </div>
-          <button type="button" className="btn-secondary" onClick={() => pickYoutube(youtubeFromQuery)}>
+          <button type="button" className="btn-secondary" onClick={() => void pickLink(youtubeFromQuery)}>
             ใช้ลิงก์นี้
           </button>
         </div>

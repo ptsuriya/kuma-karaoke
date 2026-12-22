@@ -1,3 +1,4 @@
+import { useYouTubeTitle, youtubeTitle } from "../youtubeTitle";
 import {
   memo,
   useDeferredValue,
@@ -524,6 +525,7 @@ function SongSearchImpl(props: SongSearchProps) {
   const [quotaBlocked, setQuotaBlocked] = useState(isQuotaBlocked);
   const [localExpanded, setLocalExpanded] = useState(false);
   const [linkTitle, setLinkTitle] = useState("");
+  const clipTitle = useYouTubeTitle(linkVideoId);
   const [linkAnnouncement, setLinkAnnouncement] = useState("");
   const [pendingPlay, setPendingPlay] = useState<SongEntry | null>(null);
   const linkAnnouncementTimer = useRef<number | undefined>(undefined);
@@ -634,9 +636,9 @@ function SongSearchImpl(props: SongSearchProps) {
 
   useEffect(() => () => window.clearTimeout(linkAnnouncementTimer.current), []);
 
-  function reserveLink() {
+  async function reserveLink() {
     if (!linkVideoId) return;
-    const title = linkTitle.trim() || linkVideoId;
+    const title = linkTitle.trim() || clipTitle || (await youtubeTitle(linkVideoId)) || "คลิป YouTube";
     onReserve({ kind: "youtube", videoId: linkVideoId, title });
     setLinkAnnouncement(`จองแล้ว: ${title}`);
     window.clearTimeout(linkAnnouncementTimer.current);
@@ -679,7 +681,7 @@ function SongSearchImpl(props: SongSearchProps) {
         <SearchField
           value={filter}
           onChange={setFilter}
-          onSubmit={() => (linkVideoId ? reserveLink() : void runYouTubeSearch())}
+          onSubmit={() => (linkVideoId ? void reserveLink() : void runYouTubeSearch())}
           onClear={() => setFilter("")}
           fieldRef={fieldRef}
         />
@@ -701,16 +703,19 @@ function SongSearchImpl(props: SongSearchProps) {
       {linkVideoId ? (
         <div className="link-card">
           <div className="link-card-main">
-            <CoverArt source={{ kind: "youtube", videoId: linkVideoId, title: linkTitle || linkVideoId }} size={96} />
-            <span className="hint">YouTube · {linkVideoId}</span>
+            <CoverArt source={{ kind: "youtube", videoId: linkVideoId, title: linkTitle || clipTitle || linkVideoId }} size={96} />
+            <span className="link-card-text">
+              <strong>{clipTitle ?? (clipTitle === null ? "ไม่พบชื่อคลิป พิมพ์เองได้ด้านล่าง" : "กำลังดูชื่อคลิป…")}</strong>
+              <span className="hint">YouTube</span>
+            </span>
           </div>
           <input
-            placeholder="ชื่อเพลง (ไม่ใส่ก็ได้)"
-            aria-label="ชื่อเพลง (ไม่ใส่ก็ได้)"
+            placeholder="เปลี่ยนชื่อที่ขึ้นจอ (ไม่ใส่ก็ได้)"
+            aria-label="เปลี่ยนชื่อที่ขึ้นจอ (ไม่ใส่ก็ได้)"
             value={linkTitle}
             onChange={(event) => setLinkTitle(event.target.value)}
           />
-          <button type="button" className="primary" onClick={reserveLink}>+ จองคลิปจากลิงก์นี้</button>
+          <button type="button" className="primary" onClick={() => void reserveLink()}>+ จองคลิปจากลิงก์นี้</button>
           <span className="sr-only" aria-live="polite">{linkAnnouncement}</span>
         </div>
       ) : (
