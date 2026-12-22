@@ -14,7 +14,7 @@ function introPose(item: QueueItem) {
 }
 
 /** How long the "pass the mic" screen covers the start of the song. */
-export const INTRO_MS = 3500;
+export const INTRO_MS = 1500;
 
 /**
  * Between songs: the song's name, then who gets the mic, with their avatar

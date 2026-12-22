@@ -375,7 +375,14 @@ function App() {
     window.clearTimeout(introTimer.current);
     setIntro(item);
     playIntroSting(volume);
-    introTimer.current = window.setTimeout(() => setIntro(null), INTRO_MS);
+    const started = performance.now();
+    const finish = () => {
+      // A clip takes a moment to load: stay until its picture is there, not on an empty stage.
+      const loading = item.kind === "youtube" && !youtubePlayerRef.current && performance.now() - started < INTRO_MS + 2500;
+      if (loading) introTimer.current = window.setTimeout(finish, 100);
+      else setIntro(null);
+    };
+    introTimer.current = window.setTimeout(finish, INTRO_MS);
   }
   const showIntroRef = useRef(showIntro);
   showIntroRef.current = showIntro;
@@ -391,7 +398,7 @@ function App() {
     const lead = ((first - info.start_offset) / speed) * 1000 - 700 - playedMs;
     if (lead >= INTRO_MS) return;
     window.clearTimeout(introTimer.current);
-    introTimer.current = window.setTimeout(() => setIntro(null), Math.max(playedMs > 0 ? 0 : 2500, lead));
+    introTimer.current = window.setTimeout(() => setIntro(null), Math.max(playedMs > 0 ? 0 : 900, lead));
   }
 
   async function stop() {
