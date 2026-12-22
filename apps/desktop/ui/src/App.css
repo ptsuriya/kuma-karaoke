@@ -788,8 +788,8 @@ button.yt-status-action:hover:not(:disabled) { transform: translate(1px, 1px); b
 .set-inline { display: flex; gap: 8px; }
 .set-inline button { flex: none; }
 .set-value { margin-left: 6px; color: var(--bark); font-weight: 700; }
-.segmented { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 3px; border: var(--edge); border-radius: 999px; background: var(--white); }
-.segmented button { min-height: 38px; border: 0; border-radius: 999px; background: transparent; color: var(--clay); box-shadow: none; }
+.segmented { display: flex; gap: 2px; padding: 3px; border: var(--edge); border-radius: 999px; background: var(--white); }
+.segmented button { flex: 1 1 auto; min-height: 38px; padding: 6px 8px; border: 0; border-radius: 999px; background: transparent; color: var(--clay); box-shadow: none; }
 .segmented button:hover:not(:disabled):not(.is-on) { transform: none; box-shadow: none; background: var(--honey); color: var(--bark); }
 .segmented button.is-on { background: var(--bark); color: var(--cream); }
 .segmented button:active:not(:disabled) { transform: none; }

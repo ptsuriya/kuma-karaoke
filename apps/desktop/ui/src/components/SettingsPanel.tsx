@@ -7,9 +7,9 @@ export type TransitionMode = "Intro" | "Off" | "Gapless" | "SmartNonstop";
 
 const MODES: Array<{ value: TransitionMode; label: string; hint: string }> = [
   { value: "Intro", label: "เปิดตัวคนร้อง", hint: "เพลงต่อกันไม่ขาดตอน หน้าส่งไมค์กับเสียงเปิดตัวขึ้นทับช่วงดนตรีต้นเพลง" },
-  { value: "Off", label: "ปิด", hint: "จบเพลงแล้วค่อยเริ่มเพลงถัดไป" },
-  { value: "Gapless", label: "ต่อทันที", hint: "เพลง MIDI ต่อกันไม่มีช่วงเงียบ" },
   { value: "SmartNonstop", label: "Nonstop", hint: "เฟดเข้าเพลงถัดไปหลังเนื้อร้องบรรทัดสุดท้าย" },
+  { value: "Gapless", label: "ต่อทันที", hint: "เพลง MIDI ต่อกันไม่มีช่วงเงียบ" },
+  { value: "Off", label: "ปิด", hint: "จบเพลงแล้วค่อยเริ่มเพลงถัดไป" },
 ];
 
 const SHORTCUTS: Array<[string, string]> = [
