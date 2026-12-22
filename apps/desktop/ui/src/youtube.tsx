@@ -94,7 +94,8 @@ export function sendEmbedCommand(
     if (type !== "ai-port") embedSink(type, payload);
     return;
   }
-  const frame = document.querySelector("iframe");
+  // Not the next clip, which waits outside the stage.
+  const frame = document.querySelector<HTMLIFrameElement>(".video iframe");
   if (WEB_MODE) return sendToKey(frame, type, payload);
   frame?.contentWindow?.postMessage({ source: EMBED_CMD_SOURCE, type, ...payload }, "*", transfer);
 }
@@ -106,7 +107,8 @@ export function onEmbedStatus(handler: (status: YouTubeEmbedStatus) => void): ()
       const status = readFromKey(event);
       if (status) {
         keyExtensionFound();
-        handler(status);
+        // The clip that waits has nothing to say about the one that plays.
+        if (!waiting || event.source !== waiting.holder.querySelector("iframe")?.contentWindow) handler(status);
       }
       return;
     }
@@ -256,6 +258,126 @@ export function youtubeId(input: string): string | null {
   return id && /^[\w-]{11}$/.test(id) ? id : null;
 }
 
+type PlayerEvents = {
+  begin: (player: YouTubeController) => void;
+  state: (state: number) => void;
+  error: (code: number) => void;
+};
+type Clip = {
+  videoId: string;
+  holder: HTMLDivElement;
+  player?: YouTubeController & { mute(): void; unMute(): void };
+  ready: boolean;
+  failed: boolean;
+  /** Null while it waits for its turn: muted, stopped at its first picture. */
+  live: PlayerEvents | null;
+};
+
+/** Makes a player inside `parent`. It plays at once if `live` is given, else it only gets ready. */
+function makeClip(yt: YTApi, videoId: string, parent: HTMLElement, live: PlayerEvents | null): Clip {
+  const holder = document.createElement("div");
+  holder.className = "clip-holder";
+  const target = document.createElement("div");
+  holder.append(target);
+  parent.append(holder);
+  const clip: Clip = { videoId, holder, ready: false, failed: false, live };
+  const player = new yt.Player(target, {
+    videoId,
+    // Where the KUMA Key extension works.
+    ...(WEB_MODE ? { host: KEY_HOST } : {}),
+    width: "100%",
+    height: "100%",
+    // origin must match the page's real origin for the IFrame API's
+    // postMessage validation to pass (error 153 otherwise) — now a
+    // real http://localhost:<port> in both dev and packaged builds.
+    playerVars: { autoplay: live ? 1 : 0, playsinline: 1, rel: 0, origin: window.location.origin },
+    events: {
+      onReady: () => {
+        clip.ready = true;
+        if (clip.live) {
+          clip.live.begin(player);
+          return;
+        }
+        // Playing it for a moment is what makes YouTube send the first part.
+        player.mute();
+        player.playVideo();
+      },
+      onStateChange: (event: { data: number }) => {
+        if (clip.live) clip.live.state(event.data);
+        else if (event.data === 1) player.pauseVideo();
+      },
+      onError: (event: { data: number }) => {
+        clip.failed = true;
+        clip.live?.error(event.data);
+      },
+    },
+  }) as NonNullable<Clip["player"]>;
+  clip.player = player;
+  return clip;
+}
+
+function destroyClip(clip: Clip | null) {
+  clip?.player?.destroy();
+  clip?.holder.remove();
+}
+
+// Loading a clip takes seconds, so the next one is loaded behind the stage
+// while the song before it plays. A frame loads anew when it is moved in the
+// page, except with `moveBefore`; a browser without it just loads later.
+let waiting: Clip | null = null;
+let wanted: string | null = null;
+type Mover = HTMLElement & { moveBefore?: (node: Node, before: Node | null) => void };
+
+/** Has `videoId` ready to start at once, or nothing for null. Browser version only. */
+export function prepareClip(videoId: string | null) {
+  if (!WEB_MODE || !("moveBefore" in Element.prototype)) return;
+  wanted = videoId;
+  if (waiting?.videoId === videoId) return;
+  destroyClip(waiting);
+  waiting = null;
+  if (!videoId) return;
+  loadApi().then(
+    (yt) => {
+      if (wanted !== videoId || waiting) return;
+      let room = document.getElementById("next-clip");
+      if (!room) {
+        room = document.createElement("div");
+        room.id = "next-clip";
+        room.setAttribute("aria-hidden", "true");
+        room.inert = true;
+        document.body.append(room);
+      }
+      waiting = makeClip(yt, videoId, room, null);
+    },
+    () => undefined,
+  );
+}
+
+/** Brings the waiting clip onto the stage, if it is this one and it loaded. */
+function takeWaiting(videoId: string, box: Mover, live: PlayerEvents): Clip | null {
+  const clip = waiting;
+  if (!clip || clip.videoId !== videoId || clip.failed) return null;
+  try {
+    box.moveBefore?.(clip.holder, null);
+  } catch {
+    return null;
+  }
+  waiting = null;
+  wanted = null;
+  // It was made muted and does not start by itself.
+  clip.live = {
+    ...live,
+    begin: (player) => {
+      clip.player?.unMute();
+      if ((player.getCurrentTime() || 0) > 0) player.seekTo(0, true);
+      player.playVideo();
+      live.begin(player);
+    },
+  };
+  if (clip.ready && clip.player) clip.live.begin(clip.player);
+  return clip;
+}
+
 export function YouTubeScreen(props: {
   videoId: string;
   onEnded: () => void;
@@ -272,63 +394,55 @@ export function YouTubeScreen(props: {
   handlers.current = props;
 
   useEffect(() => {
-    let player: YouTubeController | undefined;
+    let clip: Clip | null = null;
     let disposed = false;
     // A clip that Chrome held back until the first click goes on from there.
     const onStart = () => {
-      if (!handlers.current.startPaused) player?.playVideo?.();
+      if (!handlers.current.startPaused && clip?.ready) clip.player?.playVideo();
     };
     window.addEventListener(START_EVENT, onStart);
-    loadApi().then(
-      (yt) => {
-        if (disposed || !box.current) return;
-        const target = document.createElement("div");
-        box.current.replaceChildren(target);
-        player = new yt.Player(target, {
-          videoId: props.videoId,
-          // Where the KUMA Key extension works.
-          ...(WEB_MODE ? { host: KEY_HOST } : {}),
-          width: "100%",
-          height: "100%",
-          // origin must match the page's real origin for the IFrame API's
-          // postMessage validation to pass (error 153 otherwise) — now a
-          // real http://localhost:<port> in both dev and packaged builds.
-          playerVars: { autoplay: 1, playsinline: 1, rel: 0, origin: window.location.origin },
-          events: {
-            onReady: (event: { target: YouTubeController }) => {
-              const { startSeconds, startPaused } = handlers.current;
-              if (startSeconds && startSeconds > 0) event.target.seekTo(startSeconds, true);
-              if (startPaused) event.target.pauseVideo();
-              // Ask the extension to report, in case it was there before this page listened.
-              if (WEB_MODE) sendToKey(box.current?.querySelector("iframe") ?? null, "hello", {});
-              handlers.current.onReady?.(event.target);
-              if (handlers.current.rampOnReady) {
-                void rampYouTubeVolume(event.target, 0, 100).catch(() => undefined);
-              } else {
-                event.target.setVolume(effectiveLevel());
-              }
-            },
-            onStateChange: (event: { data: number }) => {
-              if (event.data === 0) handlers.current.onEnded();
-              // 1 playing, 2 paused (the IFrame API player states).
-              if (event.data === 1) handlers.current.onPlayingChange?.(true);
-              if (event.data === 2) handlers.current.onPlayingChange?.(false);
-            },
-            onError: (event: { data: number }) =>
-              handlers.current.onError(
-                [101, 150].includes(event.data)
-                  ? "เจ้าของคลิปไม่อนุญาตให้เล่นนอก YouTube เลือกคลิปอื่น"
-                  : `YouTube เล่นคลิปนี้ไม่ได้ (รหัส ${event.data})`,
-              ),
-          },
-        });
+    const live: PlayerEvents = {
+      begin: (player) => {
+        const { startSeconds, startPaused } = handlers.current;
+        if (startSeconds && startSeconds > 0) player.seekTo(startSeconds, true);
+        if (startPaused) player.pauseVideo();
+        // Ask the extension to report, in case it was there before this page listened.
+        if (WEB_MODE) sendToKey(box.current?.querySelector("iframe") ?? null, "hello", {});
+        handlers.current.onReady?.(player);
+        if (handlers.current.rampOnReady) {
+          void rampYouTubeVolume(player, 0, 100).catch(() => undefined);
+        } else {
+          player.setVolume(effectiveLevel());
+        }
       },
-      () => handlers.current.onError("ต่อ YouTube ไม่ได้ ตรวจอินเทอร์เน็ต"),
-    );
+      state: (state) => {
+        if (state === 0) handlers.current.onEnded();
+        // 1 playing, 2 paused (the IFrame API player states).
+        if (state === 1) handlers.current.onPlayingChange?.(true);
+        if (state === 2) handlers.current.onPlayingChange?.(false);
+      },
+      error: (code) =>
+        handlers.current.onError(
+          [101, 150].includes(code)
+            ? "เจ้าของคลิปไม่อนุญาตให้เล่นนอก YouTube เลือกคลิปอื่น"
+            : `YouTube เล่นคลิปนี้ไม่ได้ (รหัส ${code})`,
+        ),
+    };
+    clip = box.current ? takeWaiting(props.videoId, box.current, live) : null;
+    if (!clip) {
+      loadApi().then(
+        (yt) => {
+          if (disposed || !box.current) return;
+          box.current.replaceChildren();
+          clip = makeClip(yt, props.videoId, box.current, live);
+        },
+        () => handlers.current.onError("ต่อ YouTube ไม่ได้ ตรวจอินเทอร์เน็ต"),
+      );
+    }
     return () => {
       disposed = true;
       window.removeEventListener(START_EVENT, onStart);
-      player?.destroy();
+      destroyClip(clip);
     };
   }, [props.videoId]);
 

@@ -188,6 +188,10 @@ input.range::-moz-range-thumb, .tp-volume-range::-moz-range-thumb {
 .stage.is-video .stage-bg { display: none; }
 
 .video { position: absolute; inset: 0; z-index: 1; background: var(--bark); }
+.clip-holder { width: 100%; height: 100%; }
+/* The next clip, loaded and waiting its turn (youtube.tsx). */
+#next-clip { position: fixed; inset: 0; z-index: -1; opacity: 0; pointer-events: none; }
+#next-clip iframe { display: block; width: 100%; height: 100%; border: 0; }
 .video iframe { display: block; width: 100%; height: 100%; border: 0; }
 
 /* The console while the TV window holds the clip: its cover, not a second player. */

@@ -2,9 +2,9 @@ import type { Avatar } from "../avatars";
 import { AvatarBadge } from "./AvatarBadge";
 import { IntroScreen } from "./IntroScreen";
 import { useTheme } from "../theme";
-import type { CSSProperties } from "react";
+import { useEffect, type CSSProperties } from "react";
 import { QRCodeSVG } from "qrcode.react";
-import { YouTubeScreen, type YouTubeController } from "../youtube";
+import { prepareClip, YouTubeScreen, type YouTubeController } from "../youtube";
 import type { QueueItem } from "../useQueue";
 import { CoverArt, coverFor } from "./CoverArt";
 import { ChromeYouTubeScreen } from "./ChromeYouTubeScreen";
@@ -237,6 +237,14 @@ export function Stage(props: {
   onYouTubePlaying: (playing: boolean) => void;
 }) {
   const { video, playing, playingItem, now, paused, busy, upNext } = props;
+  // Load the next clip in the window that will show it. The wait lets the song
+  // that just began load first, and the clip now taking its turn reach the stage.
+  const nextClip = upNext?.kind === "youtube" && !props.queueHeld && !props.videoElsewhere ? upNext.videoId : null;
+  const onStage = !!video || !!playing;
+  useEffect(() => {
+    const timer = window.setTimeout(() => prepareClip(nextClip), 2500);
+    return () => window.clearTimeout(timer);
+  }, [nextClip, video?.run, onStage]);
   const lines = playing?.lines.filter((line) => line.segments.length > 0) ?? [];
   const state = playing ? lyricState(lines, now) : null;
   const progress = playing ? Math.min(100, (now / Math.max(playing.duration, 1)) * 100) : 0;

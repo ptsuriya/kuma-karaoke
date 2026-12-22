@@ -24,13 +24,13 @@ KUMA can run as a page in the host's own Chrome, with the desktop app behind it 
 - **One console.** The newest console tab takes a Web Lock and the older one steps aside, so the queue never runs twice.
 - **Reload.** The app remembers the MIDI song that sounds (`now_playing`) and the page remembers the clip, so a closed or reloaded page carries on.
 - **Hidden page.** Timers tick in a worker (`web/timers.ts`), because Chrome slows those of a covered page to one a minute.
+- **Next clip.** While a song plays, the clip after it is loaded behind the stage, muted and stopped at its first picture, and is moved onto the stage when its turn comes (`prepareClip` in `youtube.tsx`).
 - **First click.** Chrome plays a clip's sound only on a page that was clicked, so the page asks for one click when needed.
 
 ## Limits
 
 - KUMA Key 1.2.0 changes key and cuts vocals left-right. AI vocal removal needs 1.4.0.
 - Clip EQ has the extension's five bands (three before 1.3); the ten sliders are averaged onto them.
-- The next clip is not preloaded.
 
 ## Switching
 
