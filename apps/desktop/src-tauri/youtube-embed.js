@@ -260,7 +260,9 @@
   async function ensureGraph() {
     const video = document.querySelector("video");
     if (!video) throw new Error("no-video");
-    ctx ??= new AudioContext({ latencyHint: "interactive", sampleRate: SAMPLE_RATE });
+    // "playback" keeps about four times the audio in reserve of "interactive", so a busy computer or a USB sound
+    // card does not crackle. The extra 16 ms is far below what anyone sees against the picture.
+    ctx ??= new AudioContext({ latencyHint: "playback", sampleRate: SAMPLE_RATE });
     if (ctx.state !== "running") {
       await Promise.race([ctx.resume(), new Promise((resolve) => setTimeout(resolve, 1500))]);
     }
@@ -437,6 +439,13 @@
       return apply();
     }
     if (data.type === "key" && Number.isFinite(data.semitones)) {
+      const wanted = Math.max(-6, Math.min(6, Math.round(data.semitones)));
+      // Already shifting: turn the shifter to the new key. Rebuilding the whole path would click at every press.
+      if (stretch && source && !adPlaying && semitones !== 0 && wanted !== 0) {
+        semitones = wanted;
+        stretch.schedule({ active: true, semitones });
+        return post("status", { semitones, vocalCut, eq: eqGains, adPlaying });
+      }
       semitones = Math.max(-6, Math.min(6, Math.round(data.semitones)));
       return apply();
     }

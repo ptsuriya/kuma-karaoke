@@ -12,8 +12,9 @@
 let sampleRate = 44100;
 let currentTime = 0;
 const kumaProcessors = new Map();
-// Frames per ScriptProcessorNode callback: one block of delay, about 23 ms at 44.1 kHz.
-const KUMA_SCRIPT_BLOCK = 1024;
+// Frames per ScriptProcessorNode callback: one block of delay, about 46 ms at 44.1 kHz. The frame's
+// thread may be held up that long before the sound breaks up; at 1024 it did (2026-12-22).
+const KUMA_SCRIPT_BLOCK = 2048;
 // Worklet processors expect 128-frame render quanta.
 const KUMA_QUANTUM = 128;
 

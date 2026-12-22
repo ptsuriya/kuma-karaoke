@@ -61,6 +61,10 @@
   }
 
   let player = null, apiReady = null, loaded = null, timer = 0;
+  // Taking turns puts the clip that loads and the one that plays in separate
+  // processes: on one shared thread, loading made the key change crackle.
+  const HOSTS = ["https://www.youtube-nocookie.com", "https://www.youtube.com"];
+  let hostTurn = 0;
   // The clip loaded ahead: { videoId, player, slot, ready, live }.
   let ahead = null;
 
@@ -82,7 +86,7 @@
     slot.replaceChildren(target);
     const clip = { videoId, slot, ready: false, live: null, moved: false };
     clip.player = new YT.Player(target, {
-      host: "https://www.youtube-nocookie.com",
+      host: HOSTS[hostTurn++ % 2],
       videoId, width: "100%", height: "100%",
       playerVars: { autoplay: 0, rel: 0, playsinline: 1, start: Math.floor(start), origin: location.origin },
       events: {

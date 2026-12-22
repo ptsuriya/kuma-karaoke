@@ -92,6 +92,42 @@ export function ChromeYouTubeScreen(props: Props) {
     const mine = ++generation;
     const player = new ChromeYouTube();
     let started = false;
+    let played = false;
+    let rescues = 0;
+    let waiting = 0;
+
+    const load = (at: number) =>
+      chromeStage.call("load", props.videoId, at, !!props.startPaused && !played, props.rampOnReady && rescues === 0 ? 0 : effectiveLevel());
+
+    /**
+     * Chrome's player gave up (error 5, usually its sound output) or never
+     * began. Load the clip again where it was, the second time in a fresh
+     * Chrome, before calling it unplayable. Key, EQ and vocal cut come back
+     * with onReady.
+     */
+    const rescue = (): boolean => {
+      if (rescues >= 2) return false;
+      rescues += 1;
+      const at = player.getCurrentTime();
+      started = false;
+      waiting = 0;
+      void (async () => {
+        if (rescues === 2) {
+          await chromeStage.stop();
+          await chromeStage.start();
+          await chromeStage.show(true);
+        }
+        if (mine === generation) await load(at);
+      })().catch(() => undefined);
+      return true;
+    };
+    const watch = window.setInterval(() => {
+      if (mine !== generation || played || props.startPaused) return;
+      // Buffering means it is coming, only slowly; a pause is the host's.
+      waiting = [2, 3].includes(player.getPlayerState()) ? 0 : waiting + 1;
+      if (waiting === 4) player.playVideo();
+      if (waiting >= 9) rescue();
+    }, 1000);
     const unsubscribe = chromeStage.subscribe((event) => {
       if (mine !== generation) return;
       player.update(event);
@@ -100,11 +136,15 @@ export function ChromeYouTubeScreen(props: Props) {
         handlers.current.onReady?.(player);
         if (handlers.current.rampOnReady) void rampYouTubeVolume(player, 0, 100).catch(() => undefined);
       } else if (event.type === "state") {
-        if (event.state === 1) handlers.current.onPlayingChange?.(true);
+        if (event.state === 1) {
+          played = true;
+          handlers.current.onPlayingChange?.(true);
+        }
         if (event.state === 2) handlers.current.onPlayingChange?.(false);
       } else if (event.type === "ended") {
         handlers.current.onEnded();
       } else if (event.type === "error") {
+        if (event.code === 5 && rescue()) return;
         handlers.current.onError(
           [101, 150].includes(event.code)
             ? "เจ้าของคลิปไม่อนุญาตให้เล่นนอก YouTube เลือกคลิปอื่น"
@@ -119,19 +159,12 @@ export function ChromeYouTubeScreen(props: Props) {
     });
     chromeStage
       .start()
-      .then(() =>
-        chromeStage.call(
-          "load",
-          props.videoId,
-          props.startSeconds ?? 0,
-          !!props.startPaused,
-          props.rampOnReady ? 0 : effectiveLevel(),
-        ),
-      )
+      .then(() => load(props.startSeconds ?? 0))
       .catch(() => {
         if (mine === generation) setFailed(true);
       });
     return () => {
+      window.clearInterval(watch);
       unsubscribe();
       // Put Chrome away unless another clip starts right after this one.
       window.setTimeout(() => {
