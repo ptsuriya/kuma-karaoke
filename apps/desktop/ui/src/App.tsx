@@ -1948,6 +1948,7 @@ function App() {
               .catch((error) => setMessage(`โหลด SoundFont ไม่ได้: ${error}`));
           }}
           songCount={songs.length}
+          libraryLoading={libraryLoading}
           onLoad={() => void load()}
           ytKey={ytKey}
           setYtKey={setYtKey}

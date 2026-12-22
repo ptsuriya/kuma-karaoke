@@ -11,6 +11,7 @@ import {
   sameEq,
   type EqGains,
 } from "../eq";
+import { Fold } from "./Fold";
 import { Icon } from "./Icon";
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 
@@ -253,8 +254,7 @@ function SynthFxSection(props: { value: SynthFx; kits: DrumKit[]; onChange: (val
   );
   return (
     <div className="fx-section">
-      <div className="mixer-section-heading">
-        <strong>เสียงดนตรี MIDI</strong>
+      <div className="fold-tools">
         <button
           type="button"
           disabled={value.reverb === 100 && value.chorus === 100 && value.drumKit === null}
@@ -419,8 +419,7 @@ function ChannelMuteList(props: {
     return <p className="mixer-caption">รายชื่อช่องเสียงจะขึ้นเมื่อเล่นเพลง MIDI</p>;
   }
   return (
-    <details className="mixer-channels" open={props.channels.length > 0}>
-      <summary>ช่องเสียงทั้งหมด ({props.channels.length})</summary>
+    <div className="mixer-channels">
       <ul>
         {props.channels.map((channel) => {
           const muted = props.muted.includes(channel.channel);
@@ -446,7 +445,7 @@ function ChannelMuteList(props: {
           );
         })}
       </ul>
-    </details>
+    </div>
   );
 }
 
@@ -543,8 +542,6 @@ function MixerPanelImpl(props: MixerPanelProps) {
         <SourceSwitch value={source} playingSource={props.playingSource} onChange={setSource} />
       )}
 
-      <LoudnessSwitch value={props.loudness} onChange={props.onLoudnessChange} />
-
       {youtubeOnMac && (
         <p className="mixer-notice" role="status">
           {WEB_MODE
@@ -552,6 +549,30 @@ function MixerPanelImpl(props: MixerPanelProps) {
             : "กำลังเล่นคลิป YouTube: บน Mac คลิปใช้เสียงต้นฉบับ ปรับคีย์ ตัดเสียงร้อง และ EQ ไม่ได้ "}
           ค่าด้านล่างจะใช้กับเพลง MIDI ถัดไป
         </p>
+      )}
+
+      {/* What a singer asks for mid-song stays in sight; the rest folds away. */}
+      {props.youtubeAudioAvailable && source === "youtube" ? (
+          <VocalCutRow
+            value={draftVocalCut}
+            onChange={updateVocal}
+            onDragStart={() => { draggingVocal.current = true; }}
+            onDragEnd={() => { draggingVocal.current = false; }}
+            ai={props.vocalAi}
+            aiState={props.aiState}
+            onAiChange={props.onVocalAiChange}
+          />
+      ) : (
+        (props.channels === null || hasMelody) && (
+            <button
+              type="button"
+              className={`mixer-guide ${props.muteGuide ? "pressed" : ""}`}
+              aria-pressed={props.muteGuide}
+              onClick={() => props.onMuteGuideChange(!props.muteGuide)}
+            >
+              {props.muteGuide ? "ทำนองนำปิดอยู่ · แตะเพื่อเปิด" : "ปิดทำนองนำ (Guide)"}
+            </button>
+        )
       )}
 
       <div className={youtubeOnMac ? "mixer-eq is-inactive" : "mixer-eq"}>
@@ -573,6 +594,9 @@ function MixerPanelImpl(props: MixerPanelProps) {
         </span>
       </div>
       <PresetChips value={draftEq} onApply={applyPreset} />
+      </div>
+
+      <Fold id="eq" title="EQ ละเอียด 10 ย่าน" changed={!isFlat(draftEq)} value={props.eqBypass ? "ฟังเสียงเดิมอยู่" : EQ_PRESETS.find((preset) => sameEq(preset.gains, draftEq))?.label ?? "ปรับเอง"}>
       <div className="eq-panel">
         <EqGraph
           gains={draftEq}
@@ -588,47 +612,40 @@ function MixerPanelImpl(props: MixerPanelProps) {
           onDragEnd={() => { draggingEq.current = false; }}
         />
       </div>
-      </div>
+      </Fold>
 
-
-      {props.youtubeAudioAvailable && source === "youtube" ? (
-        <div className="mixer-divider">
-          <VocalCutRow
-            value={draftVocalCut}
-            onChange={updateVocal}
-            onDragStart={() => { draggingVocal.current = true; }}
-            onDragEnd={() => { draggingVocal.current = false; }}
-            ai={props.vocalAi}
-            aiState={props.aiState}
-            onAiChange={props.onVocalAiChange}
-          />
-        </div>
-      ) : (
-        <div className="mixer-divider mixer-channel-section">
-          <SynthFxSection value={props.synthFx} kits={props.drumKits} onChange={props.onSynthFxChange} />
-          <h2>ช่องเสียง MIDI</h2>
-          {(props.channels === null || hasMelody) && (
-            <button
-              type="button"
-              className={`mixer-guide ${props.muteGuide ? "pressed" : ""}`}
-              aria-pressed={props.muteGuide}
-              onClick={() => props.onMuteGuideChange(!props.muteGuide)}
-            >
-              {props.muteGuide ? "ทำนองนำปิดอยู่ · แตะเพื่อเปิด" : "ปิดทำนองนำ (Guide)"}
-            </button>
-          )}
-          <ChannelMuteList
-            channels={props.channels}
-            muted={selectedMuteChannels}
-            onToggle={(channel) => {
-              const next = new Set(props.mutedChannels);
-              if (next.has(channel)) next.delete(channel);
-              else next.add(channel);
-              props.onMuteChange([...next].sort((a, b) => a - b));
-            }}
-          />
-        </div>
+      {!(props.youtubeAudioAvailable && source === "youtube") && (
+        <>
+          <Fold
+            id="synth"
+            title="เสียงก้อง คอรัส ชุดกลอง"
+            changed={props.synthFx.reverb !== 100 || props.synthFx.chorus !== 100 || props.synthFx.drumKit !== null}
+          >
+            <SynthFxSection value={props.synthFx} kits={props.drumKits} onChange={props.onSynthFxChange} />
+          </Fold>
+          <Fold
+            id="channels"
+            title="ช่องเสียง MIDI"
+            changed={props.mutedChannels.length > 0}
+            value={props.channels ? `${props.channels.length} ช่อง` : undefined}
+          >
+            <ChannelMuteList
+              channels={props.channels}
+              muted={selectedMuteChannels}
+              onToggle={(channel) => {
+                const next = new Set(props.mutedChannels);
+                if (next.has(channel)) next.delete(channel);
+                else next.add(channel);
+                props.onMuteChange([...next].sort((a, b) => a - b));
+              }}
+            />
+          </Fold>
+        </>
       )}
+
+      <Fold id="loudness" title="ความดังสม่ำเสมอ" changed={!props.loudness} value={props.loudness ? "เปิด" : "ปิด"}>
+        <LoudnessSwitch value={props.loudness} onChange={props.onLoudnessChange} />
+      </Fold>
 
       <span className="sr-only">กำลังปรับ {selectedSourceLabel}</span>
     </section>

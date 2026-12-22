@@ -1,6 +1,7 @@
 import { useState, type CSSProperties } from "react";
 import type { SyncConfig } from "../sync/config";
 import { QRCodeSVG } from "qrcode.react";
+import { Fold } from "./Fold";
 import { ThemePanel } from "./ThemePanel";
 
 export type TransitionMode = "Intro" | "Off" | "Gapless" | "SmartNonstop";
@@ -42,6 +43,7 @@ export function SettingsPanel(props: {
   soundfontChoices: string[];
   onPickSoundfont: (path: string) => void;
   songCount: number;
+  libraryLoading: boolean;
   onLoad: () => void;
   ytKey: string;
   setYtKey: (value: string) => void;
@@ -58,6 +60,7 @@ export function SettingsPanel(props: {
   sync: {
     config: SyncConfig;
     hasSession: boolean;
+    online: boolean;
     status: string;
     updateConfig: (patch: Partial<SyncConfig>) => void;
     createSession: () => Promise<unknown>;
@@ -78,8 +81,7 @@ export function SettingsPanel(props: {
 
   return (
     <section className="panel settings-panel" hidden={props.hidden}>
-      <div className="set-card">
-        <h3>คลังเพลง</h3>
+      <Fold id="library" title="คลังเพลง" alert={!props.libraryLoading && props.songCount === 0} value={props.libraryLoading ? "กำลังอ่าน…" : props.songCount > 0 ? `${props.songCount.toLocaleString("th-TH")} เพลง` : "ยังไม่มีเพลง"}>
         <label>
           โฟลเดอร์ NCN
           <input value={props.root} onChange={(event) => props.setRoot(event.target.value)} spellCheck={false} />
@@ -112,12 +114,11 @@ export function SettingsPanel(props: {
           </button>
           <span className="set-note">{props.songCount > 0 ? `พบ ${props.songCount.toLocaleString("th-TH")} เพลง` : "ยังไม่ได้โหลด"}</span>
         </div>
-      </div>
+      </Fold>
 
       <ThemePanel />
 
-      <div className="set-card">
-        <h3>YouTube</h3>
+      <Fold id="youtube" title="YouTube" value={props.ytKey ? "ค้นคลิปได้" : "ยังไม่ได้ใส่ key"}>
         <label>
           YouTube Data API key
           <span className="set-inline">
@@ -164,10 +165,9 @@ export function SettingsPanel(props: {
                   : "Chrome ยังไม่เปิด"}
           </p>
         )}
-      </div>
+      </Fold>
 
-      <div className="set-card">
-        <h3>การต่อเพลง</h3>
+      <Fold id="transition" title="การต่อเพลง" value={MODES.find((mode) => mode.value === props.transitionMode)?.label}>
         <div className="segmented" role="radiogroup" aria-label="โหมดเปลี่ยนเพลง">
           {MODES.map((mode) => (
             <button
@@ -196,10 +196,9 @@ export function SettingsPanel(props: {
             onChange={(event) => props.setCrossfadeSeconds(Number(event.target.value))}
           />
         </label>
-      </div>
+      </Fold>
 
-      <div className="set-card">
-        <h3>หน้าจอผู้ชม</h3>
+      <Fold id="stage" title="หน้าจอผู้ชม" value={props.banner || "ไม่มีข้อความ"}>
         <label>
           ข้อความบนหน้าจอรอ
           <input
@@ -210,10 +209,9 @@ export function SettingsPanel(props: {
           />
         </label>
         <p className="set-note">ขึ้นใต้โลโก้ตอนยังไม่มีเพลงเล่น เว้นว่างถ้าไม่ต้องการ</p>
-      </div>
+      </Fold>
 
-      <div className="set-card">
-        <h3>ขอเพลงผ่านมือถือ</h3>
+      <Fold id="phones" title="ขอเพลงผ่านมือถือ" alert={!sync.hasSession || !sync.online} value={!sync.hasSession ? "ยังไม่มีห้อง" : sync.online ? `รหัส ${sync.config.joinCode}` : "ออฟไลน์"}>
         <label>
           ที่อยู่เซิร์ฟเวอร์ (backendUrl)
           <input
@@ -329,10 +327,9 @@ export function SettingsPanel(props: {
           )}
         </div>
         <p className="set-note" role="status" aria-live="polite">{sync.status}</p>
-      </div>
+      </Fold>
 
-      <div className="set-card">
-        <h3>คีย์ลัด</h3>
+      <Fold id="shortcuts" title="คีย์ลัด">
         <dl className="shortcuts">
           {SHORTCUTS.map(([key, text]) => (
             <div key={key}>
@@ -344,7 +341,7 @@ export function SettingsPanel(props: {
           ))}
         </dl>
         <p className="set-note">ใช้ได้เมื่อไม่ได้พิมพ์อยู่ในช่องข้อความ</p>
-      </div>
+      </Fold>
     </section>
   );
 }

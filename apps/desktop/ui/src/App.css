@@ -779,10 +779,25 @@ button.yt-status-action:hover:not(:disabled) { transform: translate(1px, 1px); b
 
 /* ───────────── Settings ───────────── */
 
-.settings-panel { gap: 14px; }
+.settings-panel { gap: 10px; }
 /* KUMA card */
 .set-card { display: grid; gap: 12px; padding: 16px; border: var(--edge); border-radius: 22px; background: var(--white); box-shadow: var(--shadow); }
 .set-card h3 { color: var(--bark); font-size: 17px; font-weight: 800; }
+/* A card folded to one row (Fold.tsx). */
+.set-card.fold { display: block; padding: 0; overflow: hidden; }
+.fold > summary { display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 8px 16px; border-radius: inherit; list-style: none; cursor: pointer; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary:hover { background: var(--honey); }
+.fold > summary h3 { flex: none; font-size: 16px; }
+.fold > summary::after { content: ""; flex: none; order: 3; width: 9px; height: 9px; margin: -4px 4px 0; border: solid var(--clay); border-width: 0 3px 3px 0; transform: rotate(45deg); transition: transform var(--dur) ease; }
+.fold[open] > summary::after { margin-top: 5px; transform: rotate(225deg); }
+.fold-value { flex: 1; min-width: 0; color: var(--clay); font-size: 14px; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fold > summary > h3:last-child, .fold > summary > .fold-dot:last-child { margin-right: auto; }
+.fold-dot { flex: none; width: 9px; height: 9px; border: 2px solid var(--bark); border-radius: 50%; background: var(--terra); }
+.fold.is-alert .fold-value { color: var(--terra-deep); font-weight: 700; }
+.fold-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 4px 16px 16px; }
+.fold-tools { display: flex; justify-content: flex-end; }
+.fold .eq-panel, .fold .mixer-loudness { box-shadow: none; }
 .set-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .set-note { color: var(--clay); font-size: 13px; line-height: 1.6; }
 .set-inline { display: flex; gap: 8px; }

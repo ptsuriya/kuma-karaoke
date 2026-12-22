@@ -1,3 +1,4 @@
+import { Fold } from "./Fold";
 import { useEffect, useState } from "react";
 import {
   THEME_PRESETS,
@@ -74,8 +75,7 @@ export function ThemePanel() {
 
   const logoPalette = settings.logoPalette ?? fromFourColours(settings.custom);
   return (
-    <div className="set-card">
-      <h3>ธีม</h3>
+    <Fold id="theme" title="ธีม" value={themeName(resolveTheme(settings).id)}>
       <div className="theme-grid" role="radiogroup" aria-label="ธีม">
         {THEME_PRESETS.map((preset) => (
           <button
@@ -157,7 +157,7 @@ export function ThemePanel() {
         </div>
       )}
       <small className="set-note">ธีมปัจจุบัน: {themeName(resolveTheme(settings).id)} · จอทีวีเปลี่ยนตามทันที</small>
-    </div>
+    </Fold>
   );
 }
 
