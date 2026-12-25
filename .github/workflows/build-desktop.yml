@@ -69,7 +69,10 @@ jobs:
             cp "package/dist/$file" "$vendor/"
           done
           cd "$vendor"
-          shasum -a 256 -c - <<'SUMS'
+          # macOS has shasum, the Windows runner has sha256sum.
+          check="sha256sum"
+          if command -v shasum > /dev/null; then check="shasum -a 256"; fi
+          $check -c - <<'SUMS'
           6eab6dc2fd8d01ca8a6f7100177aacf6448d59af77d7e1f2fd20661086e19b8d  vocal-remover-v4.onnx
           3dffff71811bc13a3a3d9591c57ca5ee5735b8f5f3eaf789510b02bb040ae3a0  ort.webgpu.min.mjs
           3d1c85995364bb643302fc6fd877a0c3ba5ae72401815e0f24828a53d9191e28  ort-wasm-simd-threaded.asyncify.mjs
