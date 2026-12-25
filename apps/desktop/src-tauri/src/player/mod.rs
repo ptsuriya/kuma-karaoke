@@ -144,13 +144,32 @@ pub fn search_lyrics(
     lyrics::search(&player.lyrics, &query, limit)
 }
 
-/// Optional start-up paths, so the host does not have to type them.
-#[tauri::command]
-pub fn defaults() -> (Option<String>, Option<String>) {
+/// Optional start-up paths, so the host does not have to type them: the
+/// environment first, then an `NCN` folder and a SoundFont shipped beside the
+/// program. `root` and `soundfont` are the host's saved choices; one that still
+/// exists is never replaced by a shipped one.
+#[tauri::command(async)]
+pub fn defaults(root: Option<String>, soundfont: Option<String>) -> (Option<String>, Option<String>) {
+    let (found_root, found_font) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(shipped_library))
+        .unwrap_or_default();
+    let missing = |saved: Option<String>| !saved.is_some_and(|path| Path::new(path.trim()).exists());
     (
-        std::env::var("KUMA_NCN_ROOT").ok(),
-        std::env::var("KUMA_SOUNDFONT").ok(),
+        std::env::var("KUMA_NCN_ROOT").ok().or(found_root.filter(|_| missing(root))),
+        std::env::var("KUMA_SOUNDFONT").ok().or(found_font.filter(|_| missing(soundfont))),
     )
+}
+
+/// The song folder and SoundFont shipped in `dir`: `NCN` (with `SONG` in it),
+/// and the first `.sf2` by name in `dir` or its `soundfont` folder.
+fn shipped_library(dir: &Path) -> (Option<String>, Option<String>) {
+    let root = dir.join("NCN");
+    let root = root.join("SONG").is_dir().then(|| root.to_string_lossy().into_owned());
+    let font = [dir.to_owned(), dir.join("soundfont")]
+        .iter()
+        .find_map(|dir| soundfonts_in(dir).ok()?.into_iter().next());
+    (root, font)
 }
 
 #[tauri::command(async)]
@@ -601,6 +620,11 @@ pub fn list_soundfonts(soundfont: String) -> Result<Vec<String>, String> {
     let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) else {
         return Ok(Vec::new());
     };
+    soundfonts_in(dir)
+}
+
+/// The `.sf2` files in `dir`, by name.
+fn soundfonts_in(dir: &Path) -> Result<Vec<String>, String> {
     let mut fonts: Vec<String> = std::fs::read_dir(dir)
         .map_err(|e| e.to_string())?
         .flatten()
@@ -616,6 +640,33 @@ pub fn list_soundfonts(soundfont: String) -> Result<Vec<String>, String> {
         .collect();
     fonts.sort();
     Ok(fonts)
+}
+
+#[cfg(test)]
+mod shipped_library_tests {
+    use super::shipped_library;
+
+    #[test]
+    fn finds_songs_and_soundfont_beside_the_program() {
+        let dir = std::env::temp_dir().join(format!("kuma-shipped-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("NCN")).unwrap();
+        // An NCN folder without songs is not a library.
+        assert_eq!(shipped_library(&dir), (None, None));
+
+        std::fs::create_dir_all(dir.join("NCN/SONG")).unwrap();
+        std::fs::create_dir_all(dir.join("soundfont")).unwrap();
+        std::fs::write(dir.join("soundfont/b.sf2"), b"").unwrap();
+        let path = |name: &str| Some(dir.join(name).to_string_lossy().into_owned());
+        let (root, font) = shipped_library(&dir);
+        assert_eq!(root, path("NCN"));
+        assert_eq!(font.as_deref().map(std::path::Path::new), Some(dir.join("soundfont").join("b.sf2").as_path()));
+
+        // One right beside the program comes first.
+        std::fs::write(dir.join("LIVE.SF2"), b"").unwrap();
+        assert_eq!(shipped_library(&dir).1, path("LIVE.SF2"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
 
 #[cfg(test)]

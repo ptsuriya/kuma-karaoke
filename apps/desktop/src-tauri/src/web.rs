@@ -169,7 +169,7 @@ fn dispatch(app: &AppHandle, cmd: &str, a: &Value) -> Result<Value, String> {
     let state = || app.state::<player::Player>();
     match cmd {
         "ping" => reply(crate::ping()),
-        "defaults" => reply(player::defaults()),
+        "defaults" => reply(player::defaults(arg(a, "root")?, arg(a, "soundfont")?)),
         "list_songs" => reply(player::list_songs(state(), arg(a, "root")?)?),
         "search_lyrics" => reply(player::search_lyrics(state(), arg(a, "query")?, arg(a, "limit")?)),
         "prepare_soundfont" => reply(player::prepare_soundfont(state(), arg(a, "soundfont")?)?),
