@@ -3,9 +3,10 @@ name: Build desktop app
 # Builds installable KUMA desktop apps: a universal macOS .dmg (Apple Silicon
 # and Intel) and a Windows installer. Run it by hand from the Actions tab, or
 # by pushing a tag like v0.1.0. The files are attached to the run as
-# artifacts. Songs, SoundFonts and the AI model are not in git, so they are
-# not in these builds: pick the NCN folder and SoundFont in Settings, and the
-# AI vocal cut needs the model copied in (apps/desktop/copy-ai-assets.mjs).
+# artifacts. Songs and SoundFonts are not in git, so they are not in these
+# builds: pick the NCN folder and SoundFont in Settings. The AI vocal cut's
+# model and runtime (both MIT, docs/LICENSES.md) are not in git either: they are
+# fetched here at pinned versions and checked against known hashes.
 on:
   workflow_dispatch:
   push:
@@ -52,6 +53,28 @@ jobs:
 
       - name: Install UI dependencies
         run: npm ci --prefix apps/desktop/ui
+
+      - name: Fetch the AI vocal model and ONNX Runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          vendor="$PWD/apps/desktop/ui/public/ai/vendor"
+          mkdir -p "$vendor" ai-tmp
+          cd ai-tmp
+          curl -fsSL --retry 3 -o "$vendor/vocal-remover-v4.onnx" \
+            https://raw.githubusercontent.com/ptsuriya/watch_together/e201b37cf43434b845b6395c54a6cfbdd67c177e/extension/ai/vocal-remover-v4.onnx
+          npm pack --silent onnxruntime-web@1.30.0
+          tar -xzf onnxruntime-web-1.30.0.tgz
+          for file in ort.webgpu.min.mjs ort-wasm-simd-threaded.asyncify.mjs ort-wasm-simd-threaded.asyncify.wasm; do
+            cp "package/dist/$file" "$vendor/"
+          done
+          cd "$vendor"
+          shasum -a 256 -c - <<'SUMS'
+          6eab6dc2fd8d01ca8a6f7100177aacf6448d59af77d7e1f2fd20661086e19b8d  vocal-remover-v4.onnx
+          3dffff71811bc13a3a3d9591c57ca5ee5735b8f5f3eaf789510b02bb040ae3a0  ort.webgpu.min.mjs
+          3d1c85995364bb643302fc6fd877a0c3ba5ae72401815e0f24828a53d9191e28  ort-wasm-simd-threaded.asyncify.mjs
+          39f9f0894d478800487ed9f7dbe92618498db320cf55c8e3d89adff8dce658da  ort-wasm-simd-threaded.asyncify.wasm
+          SUMS
 
       - name: Build the app
         working-directory: apps/desktop
