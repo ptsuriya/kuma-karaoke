@@ -1035,11 +1035,12 @@ function App() {
   }
 
   useEffect(() => {
-    invoke<[string | null, string | null]>("defaults").then(([ncn, sf2]) => {
+    const saved = { root: localStorage.getItem("ncnRoot"), soundfont: localStorage.getItem("soundfont") };
+    invoke<[string | null, string | null]>("defaults", saved).then(([ncn, sf2]) => {
       if (ncn) setRoot(ncn);
       if (sf2) setSoundfont(sf2);
-      const folder = ncn ?? localStorage.getItem("ncnRoot");
-      const font = sf2 ?? localStorage.getItem("soundfont");
+      const folder = ncn ?? saved.root;
+      const font = sf2 ?? saved.soundfont;
       if (folder && font) load(folder, font);
     });
   }, []);
